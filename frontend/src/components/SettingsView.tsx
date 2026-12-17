@@ -13,20 +13,27 @@ import {
   EyeOff,
   FileSpreadsheet,
   Laptop,
+  Loader2,
   Lock,
   LogOut,
   Mic,
   Moon,
   RefreshCw,
+  ScanFace,
   ScanLine,
   Shield,
   Smartphone,
   Sun,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import type { MyProfile } from '../types';
-import type { HealthStatus } from '../services/api';
+import { apiClient, type HealthStatus } from '../services/api';
 import type { ThemePreference } from '../hooks/useTheme';
+import {
+  isPlatformBiometricAvailable,
+  registerBiometricPasskey,
+} from '../utils/webauthn';
 
 interface SettingsViewProps {
   defaultProfile: MyProfile | null;
@@ -47,6 +54,7 @@ interface SettingsViewProps {
   onExportBirthdaysIcs: () => void;
   onGoToToolboxImport: () => void;
   onLockNow: () => void;
+  onToast: (msg: string) => void;
 }
 
 type SectionKey = 'sync' | 'general' | 'notify' | 'privacy' | 'permissions' | null;
@@ -70,6 +78,7 @@ export function SettingsView({
   onExportBirthdaysIcs,
   onGoToToolboxImport,
   onLockNow,
+  onToast,
 }: SettingsViewProps) {
   const [expanded, setExpanded] = useState<SectionKey>('general');
   const [reconnecting, setReconnecting] = useState(false);
@@ -77,6 +86,54 @@ export function SettingsView({
     camera: '未檢測',
     mic: '未檢測',
   });
+  const [biometricSupported, setBiometricSupported] = useState(false);
+  const [bindingFaceId, setBindingFaceId] = useState(false);
+  const [biometricDevices, setBiometricDevices] = useState<
+    Array<{ id: string; device_label: string; rp_id: string; created_at: string }>
+  >([]);
+
+  useEffect(() => {
+    void isPlatformBiometricAvailable().then(setBiometricSupported);
+  }, []);
+
+  useEffect(() => {
+    if (expanded !== 'privacy' || isDemoMode) return;
+    apiClient
+      .listWebAuthnCredentials()
+      .then((res) => setBiometricDevices(res.items))
+      .catch(() => {});
+  }, [expanded, isDemoMode]);
+
+  const handleBindFaceId = async () => {
+    if (isDemoMode) {
+      onToast('請先連線雲端後端即可綁定 Apple Face ID / Touch ID');
+      return;
+    }
+    setBindingFaceId(true);
+    try {
+      const created = await registerBiometricPasskey();
+      setBiometricDevices((prev) => [
+        {
+          id: created.id,
+          device_label: created.device_label,
+          rp_id: window.location.hostname,
+          created_at: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      onToast(`已成功綁定 ${created.device_label}！下次解鎖即可直接使用臉部／指紋辨識`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '生物辨識綁定失敗或已取消');
+    } finally {
+      setBindingFaceId(false);
+    }
+  };
+
+  const handleDeleteBiometric = async (id: string) => {
+    await apiClient.deleteWebAuthnCredential(id);
+    setBiometricDevices((prev) => prev.filter((d) => d.id !== id));
+    onToast('已移除該裝置的生物辨識憑證');
+  };
 
   useEffect(() => {
     if (expanded !== 'permissions' || !navigator.permissions) return;
@@ -384,6 +441,67 @@ export function SettingsView({
                     }`}
                   >
                     {privacyMasked ? '已開啟' : '已關閉'}
+                  </button>
+                </div>
+
+                {/* Apple Face ID / Touch ID 生物辨識解鎖綁定區 */}
+                <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                      <ScanFace className="h-4 w-4" />
+                      Apple Face ID / Touch ID 生物辨識解鎖
+                    </p>
+                    <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
+                      已綁定 {biometricDevices.length} 台
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-zinc-300">
+                    使用 iPhone Face ID 或 Mac Touch ID 快速解鎖名片夾，無需每次輸入密碼（仍保留密碼作為備援）。
+                  </p>
+
+                  {biometricDevices.length > 0 && (
+                    <div className="space-y-1.5">
+                      {biometricDevices.map((dev) => (
+                        <div
+                          key={dev.id}
+                          className="flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] dark:bg-[#111114]"
+                        >
+                          <span className="font-semibold text-slate-800 dark:text-zinc-200">
+                            {dev.device_label}
+                            <span className="ml-1.5 font-normal text-slate-400">
+                              ({dev.created_at.slice(0, 10)})
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteBiometric(dev.id)}
+                            className="rounded p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
+                            title="移除此裝置"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={bindingFaceId || !biometricSupported}
+                    onClick={() => void handleBindFaceId()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-45 cursor-pointer"
+                  >
+                    {bindingFaceId ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ScanFace className="h-3.5 w-3.5" />
+                    )}
+                    {!biometricSupported
+                      ? '此瀏覽器不支援生物辨識'
+                      : bindingFaceId
+                        ? '等待 Face ID 驗證...'
+                        : '啟用／綁定這台裝置的 Face ID'}
                   </button>
                 </div>
 

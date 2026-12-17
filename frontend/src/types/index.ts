@@ -202,6 +202,8 @@ export interface ExtractedCardData {
   raw_ocr_text: string | null;
   ai_confidence: number;
   needs_review: boolean;
+  front_rotation_degrees?: 0 | 90 | 180 | 270;
+  back_rotation_degrees?: 0 | 90 | 180 | 270;
 }
 
 export interface MoeaEnrichmentResult {

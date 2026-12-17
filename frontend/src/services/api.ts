@@ -179,14 +179,88 @@ export const apiClient = {
     }
   },
 
-  async checkAuthStatus(): Promise<{ auth_enabled: boolean; authenticated: boolean }> {
-    return apiFetch('/auth/status');
+  async checkAuthStatus(rpId?: string): Promise<{
+    auth_enabled: boolean;
+    authenticated: boolean;
+    webauthn_registered: boolean;
+    webauthn_count: number;
+  }> {
+    const qs = rpId ? `?rp_id=${encodeURIComponent(rpId)}` : '';
+    return apiFetch(`/auth/status${qs}`);
   },
 
   async login(passcode: string): Promise<{ ok: boolean; token: string }> {
     const res = await apiFetch<{ ok: boolean; token: string }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ passcode }),
+    });
+    if (res.token) setStoredAuthToken(res.token);
+    return res;
+  },
+
+  async listWebAuthnCredentials(): Promise<{
+    items: Array<{
+      id: string;
+      device_label: string;
+      rp_id: string;
+      last_used_at: string | null;
+      created_at: string;
+    }>;
+  }> {
+    return apiFetch('/auth/webauthn/credentials');
+  },
+
+  async deleteWebAuthnCredential(id: string): Promise<void> {
+    return apiFetch(`/auth/webauthn/credentials/${id}`, { method: 'DELETE' });
+  },
+
+  async getWebAuthnRegisterOptions(rpId: string): Promise<{
+    challenge: string;
+    rp_id: string;
+    exclude_credential_ids: string[];
+  }> {
+    return apiFetch('/auth/webauthn/register-options', {
+      method: 'POST',
+      body: JSON.stringify({ rp_id: rpId }),
+    });
+  },
+
+  async verifyWebAuthnRegister(payload: {
+    rp_id: string;
+    challenge: string;
+    credential_id: string;
+    public_key_spki: string;
+    algorithm: number;
+    device_label: string;
+  }): Promise<{ id: string; device_label: string; rp_id: string; created_at: string }> {
+    return apiFetch('/auth/webauthn/register-verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getWebAuthnLoginOptions(rpId: string): Promise<{
+    challenge: string;
+    rp_id: string;
+    allow_credential_ids: string[];
+  }> {
+    return apiFetch('/auth/webauthn/login-options', {
+      method: 'POST',
+      body: JSON.stringify({ rp_id: rpId }),
+    });
+  },
+
+  async verifyWebAuthnLogin(payload: {
+    rp_id: string;
+    challenge: string;
+    credential_id: string;
+    authenticator_data: string;
+    client_data_json: string;
+    signature: string;
+  }): Promise<{ ok: boolean; token: string }> {
+    const res = await apiFetch<{ ok: boolean; token: string }>('/auth/webauthn/login-verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
     if (res.token) setStoredAuthToken(res.token);
     return res;

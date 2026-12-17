@@ -205,19 +205,47 @@ function isValidCardQuad(c: CropCorners, frameW: number, frameH: number): boolea
   return true;
 }
 
+/**
+ * 質心極角順時針排序 4 個頂點（避免名片斜拿 30°~45° 時對角交錯或拉伸變形）
+ */
 export function orderFourPoints(pts: CropPoint[]): CropCorners {
-  const bySum = [...pts].sort((a, b) => a.x + a.y - (b.x + b.y));
-  const byDiff = [...pts].sort((a, b) => a.y - a.x - (b.y - b.x));
+  if (pts.length !== 4) {
+    return {
+      topLeft: pts[0] ?? { x: 0, y: 0 },
+      topRight: pts[1] ?? { x: 1, y: 0 },
+      bottomRight: pts[2] ?? { x: 1, y: 1 },
+      bottomLeft: pts[3] ?? { x: 0, y: 1 },
+    };
+  }
+  const cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) / 4;
+  const cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) / 4;
+
+  // 螢幕座標系 (y 向下) 依極角由小到大即為順時針順序
+  const clockwise = [...pts].sort(
+    (a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx)
+  );
+
+  // 找出最靠近左上角的頂點（x + y 最小）作為起始點 topLeft
+  let tlIdx = 0;
+  let minSum = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const sum = clockwise[i].x + clockwise[i].y;
+    if (sum < minSum) {
+      minSum = sum;
+      tlIdx = i;
+    }
+  }
+
   return {
-    topLeft: bySum[0],
-    bottomRight: bySum[bySum.length - 1],
-    topRight: byDiff[0],
-    bottomLeft: byDiff[byDiff.length - 1],
+    topLeft: clockwise[tlIdx],
+    topRight: clockwise[(tlIdx + 1) % 4],
+    bottomRight: clockwise[(tlIdx + 2) % 4],
+    bottomLeft: clockwise[(tlIdx + 3) % 4],
   };
 }
 
 /**
- * 依四個頂點邊長自動判斷橫式（1600×960）或直式（960×1600）
+ * 依四個頂點真實邊長自動判斷橫式（1600×960）或直式（960×1600）
  */
 export function inferOrientationFromCorners(corners: CropCorners): {
   orientation: 'landscape' | 'portrait';
@@ -228,10 +256,58 @@ export function inferOrientationFromCorners(corners: CropCorners): {
     (dist(corners.topLeft, corners.topRight) + dist(corners.bottomLeft, corners.bottomRight)) / 2;
   const avgHeight =
     (dist(corners.topLeft, corners.bottomLeft) + dist(corners.topRight, corners.bottomRight)) / 2;
-  if (avgHeight > avgWidth * 1.08) {
+  if (avgHeight > avgWidth * 1.05) {
     return { orientation: 'portrait', width: PORTRAIT_WIDTH, height: PORTRAIT_HEIGHT };
   }
   return { orientation: 'landscape', width: LANDSCAPE_WIDTH, height: LANDSCAPE_HEIGHT };
+}
+
+/**
+ * 將已拉平的名片圖檔順時針旋轉 90° / 180° / 270°，並重新輸出高畫質 WebP (0.9)
+ * 供「AI 自動判讀文字朝向轉正」與「使用者一鍵手動旋轉 90°」共用
+ */
+export async function rotateWarpedImage(
+  dataUrl: string,
+  clockwiseDegrees: 90 | 180 | 270
+): Promise<PerspectiveWarpResult> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('無法載入待旋轉影像'));
+    el.src = dataUrl;
+  });
+
+  const swap = clockwiseDegrees === 90 || clockwiseDegrees === 270;
+  const outW = swap ? img.naturalHeight : img.naturalWidth;
+  const outH = swap ? img.naturalWidth : img.naturalHeight;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.save();
+  ctx.translate(outW / 2, outH / 2);
+  ctx.rotate((clockwiseDegrees * Math.PI) / 180);
+  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  ctx.restore();
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('旋轉後輸出 WebP 失敗'))),
+      'image/webp',
+      0.9
+    );
+  });
+
+  return {
+    blob,
+    dataUrl: canvas.toDataURL('image/webp', 0.9),
+    width: outW,
+    height: outH,
+    orientation: outW >= outH ? 'landscape' : 'portrait',
+    engine: 'homography-canvas',
+  };
 }
 
 /**
@@ -380,12 +456,7 @@ function detectQuadFastJs(canvas: HTMLCanvasElement): CropCorners | null {
 
         // 排除佔滿整個邊框的背景雜訊
         if (count > bestCount && touchesEdge < (w + h) * 0.45) {
-          const candidate: CropCorners = {
-            topLeft: tl,
-            topRight: tr,
-            bottomRight: br,
-            bottomLeft: bl,
-          };
+          const candidate = orderFourPoints([tl, tr, br, bl]);
           // 檢查填滿度（矩形度 = 連通面積 / 四邊形面積，真實名片通常 >= 0.70）
           const quadArea = polygonArea(candidate);
           const solidity = quadArea > 0 ? count / quadArea : 0;

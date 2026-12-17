@@ -106,6 +106,18 @@ const NAMECARD_RESPONSE_SCHEMA: Schema = {
       type: Type.NUMBER,
       description: '整體辨識信心分數（0.00 至 1.00 之間），圖片模糊或有遮擋請如實調低',
     },
+    front_rotation_degrees: {
+      type: Type.INTEGER,
+      enum: ['0', '90', '180', '270'],
+      description:
+        '正面名片圖片需要「順時針旋轉幾度」文字才會呈現正常正向水平閱讀（0=已經正向, 90=需順時針轉90度, 180=上下顛倒, 270=需順時針轉270度/逆時針90度）',
+    },
+    back_rotation_degrees: {
+      type: Type.INTEGER,
+      enum: ['0', '90', '180', '270'],
+      description:
+        '背面名片圖片需要「順時針旋轉幾度」文字才會呈現正常正向水平閱讀；若未提供背面圖片請回傳 0',
+    },
   },
   required: [
     'full_name',
@@ -122,6 +134,8 @@ const NAMECARD_RESPONSE_SCHEMA: Schema = {
     'industry_category',
     'raw_ocr_text',
     'ai_confidence',
+    'front_rotation_degrees',
+    'back_rotation_degrees',
   ],
 };
 
@@ -135,7 +149,8 @@ const SYSTEM_PROMPT = `你是一位極度嚴謹的名片結構化辨識專家，
 4. company_tax_id 若有印製統編（常標示為「統編」「統一編號」「Tax ID」「GUI」），請清洗為 8 碼純數字；若位數不是 8 碼，回傳 null。
 5. phones 請準確區分 mobile（台灣 09 開頭或標示 M/Cell/Mobile）、office（市話 02/03/04 等或 T/Tel）、fax（F/Fax）與 other，並將分機號碼（ext/#/分機）獨立拆到 ext 欄位。
 6. 正反面圖片若分別為中英文版，請合併整合為同一位聯絡人資料（中文名放 full_name、英文名放 english_name）。
-7. ai_confidence 請誠實評估（0.00 ~ 1.00）：清晰完整給 0.85~0.99；反光、模糊或有不確定字元請低於 0.75。`;
+7. ai_confidence 請誠實評估（0.00 ~ 1.00）：清晰完整給 0.85~0.99；反光、模糊或有不確定字元請低於 0.75。
+8. 請務必仔細判讀圖片文字的朝向，填入 front_rotation_degrees（與背面 back_rotation_degrees）：若名片文字已經是正常水平正立，填 0；若圖片是豎著拍導致文字需要順時針轉 90 度才正立，填 90；若上下顛倒，填 180；若需逆時針轉 90 度（順時針 270 度），填 270。`;
 
 /**
  * 清洗統一編號為 8 碼純數字（不合法則回傳 null）
@@ -198,6 +213,12 @@ export function normalizeExtractedCard(raw: Record<string, unknown>): ExtractedC
 
   const emails = cleanStrArray(raw.emails).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
 
+  const cleanRotation = (val: unknown): 0 | 90 | 180 | 270 => {
+    const num = Number(val);
+    if (num === 90 || num === 180 || num === 270) return num;
+    return 0;
+  };
+
   return {
     full_name: cleanStr(raw.full_name),
     english_name: cleanStr(raw.english_name),
@@ -218,6 +239,8 @@ export function normalizeExtractedCard(raw: Record<string, unknown>): ExtractedC
     raw_ocr_text: cleanStr(raw.raw_ocr_text),
     ai_confidence,
     needs_review: ai_confidence < 0.75,
+    front_rotation_degrees: cleanRotation(raw.front_rotation_degrees),
+    back_rotation_degrees: cleanRotation(raw.back_rotation_degrees),
   };
 }
 

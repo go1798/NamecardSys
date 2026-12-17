@@ -80,6 +80,7 @@ export function LiveCameraScanner({
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [autoCapture, setAutoCapture] = useState(true);
+  const [guideOrientation, setGuideOrientation] = useState<'auto' | 'landscape' | 'portrait'>('auto');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [statusHint, setStatusHint] = useState('正在啟動相機...');
@@ -90,6 +91,8 @@ export function LiveCameraScanner({
 
   const autoCaptureRef = useRef(autoCapture);
   autoCaptureRef.current = autoCapture;
+  const guideOrientationRef = useRef(guideOrientation);
+  guideOrientationRef.current = guideOrientation;
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -127,7 +130,7 @@ export function LiveCameraScanner({
         // 若有即時抓到名片邊界，直接同步拉平輸出台灣標準比例 WebP (0.9)
         let warped: PerspectiveWarpResult | null = null;
         if (detectedCorners) {
-          warped = await warpCardToWebP(fullCanvas, detectedCorners, 'auto');
+          warped = await warpCardToWebP(fullCanvas, detectedCorners, guideOrientationRef.current);
         }
 
         stopCamera();
@@ -363,9 +366,12 @@ export function LiveCameraScanner({
           ctx.stroke();
         }
       } else {
-        // 未偵測到邊界時，繪製 90:54 標準參考引導框
-        const guideW = Math.min(displayW * 0.84, 420);
-        const guideH = guideW * (54 / 90);
+        // 未偵測到邊界時，依使用者選擇繪製橫式 90:54 或直式 54:90 標準參考引導框
+        const isPortraitGuide = guideOrientationRef.current === 'portrait';
+        const guideW = isPortraitGuide
+          ? Math.min(displayW * 0.68, 300)
+          : Math.min(displayW * 0.84, 420);
+        const guideH = isPortraitGuide ? guideW * (90 / 54) : guideW * (54 / 90);
         const gx = (displayW - guideW) / 2;
         const gy = (displayH - guideH) / 2;
         const cornerLen = 24;
@@ -431,7 +437,25 @@ export function LiveCameraScanner({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {/* 橫式 / 直式 / 自動方向參考框切換 */}
+          <button
+            type="button"
+            onClick={() =>
+              setGuideOrientation((cur) =>
+                cur === 'auto' ? 'landscape' : cur === 'landscape' ? 'portrait' : 'auto'
+              )
+            }
+            className="rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-white/25 backdrop-blur cursor-pointer"
+            title="切換名片方向引導框"
+          >
+            {guideOrientation === 'auto'
+              ? '方向:自動'
+              : guideOrientation === 'landscape'
+                ? '橫式 90:54'
+                : '直式 54:90'}
+          </button>
+
           {torchSupported && (
             <button
               type="button"

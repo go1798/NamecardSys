@@ -84,6 +84,7 @@ export function App() {
   const [initializing, setInitializing] = useState(true);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [webauthnRegistered, setWebauthnRegistered] = useState(false);
   const [health, setHealth] = useState<HealthStatus>({ ok: false });
 
   const [activeTab, setActiveTab] = useState<AppTab>('cards');
@@ -123,7 +124,8 @@ export function App() {
     if (h.ok) {
       if (h.auth_enabled) {
         try {
-          const authStatus = await apiClient.checkAuthStatus();
+          const authStatus = await apiClient.checkAuthStatus(window.location.hostname);
+          setWebauthnRegistered(Boolean(authStatus.webauthn_registered));
           if (authStatus.auth_enabled && !authStatus.authenticated) {
             setIsDemoMode(false);
             setAuthRequired(true);
@@ -264,6 +266,7 @@ export function App() {
   if (authRequired) {
     return (
       <PasscodeLockScreen
+        webauthnRegistered={webauthnRegistered}
         onUnlocked={() => {
           setAuthRequired(false);
           setInitializing(true);
@@ -889,7 +892,12 @@ export function App() {
             onLockNow={() => {
               setStoredAuthToken('');
               setAuthRequired(true);
+              void apiClient
+                .checkAuthStatus(window.location.hostname)
+                .then((s) => setWebauthnRegistered(Boolean(s.webauthn_registered)))
+                .catch(() => {});
             }}
+            onToast={showToast}
           />
         </div>
       )}

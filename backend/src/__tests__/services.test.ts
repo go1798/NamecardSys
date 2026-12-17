@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
 import ExcelJS from 'exceljs';
 import { normalizeExtractedCard, sanitizeTaxId } from '../services/geminiVision.service.js';
+import { verifyAssertionSignature } from '../services/webauthn.service.js';
 import {
   classifyNonApplicableEntity,
   cleanCompanyNameForSearch,
@@ -37,6 +39,55 @@ describe('Gemini Vision Normalization & Anti-Hallucination', () => {
     assert.equal(lowConf.company_tax_id, '24536806');
     assert.deepEqual(lowConf.emails, ['jason@cloudwisdom.tw']);
     assert.equal(lowConf.needs_review, true);
+    assert.equal(lowConf.front_rotation_degrees, 0);
+
+    const rotated = normalizeExtractedCard({
+      front_rotation_degrees: 90,
+      back_rotation_degrees: 270,
+      ai_confidence: 0.9,
+    });
+    assert.equal(rotated.front_rotation_degrees, 90);
+    assert.equal(rotated.back_rotation_degrees, 270);
+  });
+});
+
+describe('WebAuthn Face ID / Touch ID Cryptographic Verification', () => {
+  it('verifies a genuine ECDSA P-256 WebAuthn assertion with UV flag set', () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
+    const spkiBase64 = (publicKey.export({ format: 'der', type: 'spki' }) as Buffer).toString('base64');
+    const rpId = 'go1798.github.io';
+    const challenge = crypto.randomBytes(32).toString('base64url');
+
+    const clientDataBuf = Buffer.from(
+      JSON.stringify({
+        type: 'webauthn.get',
+        challenge,
+        origin: 'https://go1798.github.io',
+      })
+    );
+
+    const rpHash = crypto.createHash('sha256').update(rpId).digest();
+    const flags = Buffer.from([0x05]); // UP (0x01) + UV (0x04)
+    const signCount = Buffer.alloc(4);
+    signCount.writeUInt32BE(1, 0);
+    const authData = Buffer.concat([rpHash, flags, signCount]);
+
+    const clientDataHash = crypto.createHash('sha256').update(clientDataBuf).digest();
+    const sig = crypto.sign('sha256', Buffer.concat([authData, clientDataHash]), privateKey);
+
+    const result = verifyAssertionSignature({
+      publicKeySpkiBase64: spkiBase64,
+      authenticatorDataBase64Url: authData.toString('base64url'),
+      clientDataJsonBase64Url: clientDataBuf.toString('base64url'),
+      signatureBase64Url: sig.toString('base64url'),
+      expectedChallenge: challenge,
+      expectedRpId: rpId,
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.signCount, 1);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   Crop,
   Image as ImageIcon,
   Loader2,
+  RotateCw,
   Search,
   Sparkles,
   Upload,
@@ -20,7 +21,11 @@ import type {
   TagRecord,
 } from '../types';
 import { apiClient, type CreateCardPayload } from '../services/api';
-import { ensureOpenCvLoaded, type PerspectiveWarpResult } from '../utils/opencvScanner';
+import {
+  ensureOpenCvLoaded,
+  rotateWarpedImage,
+  type PerspectiveWarpResult,
+} from '../utils/opencvScanner';
 import { formatCapitalInWan } from '../utils/format';
 import { PerspectiveCropper } from './PerspectiveCropper';
 import { LiveCameraScanner, type LiveCapturePayload } from './LiveCameraScanner';
@@ -70,6 +75,7 @@ export function ScanModal({
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoRotateNotice, setAutoRotateNotice] = useState<string | null>(null);
 
   // 結構化建檔表單狀態
   const [frontImageUrl, setFrontImageUrl] = useState<string | null>(null);
@@ -105,6 +111,7 @@ export function ScanModal({
     setFrontWarped(null);
     setBackWarped(null);
     setErrorMsg(null);
+    setAutoRotateNotice(null);
     setFrontImageUrl(null);
     setBackImageUrl(null);
     setFullName('');
@@ -190,6 +197,20 @@ export function ScanModal({
     }
   };
 
+  const handleRotateSide90 = async (side: 'front' | 'back') => {
+    const target = side === 'front' ? frontWarped : backWarped;
+    if (!target) return;
+    const rotated = await rotateWarpedImage(target.result.dataUrl, 90);
+    const updated: WarpedSide = { ...target, result: rotated };
+    if (side === 'front') {
+      setFrontWarped(updated);
+      setFrontImageUrl(rotated.dataUrl);
+    } else {
+      setBackWarped(updated);
+      setBackImageUrl(rotated.dataUrl);
+    }
+  };
+
   const handleAnalyzeWithAi = async () => {
     if (!frontWarped) {
       setStep('review');
@@ -257,8 +278,35 @@ export function ScanModal({
         frontWarped.result.blob,
         backWarped?.result.blob ?? null
       );
-      setFrontImageUrl(res.front_image_url);
-      setBackImageUrl(res.back_image_url);
+
+      // 第二層自動轉正：依 Gemini Vision 判讀的文字朝向，將豎著拍或倒拍的名片自動旋轉成正向！
+      let resolvedFrontUrl = res.front_image_url;
+      let resolvedBackUrl = res.back_image_url;
+      const fRot = res.extracted.front_rotation_degrees ?? 0;
+      const bRot = res.extracted.back_rotation_degrees ?? 0;
+
+      if (fRot === 90 || fRot === 180 || fRot === 270) {
+        try {
+          const rotated = await rotateWarpedImage(frontWarped.result.dataUrl, fRot);
+          setFrontWarped((prev) => (prev ? { ...prev, result: rotated } : prev));
+          resolvedFrontUrl = rotated.dataUrl;
+          setAutoRotateNotice(`AI 已偵測文字朝向並自動順時針轉正 ${fRot}°`);
+        } catch {
+          // keep original if canvas rotation fails
+        }
+      }
+      if (backWarped && (bRot === 90 || bRot === 180 || bRot === 270)) {
+        try {
+          const rotatedBack = await rotateWarpedImage(backWarped.result.dataUrl, bRot);
+          setBackWarped((prev) => (prev ? { ...prev, result: rotatedBack } : prev));
+          resolvedBackUrl = rotatedBack.dataUrl;
+        } catch {
+          // keep original
+        }
+      }
+
+      setFrontImageUrl(resolvedFrontUrl);
+      setBackImageUrl(resolvedBackUrl);
       setFullName(res.extracted.full_name ?? '');
       setEnglishName(res.extracted.english_name ?? '');
       setTitlesText(res.extracted.titles.join(', '));
@@ -437,6 +485,14 @@ export function ScanModal({
                         正面已校正（{frontWarped.result.width}×{frontWarped.result.height} WebP）
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleRotateSide90('front')}
+                          className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 cursor-pointer"
+                        >
+                          <RotateCw className="h-3.5 w-3.5" />
+                          旋轉 90°
+                        </button>
                         {frontWarped.rawDataUrl && (
                           <button
                             type="button"
@@ -521,6 +577,14 @@ export function ScanModal({
                         背面已校正（{backWarped.result.width}×{backWarped.result.height} WebP）
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleRotateSide90('back')}
+                          className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 cursor-pointer"
+                        >
+                          <RotateCw className="h-3.5 w-3.5" />
+                          旋轉 90°
+                        </button>
                         {backWarped.rawDataUrl && (
                           <button
                             type="button"
@@ -631,6 +695,12 @@ export function ScanModal({
           {/* 步驟 3：核對 AI 辨識結果、去重警告與商工資訊 */}
           {step === 'review' && (
             <form onSubmit={handleSave} className="space-y-4">
+              {autoRotateNotice && (
+                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <RotateCw className="h-3.5 w-3.5 shrink-0" />
+                  <span>{autoRotateNotice}</span>
+                </div>
+              )}
               {/* 去重偵測警告 */}
               {duplicates.length > 0 && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">

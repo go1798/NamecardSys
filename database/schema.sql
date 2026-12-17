@@ -203,6 +203,23 @@ CREATE TRIGGER trg_my_profiles_updated_at
 CREATE INDEX IF NOT EXISTS idx_my_profiles_slug ON my_profiles(slug);
 
 -- =============================================================================
+-- 7. webauthn_credentials（Apple Face ID / Touch ID 生物辨識憑證）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  credential_id   TEXT NOT NULL UNIQUE,
+  public_key_spki TEXT NOT NULL,
+  algorithm       INTEGER NOT NULL DEFAULT -7,
+  rp_id           VARCHAR(255) NOT NULL,
+  device_label    VARCHAR(120) NOT NULL DEFAULT 'Apple 裝置',
+  sign_count      INTEGER NOT NULL DEFAULT 0,
+  last_used_at    TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_webauthn_rp_id ON webauthn_credentials(rp_id);
+
+-- =============================================================================
 -- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）
 -- =============================================================================
 
