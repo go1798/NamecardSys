@@ -1,0 +1,166 @@
+-- =============================================================================
+-- NamecardSys — PostgreSQL 資料庫架構（五表分離設計）
+-- 啟用擴充套件：pgcrypto（UUID）、pg_trgm（Trigram 模糊檢索）
+-- =============================================================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- =============================================================================
+-- 共用 Trigger 函式：自動更新 updated_at 時間戳記
+-- =============================================================================
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = NOW();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- =============================================================================
+-- 1. companies（台灣經濟部商工登記主檔）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS companies (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tax_id              VARCHAR(8) UNIQUE,
+  official_name       VARCHAR(255) NOT NULL,
+  entity_type         VARCHAR(32) NOT NULL DEFAULT 'company'
+                        CHECK (entity_type IN ('company', 'business', 'organization', 'foreign', 'unknown')),
+  registration_status VARCHAR(64),
+  representative      VARCHAR(120),
+  authorized_capital  BIGINT,
+  paid_in_capital     BIGINT,
+  established_date    DATE,
+  registered_address  TEXT,
+  business_items      JSONB NOT NULL DEFAULT '[]'::jsonb,
+  match_status        VARCHAR(32) NOT NULL DEFAULT 'unmatched'
+                        CHECK (match_status IN ('exact', 'fuzzy_matched', 'ambiguous', 'not_found', 'not_applicable', 'unmatched')),
+  raw_gov_data        JSONB,
+  last_synced_at      TIMESTAMPTZ,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_companies_updated_at ON companies;
+CREATE TRIGGER trg_companies_updated_at
+  BEFORE UPDATE ON companies
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+-- =============================================================================
+-- 2. cards（名片主檔）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS cards (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id          UUID REFERENCES companies(id) ON DELETE SET NULL,
+  referrer_id         UUID REFERENCES cards(id) ON DELETE SET NULL,
+  full_name           VARCHAR(120),
+  english_name        VARCHAR(120),
+  titles              JSONB NOT NULL DEFAULT '[]'::jsonb,
+  department          VARCHAR(160),
+  company_name        VARCHAR(255),
+  company_tax_id      VARCHAR(8),
+  phones              JSONB NOT NULL DEFAULT '[]'::jsonb,
+  emails              JSONB NOT NULL DEFAULT '[]'::jsonb,
+  social_links        JSONB NOT NULL DEFAULT '{}'::jsonb,
+  website             VARCHAR(512),
+  address             TEXT,
+  front_image_url     TEXT,
+  back_image_url      TEXT,
+  crop_corners        JSONB,
+  met_at              VARCHAR(255),
+  industry_category   VARCHAR(120),
+  candidate_companies JSONB NOT NULL DEFAULT '[]'::jsonb,
+  raw_ocr_text        TEXT,
+  ai_confidence       NUMERIC(3,2) CHECK (ai_confidence IS NULL OR (ai_confidence >= 0 AND ai_confidence <= 1)),
+  is_starred          BOOLEAN NOT NULL DEFAULT FALSE,
+  needs_review        BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_cards_tax_id_digits CHECK (company_tax_id IS NULL OR company_tax_id ~ '^[0-9]{8}$'),
+  CONSTRAINT chk_cards_no_self_referrer CHECK (referrer_id IS NULL OR referrer_id <> id)
+);
+
+DROP TRIGGER IF EXISTS trg_cards_updated_at ON cards;
+CREATE TRIGGER trg_cards_updated_at
+  BEFORE UPDATE ON cards
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+-- =============================================================================
+-- 3. card_notes（互動跟進紀錄時間軸）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS card_notes (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  card_id             UUID NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  note_type           VARCHAR(32) NOT NULL DEFAULT 'general'
+                        CHECK (note_type IN ('meeting', 'call', 'negotiation', 'followup', 'general')),
+  content             TEXT NOT NULL,
+  event_date          DATE NOT NULL DEFAULT CURRENT_DATE,
+  next_followup_date  DATE,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_card_notes_updated_at ON card_notes;
+CREATE TRIGGER trg_card_notes_updated_at
+  BEFORE UPDATE ON card_notes
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+-- =============================================================================
+-- 4. tags & card_tags（多對多標籤系統）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS tags (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name        VARCHAR(64) NOT NULL UNIQUE,
+  color       VARCHAR(16) NOT NULL DEFAULT '#3B82F6',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_tags_updated_at ON tags;
+CREATE TRIGGER trg_tags_updated_at
+  BEFORE UPDATE ON tags
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS card_tags (
+  card_id     UUID NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  tag_id      UUID NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (card_id, tag_id)
+);
+
+-- =============================================================================
+-- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）
+-- =============================================================================
+
+-- 外鍵與常用篩選索引
+CREATE INDEX IF NOT EXISTS idx_cards_company_id ON cards(company_id);
+CREATE INDEX IF NOT EXISTS idx_cards_referrer_id ON cards(referrer_id);
+CREATE INDEX IF NOT EXISTS idx_cards_company_tax_id ON cards(company_tax_id);
+CREATE INDEX IF NOT EXISTS idx_cards_is_starred ON cards(is_starred) WHERE is_starred = TRUE;
+CREATE INDEX IF NOT EXISTS idx_cards_needs_review ON cards(needs_review) WHERE needs_review = TRUE;
+CREATE INDEX IF NOT EXISTS idx_cards_created_at_desc ON cards(created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_card_notes_card_id ON card_notes(card_id);
+CREATE INDEX IF NOT EXISTS idx_card_notes_event_date ON card_notes(event_date DESC);
+CREATE INDEX IF NOT EXISTS idx_card_notes_next_followup ON card_notes(next_followup_date) WHERE next_followup_date IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_card_tags_tag_id ON card_tags(tag_id);
+CREATE INDEX IF NOT EXISTS idx_companies_tax_id ON companies(tax_id);
+
+-- JSONB 結構化查詢索引（jsonb_path_ops）
+CREATE INDEX IF NOT EXISTS idx_cards_phones_gin ON cards USING GIN (phones jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_emails_gin ON cards USING GIN (emails jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_titles_gin ON cards USING GIN (titles jsonb_path_ops);
+
+-- pg_trgm 毫秒級多維度模糊搜尋 GIN 索引
+CREATE INDEX IF NOT EXISTS idx_cards_full_name_trgm ON cards USING GIN (full_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_english_name_trgm ON cards USING GIN (english_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_company_name_trgm ON cards USING GIN (company_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_met_at_trgm ON cards USING GIN (met_at gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_raw_ocr_text_trgm ON cards USING GIN (raw_ocr_text gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_companies_official_name_trgm ON companies USING GIN (official_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_companies_representative_trgm ON companies USING GIN (representative gin_trgm_ops);

@@ -1,0 +1,294 @@
+import { GoogleGenAI, Type, type Schema } from '@google/genai';
+import { env } from '../config/env.js';
+import type { ExtractedCardData, PhoneEntry } from '../types/index.js';
+
+export interface VisionImageInput {
+  buffer: Buffer;
+  mimeType: string;
+}
+
+/**
+ * Gemini Vision Structured Outputs 扁平化 JSON Schema
+ * 強制要求模型嚴格遵守欄位格式，杜絕非預期結構與幻覺補全
+ */
+const NAMECARD_RESPONSE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    full_name: {
+      type: Type.STRING,
+      nullable: true,
+      description: '聯絡人中文或主要姓名；名片未印製或看不清楚請回傳 null',
+    },
+    english_name: {
+      type: Type.STRING,
+      nullable: true,
+      description: '聯絡人英文姓名；未印製請回傳 null',
+    },
+    titles: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '職稱清單（例如 ["共同創辦人", "技術長"]），無則空陣列',
+    },
+    department: {
+      type: Type.STRING,
+      nullable: true,
+      description: '部門名稱；未印製請回傳 null',
+    },
+    company_name: {
+      type: Type.STRING,
+      nullable: true,
+      description: '公司、行號、組織全銜；未印製請回傳 null',
+    },
+    company_tax_id: {
+      type: Type.STRING,
+      nullable: true,
+      description: '台灣 8 碼統一編號（純數字，例如 24536806）；未印製請回傳 null',
+    },
+    phones: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          type: {
+            type: Type.STRING,
+            enum: ['mobile', 'office', 'fax', 'other'],
+            description: '號碼分類：mobile 手機、office 市話/公司、fax 傳真、other 其他',
+          },
+          number: {
+            type: Type.STRING,
+            description: '電話號碼本文（不含分機）',
+          },
+          ext: {
+            type: Type.STRING,
+            nullable: true,
+            description: '分機號碼（僅數字，無分機請回傳 null）',
+          },
+        },
+        required: ['type', 'number', 'ext'],
+      },
+      description: '所有電話號碼陣列',
+    },
+    emails: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '電子郵件清單',
+    },
+    website: {
+      type: Type.STRING,
+      nullable: true,
+      description: '公司或個人網站網址；未印製請回傳 null',
+    },
+    address: {
+      type: Type.STRING,
+      nullable: true,
+      description: '完整地址；未印製請回傳 null',
+    },
+    social_links: {
+      type: Type.OBJECT,
+      properties: {
+        line: { type: Type.STRING, nullable: true, description: 'LINE ID 或連結' },
+        linkedin: { type: Type.STRING, nullable: true, description: 'LinkedIn 帳號或連結' },
+        wechat: { type: Type.STRING, nullable: true, description: 'WeChat ID' },
+      },
+      required: ['line', 'linkedin', 'wechat'],
+    },
+    industry_category: {
+      type: Type.STRING,
+      nullable: true,
+      description: '依名片營業項目推斷之簡短產業分類（例如 軟體科技、精密製造）；無法判斷則 null',
+    },
+    raw_ocr_text: {
+      type: Type.STRING,
+      nullable: true,
+      description: '名片正反面所有可見文字之完整原始逐字轉錄',
+    },
+    ai_confidence: {
+      type: Type.NUMBER,
+      description: '整體辨識信心分數（0.00 至 1.00 之間），圖片模糊或有遮擋請如實調低',
+    },
+  },
+  required: [
+    'full_name',
+    'english_name',
+    'titles',
+    'department',
+    'company_name',
+    'company_tax_id',
+    'phones',
+    'emails',
+    'website',
+    'address',
+    'social_links',
+    'industry_category',
+    'raw_ocr_text',
+    'ai_confidence',
+  ],
+};
+
+const SYSTEM_PROMPT = `你是一位極度嚴謹的名片結構化辨識專家，專精於繁體中文、台灣商務名片與中英雙語名片。
+請仔細檢視提供的名片正面（以及可能提供的背面）影像，將資訊萃取為符合指定 JSON Schema 的結構化資料。
+
+【防幻覺絕對規則】
+1. 只能擷取名片圖片上「實際印製且可辨識」的資訊。
+2. 任何看不清楚、被遮擋、或名片未印製的欄位，一律回傳 null（字串欄位）或空陣列 []（陣列欄位）。
+3. 嚴禁自行猜測、腦補統一編號、電話號碼、Email、網址或地址。
+4. company_tax_id 若有印製統編（常標示為「統編」「統一編號」「Tax ID」「GUI」），請清洗為 8 碼純數字；若位數不是 8 碼，回傳 null。
+5. phones 請準確區分 mobile（台灣 09 開頭或標示 M/Cell/Mobile）、office（市話 02/03/04 等或 T/Tel）、fax（F/Fax）與 other，並將分機號碼（ext/#/分機）獨立拆到 ext 欄位。
+6. 正反面圖片若分別為中英文版，請合併整合為同一位聯絡人資料（中文名放 full_name、英文名放 english_name）。
+7. ai_confidence 請誠實評估（0.00 ~ 1.00）：清晰完整給 0.85~0.99；反光、模糊或有不確定字元請低於 0.75。`;
+
+/**
+ * 清洗統一編號為 8 碼純數字（不合法則回傳 null）
+ */
+export function sanitizeTaxId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  return digits.length === 8 ? digits : null;
+}
+
+/**
+ * 清洗並正規化 AI 辨識結果，執行防幻覺二次檢查與低信心標記
+ */
+export function normalizeExtractedCard(raw: Record<string, unknown>): ExtractedCardData {
+  const cleanStr = (val: unknown): string | null => {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'null' || trimmed === 'N/A') return null;
+    return trimmed;
+  };
+
+  const cleanStrArray = (val: unknown): string[] => {
+    if (!Array.isArray(val)) return [];
+    const unique = new Set<string>();
+    for (const item of val) {
+      const s = cleanStr(item);
+      if (s) unique.add(s);
+    }
+    return [...unique];
+  };
+
+  const rawPhones = Array.isArray(raw.phones) ? raw.phones : [];
+  const phones: PhoneEntry[] = [];
+  for (const item of rawPhones) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const number = cleanStr(obj.number);
+    if (!number) continue;
+    const rawType = cleanStr(obj.type) ?? 'other';
+    const type: PhoneEntry['type'] =
+      rawType === 'mobile' || rawType === 'office' || rawType === 'fax' || rawType === 'other'
+        ? rawType
+        : 'other';
+    phones.push({
+      type,
+      number,
+      ext: cleanStr(obj.ext),
+    });
+  }
+
+  const rawSocial =
+    raw.social_links && typeof raw.social_links === 'object'
+      ? (raw.social_links as Record<string, unknown>)
+      : {};
+
+  const confidenceRaw = Number(raw.ai_confidence);
+  const ai_confidence = Number.isFinite(confidenceRaw)
+    ? Math.min(1, Math.max(0, Math.round(confidenceRaw * 100) / 100))
+    : 0.5;
+
+  const emails = cleanStrArray(raw.emails).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+
+  return {
+    full_name: cleanStr(raw.full_name),
+    english_name: cleanStr(raw.english_name),
+    titles: cleanStrArray(raw.titles),
+    department: cleanStr(raw.department),
+    company_name: cleanStr(raw.company_name),
+    company_tax_id: sanitizeTaxId(cleanStr(raw.company_tax_id)),
+    phones,
+    emails,
+    website: cleanStr(raw.website),
+    address: cleanStr(raw.address),
+    social_links: {
+      line: cleanStr(rawSocial.line),
+      linkedin: cleanStr(rawSocial.linkedin),
+      wechat: cleanStr(rawSocial.wechat),
+    },
+    industry_category: cleanStr(raw.industry_category),
+    raw_ocr_text: cleanStr(raw.raw_ocr_text),
+    ai_confidence,
+    needs_review: ai_confidence < 0.75,
+  };
+}
+
+export class GeminiVisionService {
+  private client: GoogleGenAI | null = null;
+
+  private getClient(): GoogleGenAI {
+    if (!env.GEMINI_API_KEY) {
+      throw new Error('未設定 GEMINI_API_KEY 環境變數，無法呼叫 Gemini Vision API。');
+    }
+    if (!this.client) {
+      this.client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+    }
+    return this.client;
+  }
+
+  public isConfigured(): boolean {
+    return Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY !== 'your_gemini_api_key_here');
+  }
+
+  /**
+   * 呼叫 Gemini Vision API 並強制套用 Structured Outputs JSON Schema
+   */
+  public async extractNamecard(
+    frontImage: VisionImageInput,
+    backImage?: VisionImageInput | null
+  ): Promise<ExtractedCardData> {
+    const ai = this.getClient();
+
+    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+      {
+        text: backImage
+          ? '以下為同一張名片的「正面」與「背面」透視校正圖檔，請合併抽取結構化欄位：'
+          : '以下為名片「正面」透視校正圖檔，請抽取結構化欄位：',
+      },
+      {
+        inlineData: {
+          mimeType: frontImage.mimeType,
+          data: frontImage.buffer.toString('base64'),
+        },
+      },
+    ];
+
+    if (backImage) {
+      parts.push({
+        inlineData: {
+          mimeType: backImage.mimeType,
+          data: backImage.buffer.toString('base64'),
+        },
+      });
+    }
+
+    const response = await ai.models.generateContent({
+      model: env.GEMINI_MODEL,
+      contents: [{ role: 'user', parts }],
+      config: {
+        systemInstruction: SYSTEM_PROMPT,
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: NAMECARD_RESPONSE_SCHEMA,
+      },
+    });
+
+    const rawText = response.text;
+    if (!rawText) {
+      throw new Error('Gemini Vision API 回傳空白內容');
+    }
+
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    return normalizeExtractedCard(parsed);
+  }
+}
+
+export const geminiVisionService = new GeminiVisionService();

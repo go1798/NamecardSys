@@ -1,0 +1,781 @@
+import { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Loader2,
+  Search,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  CandidateCompany,
+  CropCorners,
+  DuplicateMatch,
+  MoeaEnrichmentResult,
+  PhoneEntry,
+  TagRecord,
+} from '../types';
+import { apiClient, type CreateCardPayload } from '../services/api';
+import type { PerspectiveWarpResult } from '../utils/opencvScanner';
+import { formatCapitalInWan } from '../utils/format';
+import { PerspectiveCropper } from './PerspectiveCropper';
+
+interface ScanModalProps {
+  isOpen: boolean;
+  isDemoMode: boolean;
+  tags: TagRecord[];
+  onClose: () => void;
+  onSaveCard: (payload: CreateCardPayload) => Promise<void>;
+}
+
+interface WarpedSide {
+  result: PerspectiveWarpResult;
+  corners: CropCorners;
+}
+
+export function ScanModal({
+  isOpen,
+  isDemoMode,
+  tags,
+  onClose,
+  onSaveCard,
+}: ScanModalProps) {
+  const frontInputRef = useRef<HTMLInputElement | null>(null);
+  const backInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [step, setStep] = useState<'upload' | 'crop' | 'review'>('upload');
+  const [croppingSide, setCroppingSide] = useState<'front' | 'back'>('front');
+  const [pendingRawSrc, setPendingRawSrc] = useState<string | null>(null);
+  const [batchQueue, setBatchQueue] = useState<File[]>([]);
+
+  const [frontWarped, setFrontWarped] = useState<WarpedSide | null>(null);
+  const [backWarped, setBackWarped] = useState<WarpedSide | null>(null);
+
+  const [analyzing, setAnalyzing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // 結構化建檔表單狀態
+  const [frontImageUrl, setFrontImageUrl] = useState<string | null>(null);
+  const [backImageUrl, setBackImageUrl] = useState<string | null>(null);
+  const [fullName, setFullName] = useState('');
+  const [englishName, setEnglishName] = useState('');
+  const [titlesText, setTitlesText] = useState('');
+  const [department, setDepartment] = useState('');
+  const [companyName, setCompanyName] = useState('');
+  const [taxId, setTaxId] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [officePhone, setOfficePhone] = useState('');
+  const [officeExt, setOfficeExt] = useState('');
+  const [email, setEmail] = useState('');
+  const [website, setWebsite] = useState('');
+  const [address, setAddress] = useState('');
+  const [metAt, setMetAt] = useState('');
+  const [industry, setIndustry] = useState('');
+  const [rawOcrText, setRawOcrText] = useState<string | null>(null);
+  const [aiConfidence, setAiConfidence] = useState<number | null>(null);
+  const [needsReview, setNeedsReview] = useState(false);
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  const [moeaResult, setMoeaResult] = useState<MoeaEnrichmentResult | null>(null);
+  const [selectedCompany, setSelectedCompany] = useState<CandidateCompany | null>(null);
+  const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const [lookingUpMoea, setLookingUpMoea] = useState(false);
+
+  if (!isOpen) return null;
+
+  const resetForm = () => {
+    setStep('upload');
+    setPendingRawSrc(null);
+    setFrontWarped(null);
+    setBackWarped(null);
+    setErrorMsg(null);
+    setFrontImageUrl(null);
+    setBackImageUrl(null);
+    setFullName('');
+    setEnglishName('');
+    setTitlesText('');
+    setDepartment('');
+    setCompanyName('');
+    setTaxId('');
+    setMobile('');
+    setOfficePhone('');
+    setOfficeExt('');
+    setEmail('');
+    setWebsite('');
+    setAddress('');
+    setMetAt('');
+    setIndustry('');
+    setRawOcrText(null);
+    setAiConfidence(null);
+    setNeedsReview(false);
+    setSelectedTagIds([]);
+    setMoeaResult(null);
+    setSelectedCompany(null);
+    setDuplicates([]);
+  };
+
+  const openCropForFile = (file: File, side: 'front' | 'back') => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCroppingSide(side);
+      setPendingRawSrc(String(reader.result));
+      setStep('crop');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFilesSelected = (files: FileList | null, side: 'front' | 'back') => {
+    if (!files || files.length === 0) return;
+    const fileArr = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (fileArr.length === 0) return;
+    if (side === 'front' && fileArr.length > 1) {
+      // 支援批次拖曳多張名片依序校正建檔
+      setBatchQueue(fileArr.slice(1));
+    }
+    openCropForFile(fileArr[0], side);
+  };
+
+  const handleCropConfirmed = (result: PerspectiveWarpResult, corners: CropCorners) => {
+    if (croppingSide === 'front') {
+      setFrontWarped({ result, corners });
+      setFrontImageUrl(result.dataUrl);
+    } else {
+      setBackWarped({ result, corners });
+      setBackImageUrl(result.dataUrl);
+    }
+    setPendingRawSrc(null);
+    setStep('upload');
+  };
+
+  const handleAnalyzeWithAi = async () => {
+    if (!frontWarped) {
+      setStep('review');
+      return;
+    }
+
+    setAnalyzing(true);
+    setErrorMsg(null);
+
+    if (isDemoMode) {
+      // 試用模式：保留真實透視拉平後的 WebP 影像，並示範結構化辨識結果供編輯
+      await new Promise((r) => setTimeout(r, 650));
+      setFrontImageUrl(frontWarped.result.dataUrl);
+      setBackImageUrl(backWarped?.result.dataUrl ?? null);
+      setFullName('陳柏宇');
+      setEnglishName('Eric Chen');
+      setTitlesText('產品副理');
+      setCompanyName('智聯綠能科技股份有限公司');
+      setTaxId('90128475');
+      setMobile('0921-604-882');
+      setEmail('eric.chen@smartgreen.tw');
+      setAddress('新竹縣竹北市高鐵七路65號12樓');
+      setIndustry('綠能與物聯網');
+      setAiConfidence(0.92);
+      setNeedsReview(false);
+      setMoeaResult({
+        match_status: 'exact',
+        selected: {
+          tax_id: '90128475',
+          official_name: '智聯綠能科技股份有限公司',
+          entity_type: 'company',
+          registration_status: '核准設立',
+          representative: '陳柏宇',
+          authorized_capital: 50000000,
+          paid_in_capital: 30000000,
+          established_date: '2021-04-15',
+          registered_address: '新竹縣竹北市高鐵七路65號12樓',
+          business_items: ['CC01080 電子零組件製造業', 'IG03010 能源技術服務業'],
+          match_score: 100,
+          match_reasons: ['統一編號精準相符 (試用模式範例)'],
+        },
+        candidates: [],
+      });
+      setSelectedCompany({
+        tax_id: '90128475',
+        official_name: '智聯綠能科技股份有限公司',
+        entity_type: 'company',
+        registration_status: '核准設立',
+        representative: '陳柏宇',
+        authorized_capital: 50000000,
+        paid_in_capital: 30000000,
+        established_date: '2021-04-15',
+        registered_address: '新竹縣竹北市高鐵七路65號12樓',
+        business_items: ['CC01080 電子零組件製造業', 'IG03010 能源技術服務業'],
+        match_score: 100,
+        match_reasons: ['統一編號精準相符 (試用模式範例)'],
+      });
+      setAnalyzing(false);
+      setStep('review');
+      return;
+    }
+
+    try {
+      const res = await apiClient.analyzeScan(
+        frontWarped.result.blob,
+        backWarped?.result.blob ?? null
+      );
+      setFrontImageUrl(res.front_image_url);
+      setBackImageUrl(res.back_image_url);
+      setFullName(res.extracted.full_name ?? '');
+      setEnglishName(res.extracted.english_name ?? '');
+      setTitlesText(res.extracted.titles.join(', '));
+      setDepartment(res.extracted.department ?? '');
+      setCompanyName(res.extracted.company_name ?? '');
+      setTaxId(res.extracted.company_tax_id ?? res.moea.selected?.tax_id ?? '');
+
+      const firstMobile = res.extracted.phones.find((p) => p.type === 'mobile');
+      const firstOffice = res.extracted.phones.find((p) => p.type !== 'mobile');
+      setMobile(firstMobile?.number ?? '');
+      setOfficePhone(firstOffice?.number ?? '');
+      setOfficeExt(firstOffice?.ext ?? '');
+      setEmail(res.extracted.emails[0] ?? '');
+      setWebsite(res.extracted.website ?? '');
+      setAddress(res.extracted.address ?? '');
+      setIndustry(res.extracted.industry_category ?? '');
+      setRawOcrText(res.extracted.raw_ocr_text);
+      setAiConfidence(res.extracted.ai_confidence);
+      setNeedsReview(res.extracted.needs_review || res.duplicates.length > 0);
+      setMoeaResult(res.moea);
+      setSelectedCompany(res.moea.selected);
+      setDuplicates(res.duplicates);
+      setStep('review');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `${err.message}（您仍可繼續手動填寫並建檔）`
+          : 'AI 辨識失敗，請改為手動填寫'
+      );
+      setFrontImageUrl(frontWarped.result.dataUrl);
+      setBackImageUrl(backWarped?.result.dataUrl ?? null);
+      setStep('review');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleManualMoeaLookup = async () => {
+    if (isDemoMode) return;
+    setLookingUpMoea(true);
+    try {
+      const result = await apiClient.moeaLookup({
+        tax_id: taxId || null,
+        company_name: companyName || null,
+        address: address || null,
+        full_name: fullName || null,
+      });
+      setMoeaResult(result);
+      setSelectedCompany(result.selected);
+      if (result.selected?.tax_id && !taxId) {
+        setTaxId(result.selected.tax_id);
+      }
+    } finally {
+      setLookingUpMoea(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const phones: PhoneEntry[] = [];
+      if (mobile.trim()) phones.push({ type: 'mobile', number: mobile.trim(), ext: null });
+      if (officePhone.trim()) {
+        phones.push({ type: 'office', number: officePhone.trim(), ext: officeExt.trim() || null });
+      }
+      const cleanTax = taxId.replace(/\D/g, '');
+      await onSaveCard({
+        full_name: fullName.trim() || null,
+        english_name: englishName.trim() || null,
+        titles: titlesText
+          .split(/[,，/]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        department: department.trim() || null,
+        company_name: companyName.trim() || null,
+        company_tax_id: cleanTax.length === 8 ? cleanTax : null,
+        phones,
+        emails: email.trim() ? [email.trim()] : [],
+        social_links: { line: null, linkedin: null, wechat: null },
+        website: website.trim() || null,
+        address: address.trim() || null,
+        front_image_url: frontImageUrl,
+        back_image_url: backImageUrl,
+        met_at: metAt.trim() || null,
+        industry_category: industry.trim() || null,
+        candidate_companies: moeaResult?.candidates ?? [],
+        selected_company: selectedCompany,
+        company_match_status: moeaResult?.match_status,
+        raw_ocr_text: rawOcrText,
+        ai_confidence: aiConfidence,
+        needs_review: needsReview,
+        tag_ids: selectedTagIds,
+      });
+
+      // 若還有批次佇列中的下一張名片，自動接續校正
+      if (batchQueue.length > 0) {
+        const [nextFile, ...rest] = batchQueue;
+        resetForm();
+        setBatchQueue(rest);
+        openCropForFile(nextFile, 'front');
+      } else {
+        resetForm();
+        onClose();
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '儲存名片失敗');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-6 backdrop-blur-xs">
+      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        {/* Modal 標題列 */}
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              掃描並建立新名片
+              {batchQueue.length > 0 && (
+                <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+                  批次待處理尚有 {batchQueue.length} 張
+                </span>
+              )}
+            </h2>
+            <p className="text-xs text-slate-500">
+              步驟：{step === 'upload' ? '1. 拍攝／拖曳上傳正反面' : step === 'crop' ? '2. OpenCV 四頂點透視校正' : '3. 核對 AI 辨識與台灣商工情報'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setBatchQueue([]);
+              onClose();
+            }}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Modal 內容 */}
+        <div className="flex-1 overflow-y-auto p-5">
+          {errorMsg && (
+            <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* 步驟 1：拍攝或拖曳正反面 */}
+          {step === 'upload' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {/* 正面卡片 */}
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleFilesSelected(e.dataTransfer.files, 'front');
+                  }}
+                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30"
+                >
+                  {frontWarped ? (
+                    <div className="w-full space-y-2">
+                      <img
+                        src={frontWarped.result.dataUrl}
+                        alt="已校正正面"
+                        className="mx-auto max-h-44 rounded-xl border border-slate-200 object-contain shadow-xs"
+                      />
+                      <p className="text-[11px] font-medium text-emerald-700">
+                        <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
+                        正面已校正（{frontWarped.result.width}×{frontWarped.result.height} WebP）
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => frontInputRef.current?.click()}
+                        className="text-xs font-medium text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        重新拍攝／更換正面
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-600 mb-3">
+                        <Camera className="h-6 w-6" />
+                      </div>
+                      <p className="text-sm font-bold text-slate-800">名片正面（必填）</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        手機點擊立即開啟相機，桌面支援拖曳單張或多張批次上傳
+                      </p>
+                      <div className="mt-4 flex flex-wrap justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => frontInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          選擇／拍攝正面
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  <input
+                    ref={frontInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => handleFilesSelected(e.target.files, 'front')}
+                  />
+                </div>
+
+                {/* 背面卡片 */}
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleFilesSelected(e.dataTransfer.files, 'back');
+                  }}
+                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30"
+                >
+                  {backWarped ? (
+                    <div className="w-full space-y-2">
+                      <img
+                        src={backWarped.result.dataUrl}
+                        alt="已校正背面"
+                        className="mx-auto max-h-44 rounded-xl border border-slate-200 object-contain shadow-xs"
+                      />
+                      <p className="text-[11px] font-medium text-emerald-700">
+                        <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
+                        背面已校正（{backWarped.result.width}×{backWarped.result.height} WebP）
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => backInputRef.current?.click()}
+                        className="text-xs font-medium text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        重新拍攝／更換背面
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-200/80 text-slate-600 mb-3">
+                        <Upload className="h-6 w-6" />
+                      </div>
+                      <p className="text-sm font-bold text-slate-700">名片背面（選填，如英文版）</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        AI 會自動合併中英文正反面資訊為同一筆聯絡人
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => backInputRef.current?.click()}
+                        className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        選擇／拍攝背面
+                      </button>
+                    </>
+                  )}
+                  <input
+                    ref={backInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => handleFilesSelected(e.target.files, 'back')}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setStep('review')}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                >
+                  無圖檔，直接手動建檔 →
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!frontWarped || analyzing}
+                  onClick={handleAnalyzeWithAi}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
+                >
+                  {analyzing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Gemini Vision AI 辨識＋商工查詢中...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      啟動 AI 結構化辨識與商工補齊
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 步驟 2：OpenCV + jscanify 四頂點透視校正 */}
+          {step === 'crop' && pendingRawSrc && (
+            <PerspectiveCropper
+              imageSrc={pendingRawSrc}
+              sideLabel={croppingSide === 'front' ? '名片正面' : '名片背面'}
+              onConfirm={handleCropConfirmed}
+              onCancel={() => {
+                setPendingRawSrc(null);
+                setStep('upload');
+              }}
+            />
+          )}
+
+          {/* 步驟 3：核對 AI 辨識結果、去重警告與商工資訊 */}
+          {step === 'review' && (
+            <form onSubmit={handleSave} className="space-y-4">
+              {/* 去重偵測警告 */}
+              {duplicates.length > 0 && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 text-rose-600" />
+                    入庫前去重偵測：發現 {duplicates.length} 筆疑似重複名片
+                  </p>
+                  <ul className="mt-1.5 list-disc pl-5 space-y-0.5">
+                    {duplicates.map((d) => (
+                      <li key={d.card_id}>
+                        {d.full_name || '未命名'}（{d.company_name || '無公司'}）—{' '}
+                        {d.reasons.join('、')}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* AI 辨識與商工結果預覽 */}
+              {selectedCompany && (
+                <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3 text-xs text-teal-950">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold">
+                      商工自動補齊：{selectedCompany.official_name}
+                      {selectedCompany.tax_id ? `（統編 ${selectedCompany.tax_id}）` : ''}
+                    </span>
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-teal-700 border border-teal-200">
+                      代表人：{selectedCompany.representative || '未知'} · 資本額：
+                      {formatCapitalInWan(
+                        selectedCompany.paid_in_capital ?? selectedCompany.authorized_capital
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">姓名</span>
+                  <input
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="例：林志明"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">英文名</span>
+                  <input
+                    value={englishName}
+                    onChange={(e) => setEnglishName(e.target.value)}
+                    placeholder="例：Jason Lin"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">職稱（多職稱以逗號隔開）</span>
+                  <input
+                    value={titlesText}
+                    onChange={(e) => setTitlesText(e.target.value)}
+                    placeholder="例：共同創辦人, 技術長"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">部門</span>
+                  <input
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">公司／行號名稱</span>
+                  <input
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    placeholder="例：雲端智匯科技股份有限公司"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <div className="block text-xs">
+                  <span className="font-semibold text-slate-600">統一編號（8 碼純數字）</span>
+                  <div className="mt-1 flex gap-1.5">
+                    <input
+                      value={taxId}
+                      onChange={(e) => setTaxId(e.target.value)}
+                      maxLength={8}
+                      placeholder="例：24536806"
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                    {!isDemoMode && (
+                      <button
+                        type="button"
+                        onClick={handleManualMoeaLookup}
+                        disabled={lookingUpMoea}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Search className="h-3.5 w-3.5" />
+                        {lookingUpMoea ? '查詢中' : '查商工'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">手機號碼</span>
+                  <input
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                    placeholder="0912-345-678"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <label className="col-span-2 block">
+                    <span className="font-semibold text-slate-600">公司市話</span>
+                    <input
+                      value={officePhone}
+                      onChange={(e) => setOfficePhone(e.target.value)}
+                      placeholder="02-2720-8899"
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="font-semibold text-slate-600">分機</span>
+                    <input
+                      value={officeExt}
+                      onChange={(e) => setOfficeExt(e.target.value)}
+                      placeholder="201"
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">Email</span>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">認識場合</span>
+                  <input
+                    value={metAt}
+                    onChange={(e) => setMetAt(e.target.value)}
+                    placeholder="例：2026 COMPUTEX 展場"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs sm:col-span-2">
+                  <span className="font-semibold text-slate-600">地址</span>
+                  <input
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">網站</span>
+                  <input
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">產業分類</span>
+                  <input
+                    value={industry}
+                    onChange={(e) => setIndustry(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              {/* 選擇標籤 */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-xs font-semibold text-slate-600 mr-1">標籤：</span>
+                {tags.map((tag) => {
+                  const active = selectedTagIds.includes(tag.id);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedTagIds((prev) =>
+                          prev.includes(tag.id)
+                            ? prev.filter((id) => id !== tag.id)
+                            : [...prev, tag.id]
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium cursor-pointer ${
+                        active
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: tag.color }}
+                      />
+                      {tag.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setStep('upload')}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  ← 返回圖片上傳
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {saving ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      寫入資料庫...
+                    </>
+                  ) : (
+                    '確認並儲存名片'
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,890 @@
+import type { PoolClient } from 'pg';
+import { query, withTransaction } from '../db/pool.js';
+import type {
+  CandidateCompany,
+  CardNote,
+  CardRecord,
+  CompanyMatchStatus,
+  CompanyRecord,
+  DuplicateMatch,
+  PhoneEntry,
+  TagRecord,
+} from '../types/index.js';
+import type {
+  CreateCardInput,
+  CreateNoteInput,
+  CreateTagInput,
+  ListCardsQuery,
+  UpdateCardInput,
+} from '../schemas/validation.js';
+import { moeaGcisService } from './moeaGcis.service.js';
+
+interface RawCardRow {
+  id: string;
+  company_id: string | null;
+  referrer_id: string | null;
+  full_name: string | null;
+  english_name: string | null;
+  titles: string[];
+  department: string | null;
+  company_name: string | null;
+  company_tax_id: string | null;
+  phones: PhoneEntry[];
+  emails: string[];
+  social_links: { line: string | null; linkedin: string | null; wechat: string | null };
+  website: string | null;
+  address: string | null;
+  front_image_url: string | null;
+  back_image_url: string | null;
+  crop_corners: CardRecord['crop_corners'];
+  met_at: string | null;
+  industry_category: string | null;
+  candidate_companies: CandidateCompany[];
+  raw_ocr_text: string | null;
+  ai_confidence: string | number | null;
+  is_starred: boolean;
+  needs_review: boolean;
+  created_at: Date | string;
+  updated_at: Date | string;
+  // Joined company columns (prefixed comp_)
+  comp_id?: string | null;
+  comp_tax_id?: string | null;
+  comp_official_name?: string | null;
+  comp_entity_type?: CompanyRecord['entity_type'] | null;
+  comp_registration_status?: string | null;
+  comp_representative?: string | null;
+  comp_authorized_capital?: string | number | null;
+  comp_paid_in_capital?: string | number | null;
+  comp_established_date?: Date | string | null;
+  comp_registered_address?: string | null;
+  comp_business_items?: string[] | null;
+  comp_match_status?: CompanyMatchStatus | null;
+  comp_raw_gov_data?: Record<string, unknown> | null;
+  comp_last_synced_at?: Date | string | null;
+  comp_created_at?: Date | string | null;
+  comp_updated_at?: Date | string | null;
+  // Joined referrer
+  ref_id?: string | null;
+  ref_full_name?: string | null;
+  ref_company_name?: string | null;
+}
+
+function toIsoString(val: Date | string | null | undefined): string {
+  if (!val) return new Date().toISOString();
+  return val instanceof Date ? val.toISOString() : String(val);
+}
+
+function toDateOnlyString(val: Date | string | null | undefined): string | null {
+  if (!val) return null;
+  if (val instanceof Date) return val.toISOString().slice(0, 10);
+  return String(val).slice(0, 10);
+}
+
+function toNullableNumber(val: string | number | null | undefined): number | null {
+  if (val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function normalizePhoneDigits(phone: string): string {
+  return phone.replace(/\D/g, '');
+}
+
+const CARD_SELECT_SQL = `
+  SELECT
+    c.*,
+    comp.id AS comp_id,
+    comp.tax_id AS comp_tax_id,
+    comp.official_name AS comp_official_name,
+    comp.entity_type AS comp_entity_type,
+    comp.registration_status AS comp_registration_status,
+    comp.representative AS comp_representative,
+    comp.authorized_capital AS comp_authorized_capital,
+    comp.paid_in_capital AS comp_paid_in_capital,
+    comp.established_date AS comp_established_date,
+    comp.registered_address AS comp_registered_address,
+    comp.business_items AS comp_business_items,
+    comp.match_status AS comp_match_status,
+    comp.raw_gov_data AS comp_raw_gov_data,
+    comp.last_synced_at AS comp_last_synced_at,
+    comp.created_at AS comp_created_at,
+    comp.updated_at AS comp_updated_at,
+    ref.id AS ref_id,
+    ref.full_name AS ref_full_name,
+    ref.company_name AS ref_company_name
+  FROM cards c
+  LEFT JOIN companies comp ON c.company_id = comp.id
+  LEFT JOIN cards ref ON c.referrer_id = ref.id
+`;
+
+function mapCardRow(
+  row: RawCardRow,
+  tagsMap: Map<string, TagRecord[]>,
+  notesMap: Map<string, CardNote[]>
+): CardRecord {
+  const company: CompanyRecord | null = row.comp_id
+    ? {
+        id: row.comp_id,
+        tax_id: row.comp_tax_id ?? null,
+        official_name: row.comp_official_name ?? '',
+        entity_type: row.comp_entity_type ?? 'unknown',
+        registration_status: row.comp_registration_status ?? null,
+        representative: row.comp_representative ?? null,
+        authorized_capital: toNullableNumber(row.comp_authorized_capital),
+        paid_in_capital: toNullableNumber(row.comp_paid_in_capital),
+        established_date: toDateOnlyString(row.comp_established_date),
+        registered_address: row.comp_registered_address ?? null,
+        business_items: Array.isArray(row.comp_business_items) ? row.comp_business_items : [],
+        match_status: row.comp_match_status ?? 'unmatched',
+        raw_gov_data: row.comp_raw_gov_data ?? null,
+        last_synced_at: row.comp_last_synced_at ? toIsoString(row.comp_last_synced_at) : null,
+        created_at: toIsoString(row.comp_created_at),
+        updated_at: toIsoString(row.comp_updated_at),
+      }
+    : null;
+
+  return {
+    id: row.id,
+    company_id: row.company_id,
+    referrer_id: row.referrer_id,
+    full_name: row.full_name,
+    english_name: row.english_name,
+    titles: Array.isArray(row.titles) ? row.titles : [],
+    department: row.department,
+    company_name: row.company_name,
+    company_tax_id: row.company_tax_id,
+    phones: Array.isArray(row.phones) ? row.phones : [],
+    emails: Array.isArray(row.emails) ? row.emails : [],
+    social_links: row.social_links ?? { line: null, linkedin: null, wechat: null },
+    website: row.website,
+    address: row.address,
+    front_image_url: row.front_image_url,
+    back_image_url: row.back_image_url,
+    crop_corners: row.crop_corners ?? null,
+    met_at: row.met_at,
+    industry_category: row.industry_category,
+    candidate_companies: Array.isArray(row.candidate_companies) ? row.candidate_companies : [],
+    raw_ocr_text: row.raw_ocr_text,
+    ai_confidence: toNullableNumber(row.ai_confidence),
+    is_starred: Boolean(row.is_starred),
+    needs_review: Boolean(row.needs_review),
+    created_at: toIsoString(row.created_at),
+    updated_at: toIsoString(row.updated_at),
+    company,
+    referrer: row.ref_id
+      ? {
+          id: row.ref_id,
+          full_name: row.ref_full_name ?? null,
+          company_name: row.ref_company_name ?? null,
+        }
+      : null,
+    tags: tagsMap.get(row.id) ?? [],
+    notes: notesMap.get(row.id) ?? [],
+  };
+}
+
+/**
+ * 在既有交易內 upsert 商工登記公司主檔（有統編時依 tax_id ON CONFLICT 更新，無統編時依官銜新建）
+ */
+async function upsertCompanyInTx(
+  client: PoolClient,
+  candidate: CandidateCompany,
+  matchStatus: CompanyMatchStatus
+): Promise<string> {
+  if (candidate.tax_id) {
+    const res = await client.query<{ id: string }>(
+      `
+      INSERT INTO companies (
+        tax_id, official_name, entity_type, registration_status,
+        representative, authorized_capital, paid_in_capital,
+        established_date, registered_address, business_items,
+        match_status, raw_gov_data, last_synced_at
+      ) VALUES (
+        $1, $2, $3, $4,
+        $5, $6, $7,
+        $8, $9, $10::jsonb,
+        $11, $12::jsonb, NOW()
+      )
+      ON CONFLICT (tax_id) DO UPDATE SET
+        official_name = EXCLUDED.official_name,
+        entity_type = EXCLUDED.entity_type,
+        registration_status = EXCLUDED.registration_status,
+        representative = EXCLUDED.representative,
+        authorized_capital = EXCLUDED.authorized_capital,
+        paid_in_capital = EXCLUDED.paid_in_capital,
+        established_date = EXCLUDED.established_date,
+        registered_address = EXCLUDED.registered_address,
+        business_items = CASE
+          WHEN jsonb_array_length(EXCLUDED.business_items) > 0 THEN EXCLUDED.business_items
+          ELSE companies.business_items
+        END,
+        match_status = EXCLUDED.match_status,
+        raw_gov_data = COALESCE(EXCLUDED.raw_gov_data, companies.raw_gov_data),
+        last_synced_at = NOW()
+      RETURNING id
+      `,
+      [
+        candidate.tax_id,
+        candidate.official_name,
+        candidate.entity_type,
+        candidate.registration_status,
+        candidate.representative,
+        candidate.authorized_capital,
+        candidate.paid_in_capital,
+        candidate.established_date,
+        candidate.registered_address,
+        JSON.stringify(candidate.business_items ?? []),
+        matchStatus,
+        candidate.raw_gov_data ? JSON.stringify(candidate.raw_gov_data) : null,
+      ]
+    );
+    return res.rows[0].id;
+  }
+
+  // 無統編（例如協會／基金會／外商 not_applicable）
+  const existing = await client.query<{ id: string }>(
+    `SELECT id FROM companies WHERE tax_id IS NULL AND official_name = $1 LIMIT 1`,
+    [candidate.official_name]
+  );
+  if (existing.rows.length > 0) {
+    return existing.rows[0].id;
+  }
+
+  const inserted = await client.query<{ id: string }>(
+    `
+    INSERT INTO companies (
+      tax_id, official_name, entity_type, registration_status,
+      representative, authorized_capital, paid_in_capital,
+      established_date, registered_address, business_items,
+      match_status, raw_gov_data, last_synced_at
+    ) VALUES (
+      NULL, $1, $2, $3,
+      $4, $5, $6,
+      $7, $8, $9::jsonb,
+      $10, $11::jsonb, NOW()
+    )
+    RETURNING id
+    `,
+    [
+      candidate.official_name,
+      candidate.entity_type,
+      candidate.registration_status,
+      candidate.representative,
+      candidate.authorized_capital,
+      candidate.paid_in_capital,
+      candidate.established_date,
+      candidate.registered_address,
+      JSON.stringify(candidate.business_items ?? []),
+      matchStatus,
+      candidate.raw_gov_data ? JSON.stringify(candidate.raw_gov_data) : null,
+    ]
+  );
+  return inserted.rows[0].id;
+}
+
+export class CardService {
+  private async hydrateRelations(rows: RawCardRow[]): Promise<CardRecord[]> {
+    if (rows.length === 0) return [];
+    const cardIds = rows.map((r) => r.id);
+
+    const [tagsRes, notesRes] = await Promise.all([
+      query<{ card_id: string; id: string; name: string; color: string }>(
+        `
+        SELECT ct.card_id, t.id, t.name, t.color
+        FROM card_tags ct
+        JOIN tags t ON ct.tag_id = t.id
+        WHERE ct.card_id = ANY($1::uuid[])
+        ORDER BY t.name ASC
+        `,
+        [cardIds]
+      ),
+      query<{
+        id: string;
+        card_id: string;
+        note_type: CardNote['note_type'];
+        content: string;
+        event_date: Date | string;
+        next_followup_date: Date | string | null;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `
+        SELECT *
+        FROM card_notes
+        WHERE card_id = ANY($1::uuid[])
+        ORDER BY event_date DESC, created_at DESC
+        `,
+        [cardIds]
+      ),
+    ]);
+
+    const tagsMap = new Map<string, TagRecord[]>();
+    for (const row of tagsRes.rows) {
+      const list = tagsMap.get(row.card_id) ?? [];
+      list.push({ id: row.id, name: row.name, color: row.color });
+      tagsMap.set(row.card_id, list);
+    }
+
+    const notesMap = new Map<string, CardNote[]>();
+    for (const row of notesRes.rows) {
+      const list = notesMap.get(row.card_id) ?? [];
+      list.push({
+        id: row.id,
+        card_id: row.card_id,
+        note_type: row.note_type,
+        content: row.content,
+        event_date: toDateOnlyString(row.event_date) ?? new Date().toISOString().slice(0, 10),
+        next_followup_date: toDateOnlyString(row.next_followup_date),
+        created_at: toIsoString(row.created_at),
+        updated_at: toIsoString(row.updated_at),
+      });
+      notesMap.set(row.card_id, list);
+    }
+
+    return rows.map((row) => mapCardRow(row, tagsMap, notesMap));
+  }
+
+  /**
+   * 去重偵測：入庫前比對相同「姓名＋公司」、相同手機號碼或相同 Email
+   */
+  public async findDuplicates(params: {
+    fullName?: string | null;
+    companyName?: string | null;
+    phones?: PhoneEntry[];
+    emails?: string[];
+    excludeCardId?: string;
+  }): Promise<DuplicateMatch[]> {
+    const cleanName = params.fullName?.trim() || null;
+    const cleanCompany = params.companyName?.trim() || null;
+    const targetEmails = (params.emails ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean);
+    const targetPhones = (params.phones ?? [])
+      .map((p) => normalizePhoneDigits(p.number))
+      .filter((digits) => digits.length >= 7);
+
+    if (!cleanName && targetEmails.length === 0 && targetPhones.length === 0) {
+      return [];
+    }
+
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+
+    if (cleanName && cleanCompany) {
+      values.push(cleanName, cleanCompany);
+      conditions.push(
+        `(LOWER(TRIM(full_name)) = LOWER($${values.length - 1}) AND LOWER(TRIM(company_name)) = LOWER($${values.length}))`
+      );
+    }
+
+    if (targetEmails.length > 0) {
+      values.push(targetEmails);
+      conditions.push(
+        `EXISTS (SELECT 1 FROM jsonb_array_elements_text(emails) AS em WHERE LOWER(em) = ANY($${values.length}::text[]))`
+      );
+    }
+
+    if (targetPhones.length > 0) {
+      values.push(targetPhones);
+      conditions.push(
+        `EXISTS (SELECT 1 FROM jsonb_array_elements(phones) AS ph WHERE regexp_replace(ph->>'number', '\\D', '', 'g') = ANY($${values.length}::text[]))`
+      );
+    }
+
+    if (conditions.length === 0) return [];
+
+    let whereSql = `(${conditions.join(' OR ')})`;
+    if (params.excludeCardId) {
+      values.push(params.excludeCardId);
+      whereSql += ` AND id <> $${values.length}::uuid`;
+    }
+
+    const res = await query<{
+      id: string;
+      full_name: string | null;
+      company_name: string | null;
+      phones: PhoneEntry[];
+      emails: string[];
+    }>(`SELECT id, full_name, company_name, phones, emails FROM cards WHERE ${whereSql} LIMIT 10`, values);
+
+    return res.rows.map((row) => {
+      const reasons: string[] = [];
+      if (
+        cleanName &&
+        cleanCompany &&
+        row.full_name?.trim().toLowerCase() === cleanName.toLowerCase() &&
+        row.company_name?.trim().toLowerCase() === cleanCompany.toLowerCase()
+      ) {
+        reasons.push('姓名與公司名稱完全相同');
+      }
+
+      const rowEmails = (row.emails ?? []).map((e) => e.trim().toLowerCase());
+      const matchedEmail = targetEmails.find((e) => rowEmails.includes(e));
+      if (matchedEmail) {
+        reasons.push(`相同 Email：${matchedEmail}`);
+      }
+
+      const rowPhones = (row.phones ?? []).map((p) => normalizePhoneDigits(p.number));
+      const matchedPhone = targetPhones.find((p) => rowPhones.includes(p));
+      if (matchedPhone) {
+        reasons.push(`相同電話號碼：${matchedPhone}`);
+      }
+
+      return {
+        card_id: row.id,
+        full_name: row.full_name,
+        company_name: row.company_name,
+        reasons: reasons.length > 0 ? reasons : ['疑似重複名片'],
+      };
+    });
+  }
+
+  /**
+   * 多維度 pg_trgm 模糊搜尋與篩選（姓名、英文名、公司名稱、統一編號、代表人、認識場合、原始 OCR 全文）
+   */
+  public async listCards(filters: ListCardsQuery): Promise<{
+    items: CardRecord[];
+    total: number;
+  }> {
+    const whereClauses: string[] = [];
+    const values: unknown[] = [];
+
+    if (filters.starred !== undefined) {
+      values.push(filters.starred);
+      whereClauses.push(`c.is_starred = $${values.length}`);
+    }
+
+    if (filters.needs_review !== undefined) {
+      values.push(filters.needs_review);
+      whereClauses.push(`c.needs_review = $${values.length}`);
+    }
+
+    if (filters.tag_id) {
+      values.push(filters.tag_id);
+      whereClauses.push(
+        `EXISTS (SELECT 1 FROM card_tags ct WHERE ct.card_id = c.id AND ct.tag_id = $${values.length}::uuid)`
+      );
+    }
+
+    let orderBySql = 'c.is_starred DESC, c.updated_at DESC';
+
+    if (filters.q && filters.q.trim().length > 0) {
+      const q = filters.q.trim();
+      values.push(q);
+      const qIdx = values.length;
+      values.push(`%${q}%`);
+      const likeIdx = values.length;
+
+      whereClauses.push(`(
+        c.full_name ILIKE $${likeIdx}
+        OR c.english_name ILIKE $${likeIdx}
+        OR c.company_name ILIKE $${likeIdx}
+        OR c.company_tax_id ILIKE $${likeIdx}
+        OR c.met_at ILIKE $${likeIdx}
+        OR c.raw_ocr_text ILIKE $${likeIdx}
+        OR comp.official_name ILIKE $${likeIdx}
+        OR comp.representative ILIKE $${likeIdx}
+        OR comp.tax_id ILIKE $${likeIdx}
+        OR c.full_name % $${qIdx}
+        OR c.company_name % $${qIdx}
+        OR comp.representative % $${qIdx}
+      )`);
+
+      orderBySql = `
+        GREATEST(
+          COALESCE(similarity(c.full_name, $${qIdx}), 0),
+          COALESCE(similarity(c.english_name, $${qIdx}), 0),
+          COALESCE(similarity(c.company_name, $${qIdx}), 0),
+          COALESCE(similarity(comp.representative, $${qIdx}), 0),
+          COALESCE(similarity(c.met_at, $${qIdx}), 0)
+        ) DESC,
+        c.is_starred DESC,
+        c.updated_at DESC
+      `;
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+    const countRes = await query<{ total: string }>(
+      `SELECT COUNT(*)::text AS total FROM cards c LEFT JOIN companies comp ON c.company_id = comp.id ${whereSql}`,
+      values
+    );
+
+    const limitIdx = values.length + 1;
+    const offsetIdx = values.length + 2;
+    const listRes = await query<RawCardRow>(
+      `${CARD_SELECT_SQL} ${whereSql} ORDER BY ${orderBySql} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      [...values, filters.limit, filters.offset]
+    );
+
+    const items = await this.hydrateRelations(listRes.rows);
+    return {
+      items,
+      total: Number(countRes.rows[0]?.total ?? 0),
+    };
+  }
+
+  public async getCardById(id: string): Promise<CardRecord | null> {
+    const res = await query<RawCardRow>(`${CARD_SELECT_SQL} WHERE c.id = $1::uuid`, [id]);
+    if (res.rows.length === 0) return null;
+    const hydrated = await this.hydrateRelations(res.rows);
+    return hydrated[0] ?? null;
+  }
+
+  /**
+   * 交易安全建檔：將 companies upsert + cards insert + card_tags 寫入包在同一個 BEGIN/COMMIT/ROLLBACK 交易中
+   */
+  public async createCard(input: CreateCardInput): Promise<{
+    card: CardRecord;
+    duplicates: DuplicateMatch[];
+  }> {
+    let selectedCompany: CandidateCompany | null = input.selected_company ?? null;
+    let candidateCompanies: CandidateCompany[] = input.candidate_companies ?? [];
+    let matchStatus: CompanyMatchStatus = input.company_match_status ?? 'unmatched';
+
+    // 若未帶入已查好的商工資料且未明確略過，於寫入交易前先呼叫經濟部雙軌查詢
+    if (!selectedCompany && !input.skip_moea_lookup && (input.company_tax_id || input.company_name)) {
+      const moea = await moeaGcisService.enrich({
+        taxId: input.company_tax_id,
+        companyName: input.company_name,
+        address: input.address,
+        fullName: input.full_name,
+      });
+      selectedCompany = moea.selected;
+      candidateCompanies = moea.candidates;
+      matchStatus = moea.match_status;
+    }
+
+    const duplicates = await this.findDuplicates({
+      fullName: input.full_name,
+      companyName: input.company_name,
+      phones: input.phones,
+      emails: input.emails,
+    });
+
+    const computedNeedsReview =
+      input.needs_review ||
+      (input.ai_confidence !== null && input.ai_confidence < 0.75) ||
+      matchStatus === 'ambiguous' ||
+      duplicates.length > 0;
+
+    const cardId = await withTransaction(async (client) => {
+      let companyId: string | null = null;
+      if (selectedCompany) {
+        companyId = await upsertCompanyInTx(client, selectedCompany, matchStatus);
+      }
+
+      const resolvedTaxId = input.company_tax_id ?? selectedCompany?.tax_id ?? null;
+
+      const cardRes = await client.query<{ id: string }>(
+        `
+        INSERT INTO cards (
+          company_id, referrer_id, full_name, english_name,
+          titles, department, company_name, company_tax_id,
+          phones, emails, social_links, website, address,
+          front_image_url, back_image_url, crop_corners,
+          met_at, industry_category, candidate_companies,
+          raw_ocr_text, ai_confidence, is_starred, needs_review
+        ) VALUES (
+          $1, $2, $3, $4,
+          $5::jsonb, $6, $7, $8,
+          $9::jsonb, $10::jsonb, $11::jsonb, $12, $13,
+          $14, $15, $16::jsonb,
+          $17, $18, $19::jsonb,
+          $20, $21, $22, $23
+        )
+        RETURNING id
+        `,
+        [
+          companyId,
+          input.referrer_id ?? null,
+          input.full_name ?? null,
+          input.english_name ?? null,
+          JSON.stringify(input.titles ?? []),
+          input.department ?? null,
+          input.company_name ?? null,
+          resolvedTaxId,
+          JSON.stringify(input.phones ?? []),
+          JSON.stringify(input.emails ?? []),
+          JSON.stringify(input.social_links ?? { line: null, linkedin: null, wechat: null }),
+          input.website ?? null,
+          input.address ?? null,
+          input.front_image_url ?? null,
+          input.back_image_url ?? null,
+          input.crop_corners ? JSON.stringify(input.crop_corners) : null,
+          input.met_at ?? null,
+          input.industry_category ?? null,
+          JSON.stringify(candidateCompanies),
+          input.raw_ocr_text ?? null,
+          input.ai_confidence ?? null,
+          input.is_starred ?? false,
+          computedNeedsReview,
+        ]
+      );
+
+      const newCardId = cardRes.rows[0].id;
+
+      if (input.tag_ids && input.tag_ids.length > 0) {
+        for (const tagId of input.tag_ids) {
+          await client.query(
+            `INSERT INTO card_tags (card_id, tag_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
+            [newCardId, tagId]
+          );
+        }
+      }
+
+      return newCardId;
+    });
+
+    const card = await this.getCardById(cardId);
+    if (!card) {
+      throw new Error('名片建檔後讀取失敗');
+    }
+
+    return { card, duplicates };
+  }
+
+  /**
+   * 交易安全更新名片欄位與標籤（若更新 selected_company 則一併 upsert companies）
+   */
+  public async updateCard(id: string, input: UpdateCardInput): Promise<CardRecord | null> {
+    const existing = await this.getCardById(id);
+    if (!existing) return null;
+
+    await withTransaction(async (client) => {
+      let companyId = existing.company_id;
+
+      if (input.selected_company) {
+        companyId = await upsertCompanyInTx(
+          client,
+          input.selected_company,
+          input.company_match_status ?? 'fuzzy_matched'
+        );
+      }
+
+      const fields: string[] = [];
+      const values: unknown[] = [];
+
+      const pushField = (col: string, val: unknown, isJsonb = false) => {
+        values.push(isJsonb && val !== null ? JSON.stringify(val) : val);
+        fields.push(`${col} = $${values.length}${isJsonb ? '::jsonb' : ''}`);
+      };
+
+      if (input.selected_company !== undefined) pushField('company_id', companyId);
+      if (input.referrer_id !== undefined) pushField('referrer_id', input.referrer_id);
+      if (input.full_name !== undefined) pushField('full_name', input.full_name);
+      if (input.english_name !== undefined) pushField('english_name', input.english_name);
+      if (input.titles !== undefined) pushField('titles', input.titles, true);
+      if (input.department !== undefined) pushField('department', input.department);
+      if (input.company_name !== undefined) pushField('company_name', input.company_name);
+      if (input.company_tax_id !== undefined) pushField('company_tax_id', input.company_tax_id);
+      if (input.phones !== undefined) pushField('phones', input.phones, true);
+      if (input.emails !== undefined) pushField('emails', input.emails, true);
+      if (input.social_links !== undefined) pushField('social_links', input.social_links, true);
+      if (input.website !== undefined) pushField('website', input.website);
+      if (input.address !== undefined) pushField('address', input.address);
+      if (input.front_image_url !== undefined) pushField('front_image_url', input.front_image_url);
+      if (input.back_image_url !== undefined) pushField('back_image_url', input.back_image_url);
+      if (input.crop_corners !== undefined) pushField('crop_corners', input.crop_corners, true);
+      if (input.met_at !== undefined) pushField('met_at', input.met_at);
+      if (input.industry_category !== undefined) pushField('industry_category', input.industry_category);
+      if (input.candidate_companies !== undefined) {
+        pushField('candidate_companies', input.candidate_companies, true);
+      }
+      if (input.raw_ocr_text !== undefined) pushField('raw_ocr_text', input.raw_ocr_text);
+      if (input.ai_confidence !== undefined) pushField('ai_confidence', input.ai_confidence);
+      if (input.is_starred !== undefined) pushField('is_starred', input.is_starred);
+      if (input.needs_review !== undefined) pushField('needs_review', input.needs_review);
+
+      if (fields.length > 0) {
+        values.push(id);
+        await client.query(
+          `UPDATE cards SET ${fields.join(', ')} WHERE id = $${values.length}::uuid`,
+          values
+        );
+      }
+
+      if (input.tag_ids !== undefined) {
+        await client.query(`DELETE FROM card_tags WHERE card_id = $1::uuid`, [id]);
+        for (const tagId of input.tag_ids) {
+          await client.query(
+            `INSERT INTO card_tags (card_id, tag_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
+            [id, tagId]
+          );
+        }
+      }
+    });
+
+    return this.getCardById(id);
+  }
+
+  /**
+   * 人工切換同名行號／候選商工公司（交易安全更新 companies 與 cards）
+   */
+  public async selectCandidateCompany(
+    cardId: string,
+    candidate: CandidateCompany
+  ): Promise<CardRecord | null> {
+    const existing = await this.getCardById(cardId);
+    if (!existing) return null;
+
+    await withTransaction(async (client) => {
+      const companyId = await upsertCompanyInTx(client, candidate, 'exact');
+      await client.query(
+        `
+        UPDATE cards
+        SET company_id = $1::uuid,
+            company_tax_id = COALESCE($2, company_tax_id),
+            needs_review = FALSE
+        WHERE id = $3::uuid
+        `,
+        [companyId, candidate.tax_id, cardId]
+      );
+    });
+
+    return this.getCardById(cardId);
+  }
+
+  /**
+   * 重新同步該名片的台灣經濟部商工登記情報
+   */
+  public async resyncCompany(cardId: string): Promise<CardRecord | null> {
+    const existing = await this.getCardById(cardId);
+    if (!existing) return null;
+
+    const moea = await moeaGcisService.enrich({
+      taxId: existing.company_tax_id,
+      companyName: existing.company_name,
+      address: existing.address,
+      fullName: existing.full_name,
+    });
+
+    await withTransaction(async (client) => {
+      let companyId = existing.company_id;
+      if (moea.selected) {
+        companyId = await upsertCompanyInTx(client, moea.selected, moea.match_status);
+      }
+      await client.query(
+        `
+        UPDATE cards
+        SET company_id = $1,
+            company_tax_id = COALESCE($2, company_tax_id),
+            candidate_companies = $3::jsonb
+        WHERE id = $4::uuid
+        `,
+        [companyId, moea.selected?.tax_id ?? null, JSON.stringify(moea.candidates), cardId]
+      );
+    });
+
+    return this.getCardById(cardId);
+  }
+
+  public async deleteCard(id: string): Promise<boolean> {
+    const res = await query(`DELETE FROM cards WHERE id = $1::uuid`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  // --- 互動跟進紀錄 (card_notes) ---
+
+  public async addNote(cardId: string, input: CreateNoteInput): Promise<CardNote> {
+    const res = await query<{
+      id: string;
+      card_id: string;
+      note_type: CardNote['note_type'];
+      content: string;
+      event_date: Date | string;
+      next_followup_date: Date | string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `
+      INSERT INTO card_notes (card_id, note_type, content, event_date, next_followup_date)
+      VALUES ($1::uuid, $2, $3, COALESCE($4::date, CURRENT_DATE), $5::date)
+      RETURNING *
+      `,
+      [cardId, input.note_type, input.content, input.event_date ?? null, input.next_followup_date ?? null]
+    );
+
+    const row = res.rows[0];
+    return {
+      id: row.id,
+      card_id: row.card_id,
+      note_type: row.note_type,
+      content: row.content,
+      event_date: toDateOnlyString(row.event_date) ?? new Date().toISOString().slice(0, 10),
+      next_followup_date: toDateOnlyString(row.next_followup_date),
+      created_at: toIsoString(row.created_at),
+      updated_at: toIsoString(row.updated_at),
+    };
+  }
+
+  public async deleteNote(cardId: string, noteId: string): Promise<boolean> {
+    const res = await query(
+      `DELETE FROM card_notes WHERE id = $1::uuid AND card_id = $2::uuid`,
+      [noteId, cardId]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  // --- 標籤系統 (tags & card_tags) ---
+
+  public async listTags(): Promise<TagRecord[]> {
+    const res = await query<{
+      id: string;
+      name: string;
+      color: string;
+      card_count: string;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `
+      SELECT t.*, COUNT(ct.card_id)::text AS card_count
+      FROM tags t
+      LEFT JOIN card_tags ct ON t.id = ct.tag_id
+      GROUP BY t.id
+      ORDER BY t.name ASC
+      `
+    );
+
+    return res.rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      color: r.color,
+      card_count: Number(r.card_count),
+      created_at: toIsoString(r.created_at),
+      updated_at: toIsoString(r.updated_at),
+    }));
+  }
+
+  public async createTag(input: CreateTagInput): Promise<TagRecord> {
+    const res = await query<{
+      id: string;
+      name: string;
+      color: string;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `
+      INSERT INTO tags (name, color)
+      VALUES ($1, $2)
+      RETURNING *
+      `,
+      [input.name, input.color]
+    );
+
+    const row = res.rows[0];
+    return {
+      id: row.id,
+      name: row.name,
+      color: row.color,
+      card_count: 0,
+      created_at: toIsoString(row.created_at),
+      updated_at: toIsoString(row.updated_at),
+    };
+  }
+
+  public async deleteTag(id: string): Promise<boolean> {
+    const res = await query(`DELETE FROM tags WHERE id = $1::uuid`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+}
+
+export const cardService = new CardService();

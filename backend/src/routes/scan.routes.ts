@@ -1,0 +1,102 @@
+import { Router } from 'express';
+import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
+import { cardImageUpload } from '../middleware/upload.js';
+import { geminiVisionService } from '../services/geminiVision.service.js';
+import { moeaGcisService } from '../services/moeaGcis.service.js';
+import { storageService } from '../services/storage.service.js';
+import { cardService } from '../services/card.service.js';
+import { moeaLookupBodySchema } from '../schemas/validation.js';
+
+export const scanRouter = Router();
+
+/**
+ * POST /api/scan/analyze
+ * 接收前端已透視校正的 WebP 正反面圖檔：
+ * 1. 上傳至物件儲存（R2 / S3 / Local / Base64）
+ * 2. 呼叫 Gemini Vision Structured Outputs 抽取結構化名片欄位
+ * 3. 呼叫台灣經濟部商工登記雙軌查詢（統編精準 / 名稱加權模糊）
+ * 4. 執行入庫前去重預檢（姓名+公司、電話、Email）
+ */
+scanRouter.post(
+  '/analyze',
+  cardImageUpload.fields([
+    { name: 'front', maxCount: 1 },
+    { name: 'back', maxCount: 1 },
+  ]),
+  asyncHandler(async (req, res) => {
+    const files = req.files as Record<string, Express.Multer.File[]> | undefined;
+    const frontFile = files?.front?.[0];
+    const backFile = files?.back?.[0];
+
+    if (!frontFile) {
+      throw new HttpError(400, '請至少上傳名片正面圖檔（欄位名稱：front）');
+    }
+
+    // 1. 平行上傳圖檔至物件儲存
+    const [frontStored, backStored] = await Promise.all([
+      storageService.uploadImage(frontFile.buffer, frontFile.mimetype, 'front'),
+      backFile
+        ? storageService.uploadImage(backFile.buffer, backFile.mimetype, 'back')
+        : Promise.resolve(null),
+    ]);
+
+    // 2. AI 結構化視覺辨識
+    if (!geminiVisionService.isConfigured()) {
+      throw new HttpError(
+        503,
+        '後端尚未設定 GEMINI_API_KEY，無法進行 AI 辨識。請設定環境變數或手動填寫欄位。',
+        {
+          front_image_url: frontStored.url,
+          back_image_url: backStored?.url ?? null,
+        }
+      );
+    }
+
+    const extracted = await geminiVisionService.extractNamecard(
+      { buffer: frontFile.buffer, mimeType: frontFile.mimetype },
+      backFile ? { buffer: backFile.buffer, mimeType: backFile.mimetype } : null
+    );
+
+    // 3. 平行執行：台灣經濟部商工雙軌補齊 + 入庫前去重偵測
+    const [moea, duplicates] = await Promise.all([
+      moeaGcisService.enrich({
+        taxId: extracted.company_tax_id,
+        companyName: extracted.company_name,
+        address: extracted.address,
+        fullName: extracted.full_name,
+      }),
+      cardService.findDuplicates({
+        fullName: extracted.full_name,
+        companyName: extracted.company_name,
+        phones: extracted.phones,
+        emails: extracted.emails,
+      }),
+    ]);
+
+    res.json({
+      front_image_url: frontStored.url,
+      back_image_url: backStored?.url ?? null,
+      extracted,
+      moea,
+      duplicates,
+    });
+  })
+);
+
+/**
+ * POST /api/scan/moea-lookup
+ * 獨立呼叫台灣經濟部商工雙軌查詢（供手動修改統編或公司名稱後即時重查）
+ */
+scanRouter.post(
+  '/moea-lookup',
+  asyncHandler(async (req, res) => {
+    const body = moeaLookupBodySchema.parse(req.body);
+    const result = await moeaGcisService.enrich({
+      taxId: body.tax_id,
+      companyName: body.company_name,
+      address: body.address,
+      fullName: body.full_name,
+    });
+    res.json(result);
+  })
+);

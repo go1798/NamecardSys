@@ -1,0 +1,17 @@
+{
+  "name": "NamecardSys 雲端名片人脈管理系統",
+  "short_name": "NamecardSys",
+  "description": "跨裝置名片拍照校正、Gemini Vision AI 結構化辨識與台灣經濟部商工情報補齊",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
