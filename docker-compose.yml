@@ -34,7 +34,7 @@ services:
       CORS_ORIGIN: http://localhost:5173
       DATABASE_URL: postgresql://namecard:namecard_secret@postgres:5432/namecard_sys
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3001}
       S3_ENDPOINT: ${S3_ENDPOINT:-}

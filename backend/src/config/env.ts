@@ -12,7 +12,7 @@ const envSchema = z.object({
     .string()
     .default('postgresql://namecard:namecard_secret@localhost:5432/namecard_sys'),
   GEMINI_API_KEY: z.string().optional().default(''),
-  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   STORAGE_DRIVER: z.enum(['r2', 's3', 'local', 'base64']).default('local'),
   PUBLIC_BASE_URL: z.string().default('http://localhost:3001'),
   LOCAL_UPLOAD_DIR: z.string().default('./uploads'),
