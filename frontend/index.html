@@ -3,15 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5f7" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0b0d" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="description" content="NamecardSys 個人專屬雲端名片人脈管理系統：OpenCV 邊緣校正、Gemini Vision AI 辨識、台灣經濟部商工登記自動補齊" />
+    <meta name="description" content="NamecardSys 個人專屬雲端名片人脈管理系統：OpenCV 即時抓邊校正、Gemini Vision AI 辨識、台灣經濟部商工登記自動補齊" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <title>NamecardSys — 雲端名片人脈管理系統</title>
+    <title>NamecardSys — 雲端名片夾</title>
+    <script>
+      (function () {
+        var pref = localStorage.getItem('namecard_theme') || 'system';
+        var isDark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (isDark) document.documentElement.classList.add('dark');
+      })();
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+  <body class="antialiased selection:bg-indigo-500/30">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

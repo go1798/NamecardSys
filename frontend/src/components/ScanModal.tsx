@@ -27,6 +27,7 @@ import { LiveCameraScanner, type LiveCapturePayload } from './LiveCameraScanner'
 
 interface ScanModalProps {
   isOpen: boolean;
+  initialStep?: 'upload' | 'camera';
   isDemoMode: boolean;
   tags: TagRecord[];
   onClose: () => void;
@@ -41,6 +42,7 @@ interface WarpedSide {
 
 export function ScanModal({
   isOpen,
+  initialStep = 'upload',
   isDemoMode,
   tags,
   onClose,
@@ -49,7 +51,7 @@ export function ScanModal({
   const frontInputRef = useRef<HTMLInputElement | null>(null);
   const backInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [step, setStep] = useState<'upload' | 'camera' | 'crop' | 'review'>('upload');
+  const [step, setStep] = useState<'upload' | 'camera' | 'crop' | 'review'>(initialStep);
   const [croppingSide, setCroppingSide] = useState<'front' | 'back'>('front');
   const [pendingRawSrc, setPendingRawSrc] = useState<string | null>(null);
   const [batchQueue, setBatchQueue] = useState<File[]>([]);
@@ -59,9 +61,11 @@ export function ScanModal({
 
   useEffect(() => {
     if (isOpen) {
+      setCroppingSide('front');
+      setStep(initialStep);
       void ensureOpenCvLoaded(10000);
     }
-  }, [isOpen]);
+  }, [isOpen, initialStep]);
 
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -369,20 +373,20 @@ export function ScanModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-6 backdrop-blur-xs">
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-6 backdrop-blur-xs">
+      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-white/10 dark:bg-[#18181b] dark:text-white">
         {/* Modal 標題列 */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-white/10">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
               掃描並建立新名片
               {batchQueue.length > 0 && (
-                <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+                <span className="ml-2 rounded-full bg-indigo-500/20 px-2 py-0.5 text-xs font-semibold text-indigo-600 dark:text-indigo-300">
                   批次待處理尚有 {batchQueue.length} 張
                 </span>
               )}
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
               步驟：{step === 'upload' ? '1. 拍攝／拖曳上傳正反面' : step === 'crop' ? '2. OpenCV 四頂點透視校正' : '3. 核對 AI 辨識與台灣商工情報'}
             </p>
           </div>
@@ -393,7 +397,7 @@ export function ScanModal({
               setBatchQueue([]);
               onClose();
             }}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -419,7 +423,7 @@ export function ScanModal({
                     e.preventDefault();
                     handleFilesSelected(e.dataTransfer.files, 'front');
                   }}
-                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30"
+                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center transition hover:border-indigo-400 dark:border-white/15 dark:bg-white/[0.03] dark:hover:border-indigo-400/60"
                 >
                   {frontWarped ? (
                     <div className="w-full space-y-2">
@@ -462,8 +466,8 @@ export function ScanModal({
                       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-600 mb-3">
                         <Camera className="h-6 w-6" />
                       </div>
-                      <p className="text-sm font-bold text-slate-800">名片正面（必填）</p>
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="text-sm font-bold text-slate-800 dark:text-white">名片正面（必填）</p>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
                         開啟即時相機自動抓邊＋自動快門，或從相簿／桌面拖曳上傳
                       </p>
                       <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -478,7 +482,7 @@ export function ScanModal({
                         <button
                           type="button"
                           onClick={() => frontInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 cursor-pointer"
                         >
                           <ImageIcon className="h-3.5 w-3.5" />
                           相簿／檔案
@@ -503,7 +507,7 @@ export function ScanModal({
                     e.preventDefault();
                     handleFilesSelected(e.dataTransfer.files, 'back');
                   }}
-                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30"
+                  className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-5 text-center transition hover:border-indigo-400 dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-indigo-400/60"
                 >
                   {backWarped ? (
                     <div className="w-full space-y-2">
@@ -543,18 +547,18 @@ export function ScanModal({
                     </div>
                   ) : (
                     <>
-                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-200/80 text-slate-600 mb-3">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-200/80 text-slate-600 mb-3 dark:bg-white/10 dark:text-zinc-300">
                         <Upload className="h-6 w-6" />
                       </div>
-                      <p className="text-sm font-bold text-slate-700">名片背面（選填，如英文版）</p>
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="text-sm font-bold text-slate-700 dark:text-zinc-200">名片背面（選填，如英文版）</p>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
                         AI 會自動合併中英文正反面資訊為同一筆聯絡人
                       </p>
                       <div className="mt-4 flex flex-wrap justify-center gap-2">
                         <button
                           type="button"
                           onClick={() => openLiveCamera('back')}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700 dark:bg-white dark:text-slate-900 cursor-pointer"
                         >
                           <Camera className="h-3.5 w-3.5" />
                           即時抓邊拍照
@@ -562,7 +566,7 @@ export function ScanModal({
                         <button
                           type="button"
                           onClick={() => backInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 cursor-pointer"
                         >
                           <ImageIcon className="h-3.5 w-3.5" />
                           相簿／檔案
@@ -663,7 +667,7 @@ export function ScanModal({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 [&_span]:text-slate-600 dark:[&_span]:text-zinc-400 [&_input]:bg-slate-50 dark:[&_input]:bg-[#111114] dark:[&_input]:border-white/10 dark:[&_input]:text-white">
                 <label className="block text-xs">
                   <span className="font-semibold text-slate-600">姓名</span>
                   <input
@@ -877,7 +881,14 @@ export function ScanModal({
               backInputRef.current?.click();
             }
           }}
-          onClose={() => setStep('upload')}
+          onClose={() => {
+            if (initialStep === 'camera' && !frontWarped && !backWarped) {
+              resetForm();
+              onClose();
+            } else {
+              setStep('upload');
+            }
+          }}
         />
       )}
     </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  Expand,
+  FlipHorizontal2,
   Globe,
   Mail,
   MapPin,
@@ -21,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { CandidateCompany, CardRecord, NoteType, TagRecord } from '../types';
 import { getGoogleMapsUrl, normalizeWebsiteUrl, PHONE_TYPE_LABEL } from '../utils/format';
+import { ImageLightbox } from './ImageLightbox';
 import { MoeaCompanyCard } from './MoeaCompanyCard';
 import { NotesTimeline } from './NotesTimeline';
 
@@ -61,6 +64,9 @@ export function CardDetail({
 }: CardDetailProps) {
   const [copiedTaxId, setCopiedTaxId] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
   const [editDraft, setEditDraft] = useState({
     full_name: card.full_name ?? '',
     english_name: card.english_name ?? '',
@@ -74,6 +80,11 @@ export function CardDetail({
     industry_category: card.industry_category ?? '',
     referrer_id: card.referrer_id ?? '',
   });
+
+  useEffect(() => {
+    setPreviewSide('front');
+    setEditing(false);
+  }, [card.id]);
 
   const startEditing = () => {
     setEditDraft({
@@ -115,6 +126,10 @@ export function CardDetail({
   };
 
   const taxId = card.company_tax_id || card.company?.tax_id || null;
+  const activeImageUrl =
+    previewSide === 'back' && card.back_image_url
+      ? card.back_image_url
+      : card.front_image_url ?? null;
 
   const handleCopyTaxId = async () => {
     if (!taxId) return;
@@ -136,21 +151,60 @@ export function CardDetail({
   };
 
   const otherCards = allCards.filter((c) => c.id !== card.id);
+  const inputCls =
+    'mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white';
 
   return (
-    <main className="h-full overflow-y-auto bg-slate-50/70 p-4 sm:p-6">
-      <div className="mx-auto max-w-4xl space-y-5">
+    <main className="h-full overflow-y-auto bg-[#f5f5f7] px-4 pt-4 pb-28 sm:px-6 sm:pt-6 dark:bg-[#0b0b0d]">
+      <div className="mx-auto max-w-3xl space-y-4">
+        {/* 高清名片正反面預覽 Hero（點擊放大燈箱） */}
+        {activeImageUrl && (
+          <div className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-zinc-950 shadow-sm dark:border-white/10">
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              className="group relative block w-full aspect-[5/3] max-h-[280px] cursor-zoom-in"
+            >
+              <img
+                src={activeImageUrl}
+                alt={card.full_name || '名片原圖'}
+                className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.01]"
+              />
+            </button>
+            <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
+              {card.back_image_url && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewSide((s) => (s === 'front' ? 'back' : 'front'))}
+                  className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 cursor-pointer"
+                >
+                  <FlipHorizontal2 className="h-3.5 w-3.5" />
+                  {previewSide === 'front' ? '切換背面' : '切換正面'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 cursor-pointer"
+              >
+                <Expand className="h-3.5 w-3.5" />
+                放大
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 聯絡人基本資料卡 */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          {/* 頂部操作列 */}
-          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#18181b]">
+          {/* 頂部姓名與操作列 */}
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100 dark:border-white/10">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
+                <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                   {card.full_name || card.english_name || '未命名聯絡人'}
                 </h2>
                 {card.english_name && card.full_name && (
-                  <span className="text-base font-medium text-slate-400">
+                  <span className="text-base font-medium text-slate-400 dark:text-zinc-400">
                     {card.english_name}
                   </span>
                 )}
@@ -158,25 +212,25 @@ export function CardDetail({
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                       card.ai_confidence >= 0.75
-                        ? 'bg-indigo-50 text-indigo-700'
-                        : 'bg-rose-50 text-rose-700'
+                        ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                        : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
                     }`}
                   >
                     <Sparkles className="h-3 w-3" />
-                    AI 信心 {Math.round(card.ai_confidence * 100)}%
+                    AI {Math.round(card.ai_confidence * 100)}%
                   </span>
                 )}
               </div>
 
               {(card.titles.length > 0 || card.department) && (
-                <p className="mt-1 text-sm font-semibold text-indigo-700">
+                <p className="mt-1 text-sm font-semibold text-indigo-600 dark:text-indigo-400">
                   {card.titles.join(' / ')}
                   {card.department ? ` · ${card.department}` : ''}
                 </p>
               )}
 
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600">
-                <Building2 className="h-4 w-4 text-slate-400" />
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-zinc-300">
+                <Building2 className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
                 <span className="font-medium">
                   {card.company_name || card.company?.official_name || '未填寫公司名稱'}
                 </span>
@@ -184,34 +238,34 @@ export function CardDetail({
                   <button
                     type="button"
                     onClick={handleCopyTaxId}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
                     title="點擊一鍵複製統一編號"
                   >
                     統編 {taxId}
                     {copiedTaxId ? (
-                      <Check className="h-3 w-3 text-emerald-600" />
+                      <Check className="h-3 w-3 text-emerald-500" />
                     ) : (
-                      <Copy className="h-3 w-3 text-slate-400" />
+                      <Copy className="h-3 w-3 text-slate-400 dark:text-zinc-500" />
                     )}
                   </button>
                 )}
               </div>
             </div>
 
-            {/* 工具按鈕組 */}
+            {/* 快捷按鈕組 */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onUpdateCard(card.id, { is_starred: !card.is_starred })}
-                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
                   card.is_starred
-                    ? 'border-amber-300 bg-amber-50 text-amber-800'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10'
                 }`}
               >
                 <Star
                   className={`h-3.5 w-3.5 ${
-                    card.is_starred ? 'fill-amber-400 text-amber-500' : ''
+                    card.is_starred ? 'fill-amber-400 text-amber-400' : ''
                   }`}
                 />
                 {card.is_starred ? '已星標' : '星標'}
@@ -221,7 +275,7 @@ export function CardDetail({
                 <button
                   type="button"
                   onClick={() => onUpdateCard(card.id, { needs_review: false })}
-                  className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-500/25 cursor-pointer"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   完成複核
@@ -231,16 +285,16 @@ export function CardDetail({
               <button
                 type="button"
                 onClick={() => onExportSingleVcf(card)}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5 text-indigo-600" />
-                匯出 .vcf
+                <Download className="h-3.5 w-3.5 text-indigo-500" />
+                .vcf
               </button>
 
               <button
                 type="button"
                 onClick={editing ? () => setEditing(false) : startEditing}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
               >
                 {editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
                 {editing ? '取消' : '編輯'}
@@ -250,10 +304,10 @@ export function CardDetail({
                 type="button"
                 onClick={() => {
                   if (window.confirm(`確定要刪除「${card.full_name || '此張名片'}」嗎？`)) {
-                    onDeleteCard(card.id);
+                    void onDeleteCard(card.id);
                   }
                 }}
-                className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                className="rounded-full border border-slate-200 bg-slate-50 p-1.5 text-slate-400 hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-500 dark:border-white/10 dark:bg-white/5 cursor-pointer"
                 title="刪除名片"
               >
                 <Trash2 className="h-4 w-4" />
@@ -261,12 +315,11 @@ export function CardDetail({
             </div>
           </div>
 
-          {/* 待複核警示 */}
           {card.needs_review && (
-            <div className="mt-3 flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-100 px-3.5 py-2 text-xs text-rose-800">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                此名片標記為<strong>待複核</strong>（AI 信心分數低於 75%、存在同名行號或疑似重複），確認無誤後可點擊右上方「完成複核」。
+                此名片標記為<strong>待複核</strong>（低信心分數、多筆同名行號或疑似重複），確認無誤後可點「完成複核」。
               </span>
             </div>
           )}
@@ -274,94 +327,94 @@ export function CardDetail({
           {editing ? (
             <form onSubmit={handleSaveEdit} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">姓名</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">姓名</span>
                 <input
                   value={editDraft.full_name}
                   onChange={(e) => setEditDraft({ ...editDraft, full_name: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">英文名</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">英文名</span>
                 <input
                   value={editDraft.english_name}
                   onChange={(e) => setEditDraft({ ...editDraft, english_name: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">職稱（以逗號分隔）</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">職稱（逗號分隔）</span>
                 <input
                   value={editDraft.titles}
                   onChange={(e) => setEditDraft({ ...editDraft, titles: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">部門</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">部門</span>
                 <input
                   value={editDraft.department}
                   onChange={(e) => setEditDraft({ ...editDraft, department: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">公司名稱</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">公司名稱</span>
                 <input
                   value={editDraft.company_name}
                   onChange={(e) => setEditDraft({ ...editDraft, company_name: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">統一編號（8 碼）</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">統一編號（8 碼）</span>
                 <input
                   value={editDraft.company_tax_id}
                   onChange={(e) => setEditDraft({ ...editDraft, company_tax_id: e.target.value })}
                   maxLength={8}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-indigo-500 focus:outline-none"
+                  className={`${inputCls} font-mono`}
                 />
               </label>
               <label className="block text-xs sm:col-span-2">
-                <span className="font-medium text-slate-600">地址</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">地址</span>
                 <input
                   value={editDraft.address}
                   onChange={(e) => setEditDraft({ ...editDraft, address: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">網站</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">網站</span>
                 <input
                   value={editDraft.website}
                   onChange={(e) => setEditDraft({ ...editDraft, website: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">認識場合</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">認識場合</span>
                 <input
                   value={editDraft.met_at}
                   onChange={(e) => setEditDraft({ ...editDraft, met_at: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">產業分類</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">產業分類</span>
                 <input
                   value={editDraft.industry_category}
                   onChange={(e) =>
                     setEditDraft({ ...editDraft, industry_category: e.target.value })
                   }
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-600">引薦人（人脈關聯）</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">引薦人</span>
                 <select
                   value={editDraft.referrer_id}
                   onChange={(e) => setEditDraft({ ...editDraft, referrer_id: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className={inputCls}
                 >
                   <option value="">無引薦人</option>
                   {otherCards.map((c) => (
@@ -375,7 +428,7 @@ export function CardDetail({
                 <button
                   type="button"
                   onClick={() => setEditing(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 dark:border-white/10 dark:text-zinc-300 cursor-pointer"
                 >
                   取消
                 </button>
@@ -389,28 +442,31 @@ export function CardDetail({
             </form>
           ) : (
             <div className="mt-4 space-y-4">
-              {/* 快捷聯絡方式（一鍵撥號 / 寄信 / Google Maps / 網站） */}
+              {/* 聯絡電話 / Email / 網站 */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {/* 電話 */}
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                     聯絡電話
                   </div>
                   {card.phones.length === 0 ? (
-                    <p className="text-xs text-slate-400">未登錄電話</p>
+                    <p className="text-xs text-slate-400 dark:text-zinc-500">未登錄電話</p>
                   ) : (
                     card.phones.map((phone, i) => (
                       <a
                         key={i}
                         href={`tel:${phone.number.replace(/[^+\d]/g, '')}${phone.ext ? `,${phone.ext}` : ''}`}
-                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-sm text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/50 transition"
+                        className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-sm text-slate-800 hover:border-indigo-400/60 transition dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-100"
                       >
                         <span className="flex items-center gap-2 font-mono font-medium">
-                          <Phone className="h-3.5 w-3.5 text-indigo-600" />
+                          <Phone className="h-3.5 w-3.5 text-emerald-500" />
                           {phone.number}
-                          {phone.ext && <span className="text-xs text-slate-500">#{phone.ext}</span>}
+                          {phone.ext && (
+                            <span className="text-xs text-slate-400 dark:text-zinc-400">
+                              #{phone.ext}
+                            </span>
+                          )}
                         </span>
-                        <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 border border-slate-200">
+                        <span className="rounded-md bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 border border-slate-200 dark:border-white/10 dark:bg-white/10 dark:text-zinc-300">
                           {PHONE_TYPE_LABEL[phone.type]}
                         </span>
                       </a>
@@ -418,18 +474,17 @@ export function CardDetail({
                   )}
                 </div>
 
-                {/* Email & 網站 */}
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                     電子郵件與網站
                   </div>
                   {card.emails.map((email, i) => (
                     <a
                       key={i}
                       href={`mailto:${email}`}
-                      className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-sm text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/50 transition truncate"
+                      className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-sm text-slate-800 hover:border-indigo-400/60 transition truncate dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-100"
                     >
-                      <Mail className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
                       <span className="truncate">{email}</span>
                     </a>
                   ))}
@@ -438,47 +493,47 @@ export function CardDetail({
                       href={normalizeWebsiteUrl(card.website)}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-sm text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50/50 transition truncate"
+                      className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-sm text-indigo-600 hover:border-indigo-400/60 transition truncate dark:border-white/10 dark:bg-white/[0.04] dark:text-indigo-400"
                     >
                       <Globe className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{card.website}</span>
                     </a>
                   )}
                   {card.emails.length === 0 && !card.website && (
-                    <p className="text-xs text-slate-400">未登錄 Email 或網站</p>
+                    <p className="text-xs text-slate-400 dark:text-zinc-500">未登錄 Email 或網站</p>
                   )}
                 </div>
               </div>
 
-              {/* 地址（一鍵開啟 Google Maps） */}
+              {/* 地址 */}
               {card.address && (
                 <a
                   href={getGoogleMapsUrl(card.address)}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-700 hover:border-emerald-300 hover:bg-emerald-50/40 transition"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-700 hover:border-emerald-400/60 transition dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-200"
                 >
                   <span className="flex items-center gap-2">
-                    <MapPin className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <MapPin className="h-4 w-4 shrink-0 text-emerald-500" />
                     {card.address}
                   </span>
-                  <span className="shrink-0 text-xs font-semibold text-emerald-700">
-                    開啟 Google Maps →
+                  <span className="shrink-0 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    地圖 →
                   </span>
                 </a>
               )}
 
-              {/* 社群、認識場合、引薦人 */}
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-slate-600">
+              {/* 認識場合 / 產業 / 引薦人 / 社群 */}
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-slate-600 dark:text-zinc-400">
                 {card.met_at && (
                   <span>
-                    <strong className="text-slate-800">認識場合：</strong>
+                    <strong className="text-slate-800 dark:text-zinc-200">認識場合：</strong>
                     {card.met_at}
                   </span>
                 )}
                 {card.industry_category && (
                   <span>
-                    <strong className="text-slate-800">產業：</strong>
+                    <strong className="text-slate-800 dark:text-zinc-200">產業：</strong>
                     {card.industry_category}
                   </span>
                 )}
@@ -486,20 +541,20 @@ export function CardDetail({
                   <button
                     type="button"
                     onClick={() => onSelectReferrerCard(card.referrer!.id)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
                   >
                     <UserPlus className="h-3 w-3" />
                     引薦人：{card.referrer.full_name}
                   </button>
                 )}
                 {card.social_links?.line && (
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-600 dark:text-emerald-300">
                     <Share2 className="h-3 w-3" />
                     LINE: {card.social_links.line}
                   </span>
                 )}
                 {card.social_links?.wechat && (
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-green-50 px-2 py-0.5 font-medium text-green-700">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-green-500/15 px-2.5 py-0.5 font-semibold text-green-600 dark:text-green-300">
                     WeChat: {card.social_links.wechat}
                   </span>
                 )}
@@ -508,18 +563,18 @@ export function CardDetail({
                     href={normalizeWebsiteUrl(card.social_links.linkedin)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2 py-0.5 font-medium text-sky-700 hover:underline"
+                    className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 font-semibold text-sky-600 dark:text-sky-300 hover:underline"
                   >
                     LinkedIn
                   </a>
                 )}
               </div>
 
-              {/* 標籤分群點選區 */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 mr-1">
+              {/* 標籤點選區 */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-slate-100 dark:border-white/10">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 dark:text-zinc-500 mr-1">
                   <Tag className="h-3.5 w-3.5" />
-                  標籤分群：
+                  分組標籤：
                 </span>
                 {allTags.map((tag) => {
                   const assigned = card.tags.some((t) => t.id === tag.id);
@@ -527,11 +582,11 @@ export function CardDetail({
                     <button
                       key={tag.id}
                       type="button"
-                      onClick={() => handleToggleTag(tag.id)}
+                      onClick={() => void handleToggleTag(tag.id)}
                       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition cursor-pointer ${
                         assigned
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                          ? 'border-indigo-500 bg-indigo-600 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10'
                       }`}
                     >
                       <span
@@ -554,13 +609,24 @@ export function CardDetail({
           onResync={() => onResyncCompany(card.id)}
         />
 
-        {/* 互動跟進紀錄表單與時間軸 */}
+        {/* 互動跟進紀錄時間軸 */}
         <NotesTimeline
           notes={card.notes}
           onAddNote={(payload) => onAddNote(card.id, payload)}
           onDeleteNote={(noteId) => onDeleteNote(card.id, noteId)}
         />
       </div>
+
+      {lightboxOpen && (
+        <ImageLightbox
+          frontUrl={card.front_image_url}
+          backUrl={card.back_image_url}
+          side={previewSide}
+          onSideChange={setPreviewSide}
+          title={`${card.full_name || ''} ${card.company_name || ''}`.trim()}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
     </main>
   );
 }
