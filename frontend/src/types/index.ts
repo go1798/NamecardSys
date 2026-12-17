@@ -91,6 +91,64 @@ export interface CardReferrerSummary {
   company_name: string | null;
 }
 
+export type GiftDirection = 'sent' | 'received';
+
+export interface CardGift {
+  id: string;
+  card_id: string;
+  direction: GiftDirection;
+  occasion: string;
+  gift_name: string;
+  quantity: number;
+  estimated_value: number | null;
+  gift_date: string;
+  photo_url: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  card_full_name?: string | null;
+  card_company_name?: string | null;
+}
+
+export type ProfileThemePreset = 'violet' | 'obsidian' | 'emerald' | 'ocean' | 'gold' | 'crimson';
+
+export interface MyProfile {
+  id: string;
+  slug: string;
+  identity_label: string;
+  theme_preset: ProfileThemePreset;
+  avatar_url: string | null;
+  full_name: string;
+  english_name: string | null;
+  title: string | null;
+  company_name: string | null;
+  company_tax_id: string | null;
+  phones: PhoneEntry[];
+  emails: string[];
+  website: string | null;
+  address: string | null;
+  social_links: SocialLinks;
+  bio: string | null;
+  is_default: boolean;
+  is_public: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VoiceSummaryResult {
+  transcript: string;
+  summary: string;
+  suggested_note_type: NoteType;
+  next_followup_date: string | null;
+  detected_gift: {
+    direction: GiftDirection;
+    occasion: string;
+    gift_name: string;
+    estimated_value: number | null;
+  } | null;
+}
+
 export interface CardRecord {
   id: string;
   company_id: string | null;
@@ -116,12 +174,16 @@ export interface CardRecord {
   ai_confidence: number | null;
   is_starred: boolean;
   needs_review: boolean;
+  birthday: string | null;
+  birthday_year_known: boolean;
+  personal_preferences: string | null;
   created_at: string;
   updated_at: string;
   company?: CompanyRecord | null;
   referrer?: CardReferrerSummary | null;
   tags: TagRecord[];
   notes: CardNote[];
+  gifts: CardGift[];
 }
 
 export interface ExtractedCardData {

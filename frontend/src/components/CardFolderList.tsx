@@ -29,6 +29,7 @@ interface CardFolderListProps {
   selectedId: string | null;
   isDemoMode: boolean;
   alertCount: number;
+  birthdayCount: number;
   reviewCount: number;
   followupCount: number;
   onFiltersChange: (next: CardFilters) => void;
@@ -52,6 +53,7 @@ export function CardFolderList({
   selectedId,
   isDemoMode,
   alertCount,
+  birthdayCount,
   reviewCount,
   followupCount,
   onFiltersChange,
@@ -119,7 +121,8 @@ export function CardFolderList({
     setSelectedIds([]);
   };
 
-  const showSmartBanner = isDemoMode || reviewCount > 0 || followupCount > 0;
+  const showSmartBanner =
+    isDemoMode || birthdayCount > 0 || reviewCount > 0 || followupCount > 0;
 
   return (
     <aside className="flex h-full flex-col bg-[#f5f5f7] dark:bg-[#0b0b0d] lg:border-r lg:border-slate-200/80 lg:dark:border-white/10">
@@ -295,8 +298,9 @@ export function CardFolderList({
                 {isDemoMode
                   ? '範例試用模式 · 點擊前往設定重連雲端'
                   : [
-                      reviewCount > 0 ? `待複核名片：${reviewCount}` : null,
-                      followupCount > 0 ? `待跟進提醒：${followupCount}` : null,
+                      birthdayCount > 0 ? `🎂 近期壽星：${birthdayCount}` : null,
+                      reviewCount > 0 ? `待複核：${reviewCount}` : null,
+                      followupCount > 0 ? `待跟進：${followupCount}` : null,
                     ]
                       .filter(Boolean)
                       .join('  ·  ')}

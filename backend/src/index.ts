@@ -6,11 +6,16 @@ import { env } from './config/env.js';
 import { pool } from './db/pool.js';
 import { applySchema } from './db/migrate.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { requireAuth } from './middleware/auth.js';
 import { healthRouter } from './routes/health.routes.js';
+import { authRouter } from './routes/auth.routes.js';
 import { scanRouter } from './routes/scan.routes.js';
 import { cardsRouter } from './routes/cards.routes.js';
 import { tagsRouter } from './routes/tags.routes.js';
 import { exportRouter } from './routes/export.routes.js';
+import { profilesRouter, publicProfilesRouter } from './routes/profiles.routes.js';
+import { giftsRouter } from './routes/gifts.routes.js';
+import { voiceRouter } from './routes/voice.routes.js';
 
 export function createApp(): express.Express {
   const app = express();
@@ -42,12 +47,19 @@ export function createApp(): express.Express {
   const uploadDir = path.resolve(process.cwd(), env.LOCAL_UPLOAD_DIR);
   app.use('/uploads', express.static(uploadDir));
 
-  // API 路由掛載
+  // 公開免登入路由（健康檢查、登入驗證、公開數位名片分享頁）
   app.use('/api/health', healthRouter);
-  app.use('/api/scan', scanRouter);
-  app.use('/api/cards', cardsRouter);
-  app.use('/api/tags', tagsRouter);
-  app.use('/api/export', exportRouter);
+  app.use('/api/auth', authRouter);
+  app.use('/api/public/profiles', publicProfilesRouter);
+
+  // 私人資料 API 路由（若設定 ACCESS_PASSCODE 則全面驗證 Bearer Token）
+  app.use('/api/scan', requireAuth, scanRouter);
+  app.use('/api/cards', requireAuth, cardsRouter);
+  app.use('/api/tags', requireAuth, tagsRouter);
+  app.use('/api/export', requireAuth, exportRouter);
+  app.use('/api/my-profiles', requireAuth, profilesRouter);
+  app.use('/api/gifts', requireAuth, giftsRouter);
+  app.use('/api/voice', requireAuth, voiceRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: '找不到指定的 API 路徑' });

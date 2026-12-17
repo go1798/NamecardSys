@@ -2,13 +2,17 @@ import { Router } from 'express';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
 import {
   createCardSchema,
+  createGiftSchema,
   createNoteSchema,
+  importVcfBodySchema,
   listCardsQuerySchema,
   selectCompanySchema,
   updateCardSchema,
   uuidParamSchema,
 } from '../schemas/validation.js';
 import { cardService } from '../services/card.service.js';
+import { giftService } from '../services/gift.service.js';
+import { parseVcfToCards } from '../services/vcfImport.service.js';
 
 export const cardsRouter = Router();
 
@@ -37,6 +41,22 @@ cardsRouter.get(
       throw new HttpError(404, '找不到指定的名片');
     }
     res.json(card);
+  })
+);
+
+cardsRouter.post(
+  '/import-vcf',
+  asyncHandler(async (req, res) => {
+    const { vcf_content, tag_ids } = importVcfBodySchema.parse(req.body);
+    const parsedCards = parseVcfToCards(vcf_content);
+    if (parsedCards.length === 0) {
+      throw new HttpError(400, '無法從檔案中解析出有效名片，請確認為標準 vCard (.vcf) 格式');
+    }
+    const result = await cardService.importCardsBatch(parsedCards, tag_ids);
+    res.status(201).json({
+      total_parsed: parsedCards.length,
+      ...result,
+    });
   })
 );
 
@@ -147,6 +167,40 @@ cardsRouter.delete(
     const deleted = await cardService.deleteNote(id, noteId);
     if (!deleted) {
       throw new HttpError(404, '找不到指定的互動紀錄');
+    }
+    res.status(204).send();
+  })
+);
+
+/**
+ * POST /api/cards/:id/gifts
+ * 新增收送禮紀錄（含禮品照片）
+ */
+cardsRouter.post(
+  '/:id/gifts',
+  asyncHandler(async (req, res) => {
+    const { id } = uuidParamSchema.parse(req.params);
+    const card = await cardService.getCardById(id);
+    if (!card) {
+      throw new HttpError(404, '找不到指定的名片');
+    }
+    const payload = createGiftSchema.parse(req.body);
+    const gift = await giftService.addGift(id, payload);
+    res.status(201).json(gift);
+  })
+);
+
+/**
+ * DELETE /api/cards/:id/gifts/:giftId
+ */
+cardsRouter.delete(
+  '/:id/gifts/:giftId',
+  asyncHandler(async (req, res) => {
+    const { id } = uuidParamSchema.parse({ id: req.params.id });
+    const { id: giftId } = uuidParamSchema.parse({ id: req.params.giftId });
+    const deleted = await giftService.deleteGift(id, giftId);
+    if (!deleted) {
+      throw new HttpError(404, '找不到指定的收送禮紀錄');
     }
     res.status(204).send();
   })

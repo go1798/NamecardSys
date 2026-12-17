@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { query, withTransaction } from '../db/pool.js';
 import type {
   CandidateCompany,
+  CardGift,
   CardNote,
   CardRecord,
   CompanyMatchStatus,
@@ -44,6 +45,9 @@ interface RawCardRow {
   ai_confidence: string | number | null;
   is_starred: boolean;
   needs_review: boolean;
+  birthday: Date | string | null;
+  birthday_year_known: boolean;
+  personal_preferences: string | null;
   created_at: Date | string;
   updated_at: Date | string;
   // Joined company columns (prefixed comp_)
@@ -120,7 +124,8 @@ const CARD_SELECT_SQL = `
 function mapCardRow(
   row: RawCardRow,
   tagsMap: Map<string, TagRecord[]>,
-  notesMap: Map<string, CardNote[]>
+  notesMap: Map<string, CardNote[]>,
+  giftsMap: Map<string, CardGift[]>
 ): CardRecord {
   const company: CompanyRecord | null = row.comp_id
     ? {
@@ -168,6 +173,9 @@ function mapCardRow(
     ai_confidence: toNullableNumber(row.ai_confidence),
     is_starred: Boolean(row.is_starred),
     needs_review: Boolean(row.needs_review),
+    birthday: toDateOnlyString(row.birthday),
+    birthday_year_known: row.birthday_year_known !== false,
+    personal_preferences: row.personal_preferences ?? null,
     created_at: toIsoString(row.created_at),
     updated_at: toIsoString(row.updated_at),
     company,
@@ -180,6 +188,7 @@ function mapCardRow(
       : null,
     tags: tagsMap.get(row.id) ?? [],
     notes: notesMap.get(row.id) ?? [],
+    gifts: giftsMap.get(row.id) ?? [],
   };
 }
 
@@ -287,7 +296,7 @@ export class CardService {
     if (rows.length === 0) return [];
     const cardIds = rows.map((r) => r.id);
 
-    const [tagsRes, notesRes] = await Promise.all([
+    const [tagsRes, notesRes, giftsRes] = await Promise.all([
       query<{ card_id: string; id: string; name: string; color: string }>(
         `
         SELECT ct.card_id, t.id, t.name, t.color
@@ -316,6 +325,28 @@ export class CardService {
         `,
         [cardIds]
       ),
+      query<{
+        id: string;
+        card_id: string;
+        direction: CardGift['direction'];
+        occasion: string;
+        gift_name: string;
+        quantity: number;
+        estimated_value: number | string | null;
+        gift_date: Date | string;
+        photo_url: string | null;
+        notes: string | null;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `
+        SELECT *
+        FROM card_gifts
+        WHERE card_id = ANY($1::uuid[])
+        ORDER BY gift_date DESC, created_at DESC
+        `,
+        [cardIds]
+      ),
     ]);
 
     const tagsMap = new Map<string, TagRecord[]>();
@@ -341,7 +372,27 @@ export class CardService {
       notesMap.set(row.card_id, list);
     }
 
-    return rows.map((row) => mapCardRow(row, tagsMap, notesMap));
+    const giftsMap = new Map<string, CardGift[]>();
+    for (const row of giftsRes.rows) {
+      const list = giftsMap.get(row.card_id) ?? [];
+      list.push({
+        id: row.id,
+        card_id: row.card_id,
+        direction: row.direction,
+        occasion: row.occasion,
+        gift_name: row.gift_name,
+        quantity: Number(row.quantity ?? 1),
+        estimated_value: toNullableNumber(row.estimated_value),
+        gift_date: toDateOnlyString(row.gift_date) ?? new Date().toISOString().slice(0, 10),
+        photo_url: row.photo_url,
+        notes: row.notes,
+        created_at: toIsoString(row.created_at),
+        updated_at: toIsoString(row.updated_at),
+      });
+      giftsMap.set(row.card_id, list);
+    }
+
+    return rows.map((row) => mapCardRow(row, tagsMap, notesMap, giftsMap));
   }
 
   /**
@@ -582,14 +633,16 @@ export class CardService {
           phones, emails, social_links, website, address,
           front_image_url, back_image_url, crop_corners,
           met_at, industry_category, candidate_companies,
-          raw_ocr_text, ai_confidence, is_starred, needs_review
+          raw_ocr_text, ai_confidence, is_starred, needs_review,
+          birthday, birthday_year_known, personal_preferences
         ) VALUES (
           $1, $2, $3, $4,
           $5::jsonb, $6, $7, $8,
           $9::jsonb, $10::jsonb, $11::jsonb, $12, $13,
           $14, $15, $16::jsonb,
           $17, $18, $19::jsonb,
-          $20, $21, $22, $23
+          $20, $21, $22, $23,
+          $24::date, $25, $26
         )
         RETURNING id
         `,
@@ -617,6 +670,9 @@ export class CardService {
           input.ai_confidence ?? null,
           input.is_starred ?? false,
           computedNeedsReview,
+          input.birthday ?? null,
+          input.birthday_year_known ?? true,
+          input.personal_preferences ?? null,
         ]
       );
 
@@ -693,6 +749,13 @@ export class CardService {
       if (input.ai_confidence !== undefined) pushField('ai_confidence', input.ai_confidence);
       if (input.is_starred !== undefined) pushField('is_starred', input.is_starred);
       if (input.needs_review !== undefined) pushField('needs_review', input.needs_review);
+      if (input.birthday !== undefined) pushField('birthday', input.birthday);
+      if (input.birthday_year_known !== undefined) {
+        pushField('birthday_year_known', input.birthday_year_known);
+      }
+      if (input.personal_preferences !== undefined) {
+        pushField('personal_preferences', input.personal_preferences);
+      }
 
       if (fields.length > 0) {
         values.push(id);
@@ -780,6 +843,70 @@ export class CardService {
   public async deleteCard(id: string): Promise<boolean> {
     const res = await query(`DELETE FROM cards WHERE id = $1::uuid`, [id]);
     return (res.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * 批次交易安全匯入（供 .vcf 舊名片搬家使用）
+   */
+  public async importCardsBatch(
+    cardsToImport: CreateCardInput[],
+    tagIds: string[] = []
+  ): Promise<{ imported: number; skipped: number }> {
+    let imported = 0;
+    let skipped = 0;
+
+    await withTransaction(async (client) => {
+      for (const item of cardsToImport) {
+        if (!item.full_name && !item.company_name && item.phones.length === 0) {
+          skipped += 1;
+          continue;
+        }
+        const inserted = await client.query<{ id: string }>(
+          `
+          INSERT INTO cards (
+            full_name, english_name, titles, department,
+            company_name, company_tax_id, phones, emails,
+            social_links, website, address, met_at,
+            raw_ocr_text, birthday, birthday_year_known, personal_preferences
+          ) VALUES (
+            $1, $2, $3::jsonb, $4,
+            $5, $6, $7::jsonb, $8::jsonb,
+            $9::jsonb, $10, $11, $12,
+            $13, $14::date, $15, $16
+          )
+          RETURNING id
+          `,
+          [
+            item.full_name ?? null,
+            item.english_name ?? null,
+            JSON.stringify(item.titles ?? []),
+            item.department ?? null,
+            item.company_name ?? null,
+            item.company_tax_id ?? null,
+            JSON.stringify(item.phones ?? []),
+            JSON.stringify(item.emails ?? []),
+            JSON.stringify(item.social_links ?? { line: null, linkedin: null, wechat: null }),
+            item.website ?? null,
+            item.address ?? null,
+            item.met_at ?? null,
+            item.raw_ocr_text ?? null,
+            item.birthday ?? null,
+            item.birthday_year_known ?? true,
+            item.personal_preferences ?? null,
+          ]
+        );
+        const newId = inserted.rows[0].id;
+        for (const tagId of tagIds) {
+          await client.query(
+            `INSERT INTO card_tags (card_id, tag_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
+            [newId, tagId]
+          );
+        }
+        imported += 1;
+      }
+    });
+
+    return { imported, skipped };
   }
 
   // --- 互動跟進紀錄 (card_notes) ---

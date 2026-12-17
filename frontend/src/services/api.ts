@@ -2,17 +2,37 @@ import type {
   AnalyzeScanResponse,
   CandidateCompany,
   CardFilters,
+  CardGift,
   CardNote,
   CardRecord,
   DuplicateMatch,
+  GiftDirection,
   MoeaEnrichmentResult,
+  MyProfile,
   NoteType,
   PhoneEntry,
+  ProfileThemePreset,
   SocialLinks,
   TagRecord,
+  VoiceSummaryResult,
 } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
+const TOKEN_STORAGE_KEY = 'namecard_auth_token';
+
+export function getStoredAuthToken(): string {
+  if (typeof window === 'undefined') return '';
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+}
+
+export function setStoredAuthToken(token: string): void {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
 
 export interface CreateCardPayload {
   full_name: string | null;
@@ -38,17 +58,74 @@ export interface CreateCardPayload {
   ai_confidence?: number | null;
   is_starred?: boolean;
   needs_review?: boolean;
+  birthday?: string | null;
+  birthday_year_known?: boolean;
+  personal_preferences?: string | null;
   tag_ids?: string[];
 }
 
+export interface ProfileUpsertPayload {
+  slug?: string;
+  identity_label: string;
+  theme_preset: ProfileThemePreset;
+  avatar_url?: string | null;
+  full_name: string;
+  english_name?: string | null;
+  title?: string | null;
+  company_name?: string | null;
+  company_tax_id?: string | null;
+  phones: PhoneEntry[];
+  emails: string[];
+  website?: string | null;
+  address?: string | null;
+  social_links: SocialLinks;
+  bio?: string | null;
+  is_default?: boolean;
+  is_public?: boolean;
+  sort_order?: number;
+}
+
+export interface CreateGiftPayload {
+  direction: GiftDirection;
+  occasion: string;
+  gift_name: string;
+  quantity?: number;
+  estimated_value?: number | null;
+  gift_date?: string;
+  photo_url?: string | null;
+  notes?: string | null;
+}
+
+export interface HealthStatus {
+  ok: boolean;
+  ai_configured?: boolean;
+  gemini_model?: string;
+  storage_driver?: string;
+  auth_enabled?: boolean;
+  latencyMs?: number;
+}
+
+export class UnauthorizedError extends Error {
+  constructor(message = '需要輸入個人存取密碼') {
+    super(message);
+    this.name = 'UnauthorizedError';
+  }
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredAuthToken();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
   });
+
+  if (res.status === 401) {
+    throw new UnauthorizedError();
+  }
 
   if (!res.ok) {
     let errMsg = `HTTP ${res.status}`;
@@ -68,7 +145,11 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
-  async checkHealth(): Promise<{ ok: boolean; ai_configured?: boolean }> {
+  getApiBase(): string {
+    return API_BASE;
+  },
+
+  async checkHealth(): Promise<HealthStatus> {
     const isRemoteCloud = /^https?:\/\//i.test(API_BASE);
     const timeoutMs = isRemoteCloud ? 15000 : 2500;
     try {
@@ -77,11 +158,38 @@ export const apiClient = {
       const res = await fetch(`${API_BASE}/health`, { signal: controller.signal });
       clearTimeout(timer);
       if (!res.ok) return { ok: false };
-      const data = (await res.json()) as { status?: string; ai_configured?: boolean };
-      return { ok: data.status === 'ok', ai_configured: data.ai_configured };
+      const data = (await res.json()) as {
+        status?: string;
+        ai_configured?: boolean;
+        gemini_model?: string;
+        storage_driver?: string;
+        auth_enabled?: boolean;
+        database?: { latencyMs?: number };
+      };
+      return {
+        ok: data.status === 'ok',
+        ai_configured: data.ai_configured,
+        gemini_model: data.gemini_model,
+        storage_driver: data.storage_driver,
+        auth_enabled: data.auth_enabled,
+        latencyMs: data.database?.latencyMs,
+      };
     } catch {
       return { ok: false };
     }
+  },
+
+  async checkAuthStatus(): Promise<{ auth_enabled: boolean; authenticated: boolean }> {
+    return apiFetch('/auth/status');
+  },
+
+  async login(passcode: string): Promise<{ ok: boolean; token: string }> {
+    const res = await apiFetch<{ ok: boolean; token: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    });
+    if (res.token) setStoredAuthToken(res.token);
+    return res;
   },
 
   async listCards(filters: CardFilters): Promise<{ items: CardRecord[]; total: number }> {
@@ -115,6 +223,16 @@ export const apiClient = {
     return apiFetch(`/cards/${id}`, { method: 'DELETE' });
   },
 
+  async importVcf(
+    vcfContent: string,
+    tagIds: string[] = []
+  ): Promise<{ total_parsed: number; imported: number; skipped: number }> {
+    return apiFetch('/cards/import-vcf', {
+      method: 'POST',
+      body: JSON.stringify({ vcf_content: vcfContent, tag_ids: tagIds }),
+    });
+  },
+
   async selectCompany(cardId: string, candidate: CandidateCompany): Promise<CardRecord> {
     return apiFetch(`/cards/${cardId}/select-company`, {
       method: 'POST',
@@ -143,6 +261,73 @@ export const apiClient = {
 
   async deleteNote(cardId: string, noteId: string): Promise<void> {
     return apiFetch(`/cards/${cardId}/notes/${noteId}`, { method: 'DELETE' });
+  },
+
+  async addGift(cardId: string, payload: CreateGiftPayload): Promise<CardGift> {
+    return apiFetch(`/cards/${cardId}/gifts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteGift(cardId: string, giftId: string): Promise<void> {
+    return apiFetch(`/cards/${cardId}/gifts/${giftId}`, { method: 'DELETE' });
+  },
+
+  async listAllGifts(filters?: {
+    year?: string;
+    occasion?: string;
+    direction?: GiftDirection;
+  }): Promise<{ items: CardGift[] }> {
+    const params = new URLSearchParams();
+    if (filters?.year) params.set('year', filters.year);
+    if (filters?.occasion) params.set('occasion', filters.occasion);
+    if (filters?.direction) params.set('direction', filters.direction);
+    const qs = params.toString();
+    return apiFetch(`/gifts${qs ? `?${qs}` : ''}`);
+  },
+
+  async listProfiles(): Promise<{ items: MyProfile[] }> {
+    return apiFetch('/my-profiles');
+  },
+
+  async createProfile(payload: ProfileUpsertPayload): Promise<MyProfile> {
+    return apiFetch('/my-profiles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateProfile(id: string, payload: Partial<ProfileUpsertPayload>): Promise<MyProfile> {
+    return apiFetch(`/my-profiles/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteProfile(id: string): Promise<void> {
+    return apiFetch(`/my-profiles/${id}`, { method: 'DELETE' });
+  },
+
+  async getPublicProfile(slug: string): Promise<MyProfile> {
+    const res = await fetch(`${API_BASE}/public/profiles/${encodeURIComponent(slug)}`);
+    if (!res.ok) throw new Error('找不到此公開數位名片');
+    return (await res.json()) as MyProfile;
+  },
+
+  getPublicProfileVcfUrl(slug: string): string {
+    return `${API_BASE}/public/profiles/${encodeURIComponent(slug)}/vcf`;
+  },
+
+  async summarizeVoice(audioBlob: Blob, contactContext?: string): Promise<VoiceSummaryResult> {
+    const form = new FormData();
+    const ext = audioBlob.type.includes('mp4') ? 'm4a' : 'webm';
+    form.append('audio', audioBlob, `memo.${ext}`);
+    if (contactContext) form.append('contact_context', contactContext);
+    return apiFetch('/voice/summarize', {
+      method: 'POST',
+      body: form,
+    });
   },
 
   async listTags(): Promise<{ items: TagRecord[] }> {
@@ -185,8 +370,13 @@ export const apiClient = {
   },
 
   getExportVcfUrl(filters: CardFilters, singleCardId?: string): string {
-    if (singleCardId) return `${API_BASE}/export/vcf/${singleCardId}`;
+    const token = getStoredAuthToken();
     const params = new URLSearchParams();
+    if (token) params.set('token', token);
+    if (singleCardId) {
+      const qs = params.toString();
+      return `${API_BASE}/export/vcf/${singleCardId}${qs ? `?${qs}` : ''}`;
+    }
     if (filters.q.trim()) params.set('q', filters.q.trim());
     if (filters.starred) params.set('starred', 'true');
     if (filters.needs_review) params.set('needs_review', 'true');
@@ -196,7 +386,9 @@ export const apiClient = {
   },
 
   getExportXlsxUrl(filters: CardFilters): string {
+    const token = getStoredAuthToken();
     const params = new URLSearchParams();
+    if (token) params.set('token', token);
     if (filters.q.trim()) params.set('q', filters.q.trim());
     if (filters.starred) params.set('starred', 'true');
     if (filters.needs_review) params.set('needs_review', 'true');

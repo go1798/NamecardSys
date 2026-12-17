@@ -90,6 +90,14 @@ export function cardToVCard(card: CardRecord): string {
     lines.push(`ADR;TYPE=WORK;CHARSET=UTF-8:;;${escapeVCardValue(addr)};;;;`);
   }
 
+  if (card.birthday) {
+    if (card.birthday_year_known) {
+      lines.push(`BDAY:${card.birthday}`);
+    } else {
+      lines.push(`BDAY:--${card.birthday.slice(5).replace('-', '')}`);
+    }
+  }
+
   if (card.tags.length > 0) {
     const cats = card.tags.map((t) => escapeVCardValue(t.name)).join(',');
     lines.push(`CATEGORIES;CHARSET=UTF-8:${cats}`);
@@ -111,6 +119,9 @@ export function cardToVCard(card: CardRecord): string {
   if (card.social_links?.line) noteLines.push(`LINE：${card.social_links.line}`);
   if (card.social_links?.linkedin) noteLines.push(`LinkedIn：${card.social_links.linkedin}`);
   if (card.social_links?.wechat) noteLines.push(`WeChat：${card.social_links.wechat}`);
+  if (card.personal_preferences) {
+    noteLines.push(`喜好與禁忌：${card.personal_preferences}`);
+  }
   if (card.tags.length > 0) {
     noteLines.push(`標籤：${card.tags.map((t) => `#${t.name}`).join(' ')}`);
   }

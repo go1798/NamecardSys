@@ -1,33 +1,99 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  Bell,
+  Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cloud,
   CloudOff,
+  Crown,
+  Download,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
   Laptop,
+  Lock,
+  LogOut,
+  Mic,
   Moon,
   RefreshCw,
-  ShieldCheck,
+  ScanLine,
+  Shield,
   Smartphone,
   Sun,
+  Upload,
 } from 'lucide-react';
+import type { MyProfile } from '../types';
+import type { HealthStatus } from '../services/api';
 import type { ThemePreference } from '../hooks/useTheme';
 
 interface SettingsViewProps {
+  defaultProfile: MyProfile | null;
   themePreference: ThemePreference;
   onThemeChange: (pref: ThemePreference) => void;
+  privacyMasked: boolean;
+  onPrivacyMaskChange: (masked: boolean) => void;
   isDemoMode: boolean;
-  onRetryCloudConnection: () => Promise<boolean>;
+  health: HealthStatus;
   totalCards: number;
+  birthdayCount: number;
+  followupCount: number;
+  onRetryCloudConnection: () => Promise<boolean>;
+  onEditDefaultProfile: () => void;
+  onQuickScan: () => void;
+  onExportXlsx: () => void;
+  onExportVcf: () => void;
+  onExportBirthdaysIcs: () => void;
+  onGoToToolboxImport: () => void;
+  onLockNow: () => void;
 }
 
+type SectionKey = 'sync' | 'general' | 'notify' | 'privacy' | 'permissions' | null;
+
 export function SettingsView({
+  defaultProfile,
   themePreference,
   onThemeChange,
+  privacyMasked,
+  onPrivacyMaskChange,
   isDemoMode,
-  onRetryCloudConnection,
+  health,
   totalCards,
+  birthdayCount,
+  followupCount,
+  onRetryCloudConnection,
+  onEditDefaultProfile,
+  onQuickScan,
+  onExportXlsx,
+  onExportVcf,
+  onExportBirthdaysIcs,
+  onGoToToolboxImport,
+  onLockNow,
 }: SettingsViewProps) {
+  const [expanded, setExpanded] = useState<SectionKey>('general');
   const [reconnecting, setReconnecting] = useState(false);
+  const [permStatus, setPermStatus] = useState<{ camera: string; mic: string }>({
+    camera: '未檢測',
+    mic: '未檢測',
+  });
+
+  useEffect(() => {
+    if (expanded !== 'permissions' || !navigator.permissions) return;
+    const queryPerm = async (name: 'camera' | 'microphone') => {
+      try {
+        const res = await navigator.permissions.query({ name: name as PermissionName });
+        if (res.state === 'granted') return '已允許 ✅';
+        if (res.state === 'denied') return '已拒絕 ❌';
+        return '使用時詢問';
+      } catch {
+        return '依瀏覽器設定';
+      }
+    };
+    Promise.all([queryPerm('camera'), queryPerm('microphone')]).then(([camera, mic]) => {
+      setPermStatus({ camera, mic });
+    });
+  }, [expanded]);
 
   const handleReconnect = async () => {
     setReconnecting(true);
@@ -38,113 +104,373 @@ export function SettingsView({
     }
   };
 
-  const themeOptions: Array<{
-    value: ThemePreference;
-    label: string;
-    desc: string;
-    Icon: typeof Moon;
-  }> = [
-    { value: 'system', label: '跟隨系統', desc: '自動配合 iOS / macOS 深淺外觀', Icon: Laptop },
-    { value: 'dark', label: '極簡深色', desc: 'OLED 黑底風格（預設質感）', Icon: Moon },
-    { value: 'light', label: '清爽淺色', desc: '日間高亮度檢視', Icon: Sun },
-  ];
+  const toggle = (key: Exclude<SectionKey, null>) =>
+    setExpanded((prev) => (prev === key ? null : key));
 
   return (
-    <div className="mx-auto max-w-3xl px-4 pt-5 pb-28 space-y-5">
-      <div>
-        <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">個人偏好與雲端狀態</p>
-        <h1 className="mt-0.5 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          設定
-        </h1>
-      </div>
+    <div className="mx-auto max-w-xl px-4 pt-4 pb-28 space-y-5">
+      <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+        設定
+      </h1>
 
-      {/* 雲端連線狀態卡 */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#18181b]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div
-              className={`flex h-11 w-11 items-center justify-center rounded-2xl ${
-                isDemoMode
-                  ? 'bg-amber-500/15 text-amber-500'
-                  : 'bg-emerald-500/15 text-emerald-500'
-              }`}
-            >
-              {isDemoMode ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
-            </div>
-            <div>
-              <p className="text-sm font-bold text-slate-900 dark:text-white">
-                {isDemoMode ? '目前為「範例試用模式（離線）」' : '雲端 API 與 PostgreSQL 已連線'}
-              </p>
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                {isDemoMode
-                  ? '免費後端若剛休眠喚醒，點擊右側按鈕可重新嘗試連線。'
-                  : `已同步 ${totalCards} 筆名片 · Gemini Vision AI 與台灣商工 API 就緒`}
-              </p>
-            </div>
-          </div>
+      {/* 頂部個人檔案卡（對齊參考圖頭像＋名稱／信箱） */}
+      <button
+        type="button"
+        onClick={onEditDefaultProfile}
+        className="flex w-full items-center gap-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 text-left transition hover:border-indigo-400/50 dark:border-white/10 dark:bg-[#18181b] cursor-pointer"
+      >
+        <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-tr from-[#3B82F6] via-[#6366F1] to-[#A855F7] text-lg font-bold text-white">
+          {defaultProfile?.avatar_url ? (
+            <img
+              src={defaultProfile.avatar_url}
+              alt={defaultProfile.full_name}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span>{defaultProfile?.full_name?.slice(0, 1) || '名'}</span>
+          )}
+          <span className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-white">
+            <Camera className="h-3 w-3" />
+          </span>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base font-bold text-slate-900 dark:text-white">
+            {defaultProfile?.full_name || '點擊設定個人數位名片'}
+          </p>
+          <p className="truncate text-xs text-slate-500 dark:text-zinc-400">
+            {defaultProfile?.emails[0] || defaultProfile?.company_name || '管理多組身份名片'}
+          </p>
+        </div>
+        <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
+      </button>
+
+      {/* 金色專屬快捷卡片（零綁定全部免費啟用，4 顆真實可點快捷鍵） */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#fef3c7] via-[#fde68a]/70 to-[#fef9c3] p-4 text-amber-950 shadow-sm border border-amber-300/60">
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 text-sm font-extrabold">
+            <Crown className="h-4 w-4 fill-amber-500 text-amber-600" />
+            個人雲端專屬 · 零綁定
+          </span>
+          <span className="rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+            {isDemoMode ? '試用模式' : `已存 ${totalCards} 張`}
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-4 gap-2 text-center">
+          <button
+            type="button"
+            onClick={onQuickScan}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              <ScanLine className="h-5 w-5" />
+            </span>
+            <span className="text-[11px] font-bold">無限掃描</span>
+          </button>
 
           <button
             type="button"
-            onClick={handleReconnect}
-            disabled={reconnecting}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
+            onClick={() => void handleReconnect()}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${reconnecting ? 'animate-spin' : ''}`} />
-            {reconnecting ? '連線中...' : '重新偵測連線'}
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              {isDemoMode ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
+            </span>
+            <span className="text-[11px] font-bold">雲端同步</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onExportXlsx}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              <FileSpreadsheet className="h-5 w-5" />
+            </span>
+            <span className="text-[11px] font-bold">匯出 Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onExportVcf}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              <Download className="h-5 w-5" />
+            </span>
+            <span className="text-[11px] font-bold">通訊錄備份</span>
           </button>
         </div>
       </section>
 
-      {/* 外觀主題切換 */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#18181b]">
-        <h2 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">外觀主題</h2>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          {themeOptions.map(({ value, label, desc, Icon }) => {
-            const active = themePreference === value;
-            return (
-              <button
-                key={value}
-                type="button"
-                onClick={() => onThemeChange(value)}
-                className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition cursor-pointer ${
-                  active
-                    ? 'border-indigo-500 bg-indigo-500/10 text-slate-900 dark:text-white'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:border-slate-300 dark:border-white/10 dark:bg-[#111114] dark:text-zinc-300'
-                }`}
-              >
-                <div className="flex w-full items-center justify-between">
-                  <Icon className={`h-4 w-4 ${active ? 'text-indigo-500' : ''}`} />
-                  {active && <CheckCircle2 className="h-4 w-4 text-indigo-500" />}
-                </div>
-                <p className="mt-2 text-xs font-bold">{label}</p>
-                <p className="mt-0.5 text-[11px] opacity-75">{desc}</p>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      {/* APP 設定（iOS Inset Grouped 清單風格） */}
+      <div>
+        <p className="mb-2 px-1 text-xs font-semibold text-slate-400 dark:text-zinc-500">
+          APP 設定
+        </p>
 
-      {/* 跨裝置 PWA 與隱私說明 */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3 text-xs text-slate-600 dark:border-white/10 dark:bg-[#18181b] dark:text-zinc-400">
-        <div className="flex items-start gap-3">
-          <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+          {/* 1. 帳戶與同步 */}
           <div>
-            <p className="font-bold text-slate-900 dark:text-white">安裝為手機桌面 App（PWA）</p>
-            <p className="mt-0.5">
-              iPhone Safari 點擊下方「分享 → 加入主畫面」；Android Chrome 點右上角「安裝應用程式」，即可全螢幕啟動並一鍵使用即時抓邊相機。
-            </p>
+            <button
+              type="button"
+              onClick={() => toggle('sync')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>帳戶與同步</span>
+              <span className="flex items-center gap-2 text-xs text-slate-400">
+                <span className={isDemoMode ? 'text-amber-500' : 'text-emerald-500'}>
+                  {isDemoMode ? '離線試用' : '已連線'}
+                </span>
+                {expanded === 'sync' ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {expanded === 'sync' && (
+              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-2.5 dark:bg-white/[0.03]">
+                <p className="text-slate-600 dark:text-zinc-400">
+                  AI 模型：<strong className="text-slate-800 dark:text-zinc-200">{health.gemini_model || 'gemini-3.5-flash-lite'}</strong>
+                  {health.latencyMs ? ` · DB 延遲 ${health.latencyMs}ms` : ''}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={reconnecting}
+                    onClick={() => void handleReconnect()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${reconnecting ? 'animate-spin' : ''}`} />
+                    {reconnecting ? '重新連線中...' : '重新偵測雲端'}
+                  </button>
+                  {health.auth_enabled && (
+                    <button
+                      type="button"
+                      onClick={onLockNow}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-500 cursor-pointer"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      立即鎖定登出
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. 通用（深淺色主題） */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggle('general')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>通用（外觀主題）</span>
+              <span className="flex items-center gap-2 text-xs text-slate-400">
+                {themePreference === 'system'
+                  ? '跟隨系統'
+                  : themePreference === 'dark'
+                    ? '極簡深色'
+                    : '清爽淺色'}
+                {expanded === 'general' ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {expanded === 'general' && (
+              <div className="grid grid-cols-3 gap-2 bg-slate-50/70 px-4 pb-4 pt-2 dark:bg-white/[0.03]">
+                {(
+                  [
+                    ['system', '跟隨系統', Laptop],
+                    ['dark', '極簡深色', Moon],
+                    ['light', '清爽淺色', Sun],
+                  ] as const
+                ).map(([val, label, Icon]) => {
+                  const active = themePreference === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onThemeChange(val)}
+                      className={`flex flex-col items-center gap-1 rounded-xl border py-2.5 text-xs font-semibold transition cursor-pointer ${
+                        active
+                          ? 'border-indigo-500 bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                          : 'border-slate-200 bg-white text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 3. 新消息通知（生日與跟進） */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggle('notify')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>生日與跟進通知</span>
+              <span className="flex items-center gap-2 text-xs text-slate-400">
+                {birthdayCount + followupCount} 筆提醒
+                {expanded === 'notify' ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {expanded === 'notify' && (
+              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-2 dark:bg-white/[0.03]">
+                <p className="flex items-center gap-1.5 text-slate-600 dark:text-zinc-300">
+                  <Bell className="h-3.5 w-3.5 text-rose-500" />
+                  未來 14 天壽星：{birthdayCount} 位 · 待跟進排程：{followupCount} 筆
+                </p>
+                <button
+                  type="button"
+                  onClick={onExportBirthdaysIcs}
+                  className="rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                >
+                  匯出年度生日提醒至 iPhone 行事曆 (.ics)
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 4. 隱私設置（存取密碼鎖 & 遮罩模式） */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggle('privacy')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>隱私與存取密碼保護</span>
+              <span className="flex items-center gap-2 text-xs text-slate-400">
+                {health.auth_enabled ? '已上鎖 🔒' : '未設定密碼'}
+                {expanded === 'privacy' ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {expanded === 'privacy' && (
+              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-3 dark:bg-white/[0.03]">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-zinc-200">
+                    {privacyMasked ? <EyeOff className="h-4 w-4 text-indigo-500" /> : <Eye className="h-4 w-4 text-slate-400" />}
+                    簡報隱私遮罩（隱藏電話／Email 中段）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onPrivacyMaskChange(!privacyMasked)}
+                    className={`rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer ${
+                      privacyMasked
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-200 text-slate-700 dark:bg-white/10 dark:text-zinc-300'
+                    }`}
+                  >
+                    {privacyMasked ? '已開啟' : '已關閉'}
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 bg-white p-3 text-[11px] leading-relaxed text-slate-600 dark:border-white/10 dark:bg-[#111114] dark:text-zinc-400">
+                  <p className="flex items-center gap-1 font-bold text-slate-800 dark:text-zinc-200">
+                    <Lock className="h-3.5 w-3.5 text-indigo-500" />
+                    個人雲端存取密碼鎖
+                  </p>
+                  <p className="mt-1">
+                    {health.auth_enabled
+                      ? '已啟用 ACCESS_PASSCODE 保護！私人 API 皆需解鎖，您的「公開數位名片連結」仍免密碼供客戶查看。'
+                      : '前往 Render 後台 → Environment 新增環境變數 ACCESS_PASSCODE（填您自訂的密碼）並儲存，系統即自動上鎖！'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 5. 系統權限管理 */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggle('permissions')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>系統權限管理</span>
+              {expanded === 'permissions' ? (
+                <ChevronDown className="h-4 w-4 text-slate-400" />
+              ) : (
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              )}
+            </button>
+
+            {expanded === 'permissions' && (
+              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-2 dark:bg-white/[0.03]">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-slate-700 dark:text-zinc-300">
+                    <Camera className="h-3.5 w-3.5 text-indigo-500" />
+                    即時抓邊相機權限
+                  </span>
+                  <span className="font-semibold text-slate-600 dark:text-zinc-200">
+                    {permStatus.camera}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-slate-700 dark:text-zinc-300">
+                    <Mic className="h-3.5 w-3.5 text-sky-500" />
+                    語音轉文字麥克風權限
+                  </span>
+                  <span className="font-semibold text-slate-600 dark:text-zinc-200">
+                    {permStatus.mic}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-        <div className="flex items-start gap-3 pt-2 border-t border-slate-100 dark:border-white/5">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
-          <div>
-            <p className="font-bold text-slate-900 dark:text-white">零廠商綁定架構</p>
-            <p className="mt-0.5">
-              所有名片與互動紀錄皆儲存在您個人專屬的 PostgreSQL 資料庫，隨時可透過工具箱匯出標準 vCard 3.0 (.vcf) 與 Excel (.xlsx) 完整備份。
-            </p>
-          </div>
-        </div>
-      </section>
+      </div>
+
+      {/* 舊名片搬家入口（取代原圖恢復已購商品位置） */}
+      <button
+        type="button"
+        onClick={onGoToToolboxImport}
+        className="flex w-full items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 hover:border-indigo-400/50 dark:border-white/10 dark:bg-[#18181b] dark:text-white cursor-pointer"
+      >
+        <span className="flex items-center gap-2.5">
+          <Upload className="h-4 w-4 text-indigo-500" />
+          舊名片批次匯入搬家 (.vcf)
+        </span>
+        <ChevronRight className="h-4 w-4 text-slate-400" />
+      </button>
+
+      {/* 幫助與安裝說明 */}
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-4 text-xs text-slate-600 space-y-2 dark:border-white/10 dark:bg-[#18181b] dark:text-zinc-400">
+        <p className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+          <Smartphone className="h-4 w-4 text-indigo-500" />
+          安裝到手機主畫面（PWA）
+        </p>
+        <p>
+          iPhone Safari 點下方「分享 → 加入主畫面」；Android Chrome 點「安裝應用程式」，即可獲得原生全螢幕體驗。
+        </p>
+        <p className="flex items-center gap-1.5 pt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+          <Shield className="h-3.5 w-3.5" />
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          NamecardSys v2.0 · 個人專屬零綁定架構
+        </p>
+      </div>
     </div>
   );
 }

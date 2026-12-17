@@ -75,11 +75,19 @@ CREATE TABLE IF NOT EXISTS cards (
   ai_confidence       NUMERIC(3,2) CHECK (ai_confidence IS NULL OR (ai_confidence >= 0 AND ai_confidence <= 1)),
   is_starred          BOOLEAN NOT NULL DEFAULT FALSE,
   needs_review        BOOLEAN NOT NULL DEFAULT FALSE,
+  birthday            DATE,
+  birthday_year_known BOOLEAN NOT NULL DEFAULT TRUE,
+  personal_preferences TEXT,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT chk_cards_tax_id_digits CHECK (company_tax_id IS NULL OR company_tax_id ~ '^[0-9]{8}$'),
   CONSTRAINT chk_cards_no_self_referrer CHECK (referrer_id IS NULL OR referrer_id <> id)
 );
+
+-- 既有資料庫無痛升級欄位（冪等）
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS birthday DATE;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS birthday_year_known BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS personal_preferences TEXT;
 
 DROP TRIGGER IF EXISTS trg_cards_updated_at ON cards;
 CREATE TRIGGER trg_cards_updated_at
@@ -131,6 +139,68 @@ CREATE TABLE IF NOT EXISTS card_tags (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (card_id, tag_id)
 );
+
+-- =============================================================================
+-- 5. card_gifts（收送禮往來紀錄，支援禮品照片縮圖）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS card_gifts (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  card_id         UUID NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  direction       VARCHAR(16) NOT NULL CHECK (direction IN ('sent', 'received')),
+  occasion        VARCHAR(64) NOT NULL DEFAULT '其他',
+  gift_name       VARCHAR(255) NOT NULL,
+  quantity        INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+  estimated_value INTEGER CHECK (estimated_value IS NULL OR estimated_value >= 0),
+  gift_date       DATE NOT NULL DEFAULT CURRENT_DATE,
+  photo_url       TEXT,
+  notes           TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_card_gifts_updated_at ON card_gifts;
+CREATE TRIGGER trg_card_gifts_updated_at
+  BEFORE UPDATE ON card_gifts
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+CREATE INDEX IF NOT EXISTS idx_card_gifts_card_id ON card_gifts(card_id);
+CREATE INDEX IF NOT EXISTS idx_card_gifts_date ON card_gifts(gift_date DESC);
+
+-- =============================================================================
+-- 6. my_profiles（我的多重身份數位名片）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS my_profiles (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug            VARCHAR(80) NOT NULL UNIQUE,
+  identity_label  VARCHAR(80) NOT NULL DEFAULT '主要身份',
+  theme_preset    VARCHAR(32) NOT NULL DEFAULT 'violet',
+  avatar_url      TEXT,
+  full_name       VARCHAR(120) NOT NULL,
+  english_name    VARCHAR(120),
+  title           VARCHAR(160),
+  company_name    VARCHAR(255),
+  company_tax_id  VARCHAR(8),
+  phones          JSONB NOT NULL DEFAULT '[]'::jsonb,
+  emails          JSONB NOT NULL DEFAULT '[]'::jsonb,
+  website         VARCHAR(512),
+  address         TEXT,
+  social_links    JSONB NOT NULL DEFAULT '{}'::jsonb,
+  bio             TEXT,
+  is_default      BOOLEAN NOT NULL DEFAULT FALSE,
+  is_public       BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order      INTEGER NOT NULL DEFAULT 0,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_my_profiles_updated_at ON my_profiles;
+CREATE TRIGGER trg_my_profiles_updated_at
+  BEFORE UPDATE ON my_profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+CREATE INDEX IF NOT EXISTS idx_my_profiles_slug ON my_profiles(slug);
 
 -- =============================================================================
 -- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）

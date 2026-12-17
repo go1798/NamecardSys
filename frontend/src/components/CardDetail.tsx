@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Cake,
   Check,
   CheckCircle2,
   Copy,
@@ -11,6 +12,7 @@ import {
   Globe,
   Mail,
   MapPin,
+  Mic,
   Pencil,
   Phone,
   Share2,
@@ -22,10 +24,13 @@ import {
   X,
 } from 'lucide-react';
 import type { CandidateCompany, CardRecord, NoteType, TagRecord } from '../types';
+import type { CreateGiftPayload } from '../services/api';
 import { getGoogleMapsUrl, normalizeWebsiteUrl, PHONE_TYPE_LABEL } from '../utils/format';
+import { formatBirthdayDisplay } from '../utils/birthday';
 import { ImageLightbox } from './ImageLightbox';
 import { MoeaCompanyCard } from './MoeaCompanyCard';
 import { NotesTimeline } from './NotesTimeline';
+import { GiftsSection } from './GiftsSection';
 
 interface CardDetailProps {
   card: CardRecord;
@@ -45,8 +50,13 @@ interface CardDetailProps {
     }
   ) => Promise<void>;
   onDeleteNote: (cardId: string, noteId: string) => Promise<void>;
+  onAddGift: (cardId: string, payload: CreateGiftPayload) => Promise<void>;
+  onDeleteGift: (cardId: string, giftId: string) => Promise<void>;
+  onOpenVoiceForCard: (cardId: string) => void;
   onExportSingleVcf: (card: CardRecord) => void;
   onSelectReferrerCard: (cardId: string) => void;
+  privacyMasked?: boolean;
+  openGiftFormHint?: boolean;
 }
 
 export function CardDetail({
@@ -59,8 +69,13 @@ export function CardDetail({
   onResyncCompany,
   onAddNote,
   onDeleteNote,
+  onAddGift,
+  onDeleteGift,
+  onOpenVoiceForCard,
   onExportSingleVcf,
   onSelectReferrerCard,
+  privacyMasked = false,
+  openGiftFormHint = false,
 }: CardDetailProps) {
   const [copiedTaxId, setCopiedTaxId] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -79,6 +94,9 @@ export function CardDetail({
     met_at: card.met_at ?? '',
     industry_category: card.industry_category ?? '',
     referrer_id: card.referrer_id ?? '',
+    birthday: card.birthday ?? '',
+    birthday_year_known: card.birthday_year_known ?? true,
+    personal_preferences: card.personal_preferences ?? '',
   });
 
   useEffect(() => {
@@ -99,6 +117,9 @@ export function CardDetail({
       met_at: card.met_at ?? '',
       industry_category: card.industry_category ?? '',
       referrer_id: card.referrer_id ?? '',
+      birthday: card.birthday ?? '',
+      birthday_year_known: card.birthday_year_known ?? true,
+      personal_preferences: card.personal_preferences ?? '',
     });
     setEditing(true);
   };
@@ -121,8 +142,20 @@ export function CardDetail({
       met_at: editDraft.met_at.trim() || null,
       industry_category: editDraft.industry_category.trim() || null,
       referrer_id: editDraft.referrer_id || null,
+      birthday: editDraft.birthday || null,
+      birthday_year_known: editDraft.birthday_year_known,
+      personal_preferences: editDraft.personal_preferences.trim() || null,
     });
     setEditing(false);
+  };
+
+  const maskValue = (val: string) => {
+    if (!privacyMasked) return val;
+    if (val.includes('@')) {
+      const [u, d] = val.split('@');
+      return `${u.slice(0, 2)}****@${d}`;
+    }
+    return val.length > 6 ? `${val.slice(0, 4)}***${val.slice(-2)}` : '****';
   };
 
   const taxId = card.company_tax_id || card.company?.tax_id || null;
@@ -284,6 +317,16 @@ export function CardDetail({
 
               <button
                 type="button"
+                onClick={() => onOpenVoiceForCard(card.id)}
+                className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+                title="語音口述互動紀錄"
+              >
+                <Mic className="h-3.5 w-3.5" />
+                語音記
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onExportSingleVcf(card)}
                 className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
               >
@@ -424,6 +467,38 @@ export function CardDetail({
                   ))}
                 </select>
               </label>
+              <label className="block text-xs">
+                <span className="font-medium text-slate-500 dark:text-zinc-400">生日</span>
+                <input
+                  type="date"
+                  value={editDraft.birthday}
+                  onChange={(e) => setEditDraft({ ...editDraft, birthday: e.target.value })}
+                  className={inputCls}
+                />
+                <span className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                  <input
+                    type="checkbox"
+                    checked={!editDraft.birthday_year_known}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, birthday_year_known: !e.target.checked })
+                    }
+                  />
+                  僅記錄月／日（不知道出生年份）
+                </span>
+              </label>
+              <label className="block text-xs">
+                <span className="font-medium text-slate-500 dark:text-zinc-400">
+                  個人喜好與送禮禁忌
+                </span>
+                <input
+                  value={editDraft.personal_preferences}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, personal_preferences: e.target.value })
+                  }
+                  placeholder="例：偏好烏龍茶、不喝酒、吃素"
+                  className={inputCls}
+                />
+              </label>
               <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -459,7 +534,7 @@ export function CardDetail({
                       >
                         <span className="flex items-center gap-2 font-mono font-medium">
                           <Phone className="h-3.5 w-3.5 text-emerald-500" />
-                          {phone.number}
+                          {maskValue(phone.number)}
                           {phone.ext && (
                             <span className="text-xs text-slate-400 dark:text-zinc-400">
                               #{phone.ext}
@@ -485,7 +560,7 @@ export function CardDetail({
                       className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-sm text-slate-800 hover:border-indigo-400/60 transition truncate dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-100"
                     >
                       <Mail className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                      <span className="truncate">{email}</span>
+                      <span className="truncate">{maskValue(email)}</span>
                     </a>
                   ))}
                   {card.website && (
@@ -523,8 +598,14 @@ export function CardDetail({
                 </a>
               )}
 
-              {/* 認識場合 / 產業 / 引薦人 / 社群 */}
+              {/* 生日 / 認識場合 / 產業 / 引薦人 / 社群 */}
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-slate-600 dark:text-zinc-400">
+                {card.birthday && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 font-semibold text-rose-600 dark:text-rose-300">
+                    <Cake className="h-3 w-3" />
+                    生日：{formatBirthdayDisplay(card.birthday, card.birthday_year_known)}
+                  </span>
+                )}
                 {card.met_at && (
                   <span>
                     <strong className="text-slate-800 dark:text-zinc-200">認識場合：</strong>
@@ -607,6 +688,17 @@ export function CardDetail({
           card={card}
           onSelectCandidate={(cand) => onSelectCandidate(card.id, cand)}
           onResync={() => onResyncCompany(card.id)}
+        />
+
+        {/* 收送禮往來紀錄與個人喜好 */}
+        <GiftsSection
+          key={`${card.id}-${openGiftFormHint ? 'open' : 'std'}`}
+          gifts={card.gifts ?? []}
+          preferences={card.personal_preferences}
+          defaultOpenForm={openGiftFormHint}
+          defaultOccasion={openGiftFormHint ? '生日' : '中秋'}
+          onAddGift={(payload) => onAddGift(card.id, payload)}
+          onDeleteGift={(giftId) => onDeleteGift(card.id, giftId)}
         />
 
         {/* 互動跟進紀錄時間軸 */}

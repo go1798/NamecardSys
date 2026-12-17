@@ -1,10 +1,11 @@
-import { AlertTriangle, Bell, CalendarClock, X } from 'lucide-react';
+import { AlertTriangle, Bell, Cake, CalendarClock, Gift, X } from 'lucide-react';
 import type { CardRecord } from '../types';
+import { getUpcomingBirthdays } from '../utils/birthday';
 
 interface NotificationSheetProps {
   isOpen: boolean;
   cards: CardRecord[];
-  onSelectCard: (cardId: string) => void;
+  onSelectCard: (cardId: string, openGiftForm?: boolean) => void;
   onClose: () => void;
 }
 
@@ -17,6 +18,7 @@ export function NotificationSheet({
   if (!isOpen) return null;
 
   const today = new Date().toISOString().slice(0, 10);
+  const upcomingBirthdays = getUpcomingBirthdays(cards, 14);
   const reviewCards = cards.filter((c) => c.needs_review);
   const followups = cards
     .flatMap((card) =>
@@ -30,19 +32,24 @@ export function NotificationSheet({
     )
     .sort((a, b) => a.note.next_followup_date!.localeCompare(b.note.next_followup_date!));
 
+  const isEmpty =
+    upcomingBirthdays.length === 0 && followups.length === 0 && reviewCards.length === 0;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="max-h-[80vh] w-full max-w-md overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl dark:border-white/10 dark:bg-[#1c1c1e] flex flex-col"
+        className="max-h-[82vh] w-full max-w-md overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl dark:border-white/10 dark:bg-[#1c1c1e] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-white/10">
           <div className="flex items-center gap-2">
             <Bell className="h-4 w-4 text-indigo-500" />
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">跟進與複核提醒</h3>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              生日、跟進與複核提醒
+            </h3>
           </div>
           <button
             type="button"
@@ -54,12 +61,65 @@ export function NotificationSheet({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {followups.length === 0 && reviewCards.length === 0 ? (
+          {isEmpty ? (
             <p className="py-10 text-center text-xs text-slate-400 dark:text-zinc-500">
-              目前沒有待辦跟進或待複核名片 🎉
+              目前沒有近期壽星、待辦跟進或待複核名片 🎉
             </p>
           ) : (
             <>
+              {/* 近期 14 天壽星提醒 */}
+              {upcomingBirthdays.length > 0 && (
+                <div>
+                  <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-rose-500">
+                    <Cake className="h-3.5 w-3.5" />
+                    近期 14 天壽星（{upcomingBirthdays.length}）
+                  </p>
+                  <div className="space-y-2">
+                    {upcomingBirthdays.map(({ card, daysUntil, monthDayLabel }) => (
+                      <div
+                        key={card.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectCard(card.id, false);
+                            onClose();
+                          }}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                              {card.full_name || card.english_name || '未命名'}
+                            </span>
+                            <span className="shrink-0 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              {daysUntil === 0 ? '今天生日！' : `${daysUntil} 天後 · ${monthDayLabel}`}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-zinc-400">
+                            {card.personal_preferences
+                              ? `喜好：${card.personal_preferences}`
+                              : card.company_name || '點擊查看名片'}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectCard(card.id, true);
+                            onClose();
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1.5 text-[11px] font-bold text-rose-600 shadow-xs hover:bg-rose-50 dark:bg-rose-600 dark:text-white cursor-pointer"
+                        >
+                          <Gift className="h-3 w-3" />
+                          記送禮
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {followups.length > 0 && (
                 <div>
                   <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-500 dark:text-zinc-400">

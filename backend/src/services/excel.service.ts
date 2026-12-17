@@ -59,6 +59,8 @@ export async function generateExcelBackup(cards: CardRecord[]): Promise<Buffer> 
     { header: '資本總額 (NT$)', key: 'authorized_capital', width: 18 },
     { header: '實收資本額 (NT$)', key: 'paid_in_capital', width: 18 },
     { header: '核准設立日期', key: 'established_date', width: 14 },
+    { header: '生日', key: 'birthday', width: 14 },
+    { header: '個人喜好／禁忌', key: 'personal_preferences', width: 24 },
     { header: 'AI 信心分數', key: 'ai_confidence', width: 12 },
     { header: '建立時間', key: 'created_at', width: 20 },
   ];
@@ -109,6 +111,12 @@ export async function generateExcelBackup(cards: CardRecord[]): Promise<Buffer> 
       authorized_capital: card.company?.authorized_capital ?? null,
       paid_in_capital: card.company?.paid_in_capital ?? null,
       established_date: card.company?.established_date ?? '',
+      birthday: card.birthday
+        ? card.birthday_year_known
+          ? card.birthday
+          : card.birthday.slice(5)
+        : '',
+      personal_preferences: card.personal_preferences ?? '',
       ai_confidence: card.ai_confidence !== null ? Math.round(card.ai_confidence * 100) + '%' : '',
       created_at: card.created_at.slice(0, 19).replace('T', ' '),
     });
@@ -171,6 +179,61 @@ export async function generateExcelBackup(cards: CardRecord[]): Promise<Buffer> 
   notesSheet.autoFilter = {
     from: { row: 1, column: 1 },
     to: { row: 1, column: notesSheet.columns.length },
+  };
+
+  // =========================================================================
+  // Worksheet 3: 收送禮往來紀錄
+  // =========================================================================
+  const giftsSheet = workbook.addWorksheet('收送禮往來紀錄', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  giftsSheet.columns = [
+    { header: '日期', key: 'gift_date', width: 14 },
+    { header: '聯絡人姓名', key: 'full_name', width: 14 },
+    { header: '公司名稱', key: 'company_name', width: 28 },
+    { header: '往來方向', key: 'direction', width: 10 },
+    { header: '節日／場合', key: 'occasion', width: 14 },
+    { header: '禮品名稱', key: 'gift_name', width: 28 },
+    { header: '數量', key: 'quantity', width: 8 },
+    { header: '預估金額 (NT$)', key: 'estimated_value', width: 16 },
+    { header: '備註', key: 'notes', width: 34 },
+  ];
+
+  const headerRow3 = giftsSheet.getRow(1);
+  headerRow3.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+  headerRow3.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF9F1239' },
+  };
+  headerRow3.alignment = { vertical: 'middle', horizontal: 'center' };
+  headerRow3.height = 24;
+
+  const allGifts = cards
+    .flatMap((card) =>
+      (card.gifts ?? []).map((gift) => ({
+        gift_date: gift.gift_date,
+        full_name: card.full_name || card.english_name || '未命名',
+        company_name: card.company_name || card.company?.official_name || '',
+        direction: gift.direction === 'sent' ? '送出' : '收到',
+        occasion: gift.occasion,
+        gift_name: gift.gift_name,
+        quantity: gift.quantity,
+        estimated_value: gift.estimated_value,
+        notes: gift.notes ?? '',
+      }))
+    )
+    .sort((a, b) => b.gift_date.localeCompare(a.gift_date));
+
+  for (const giftRow of allGifts) {
+    giftsSheet.addRow(giftRow);
+  }
+
+  giftsSheet.getColumn('estimated_value').numFmt = '#,##0';
+  giftsSheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: giftsSheet.columns.length },
   };
 
   const arrayBuffer = await workbook.xlsx.writeBuffer();

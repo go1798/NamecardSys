@@ -1,0 +1,230 @@
+import crypto from 'node:crypto';
+import { query, withTransaction } from '../db/pool.js';
+import type { MyProfile, PhoneEntry, ProfileThemePreset, SocialLinks } from '../types/index.js';
+import type { CreateProfileInput, UpdateProfileInput } from '../schemas/validation.js';
+import { escapeVCardValue } from './vcard.service.js';
+
+interface RawProfileRow {
+  id: string;
+  slug: string;
+  identity_label: string;
+  theme_preset: ProfileThemePreset;
+  avatar_url: string | null;
+  full_name: string;
+  english_name: string | null;
+  title: string | null;
+  company_name: string | null;
+  company_tax_id: string | null;
+  phones: PhoneEntry[];
+  emails: string[];
+  website: string | null;
+  address: string | null;
+  social_links: SocialLinks;
+  bio: string | null;
+  is_default: boolean;
+  is_public: boolean;
+  sort_order: number;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+function mapProfileRow(row: RawProfileRow): MyProfile {
+  return {
+    id: row.id,
+    slug: row.slug,
+    identity_label: row.identity_label,
+    theme_preset: row.theme_preset,
+    avatar_url: row.avatar_url,
+    full_name: row.full_name,
+    english_name: row.english_name,
+    title: row.title,
+    company_name: row.company_name,
+    company_tax_id: row.company_tax_id,
+    phones: Array.isArray(row.phones) ? row.phones : [],
+    emails: Array.isArray(row.emails) ? row.emails : [],
+    website: row.website,
+    address: row.address,
+    social_links: row.social_links ?? { line: null, linkedin: null, wechat: null },
+    bio: row.bio,
+    is_default: Boolean(row.is_default),
+    is_public: Boolean(row.is_public),
+    sort_order: Number(row.sort_order ?? 0),
+    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+  };
+}
+
+function generateSlug(input: CreateProfileInput): string {
+  const base = (input.english_name || input.identity_label || 'card')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  const suffix = crypto.randomBytes(3).toString('hex');
+  return base ? `${base}-${suffix}` : `card-${suffix}`;
+}
+
+export function profileToVCard(profile: MyProfile): string {
+  const lines: string[] = ['BEGIN:VCARD', 'VERSION:3.0'];
+  lines.push(`FN;CHARSET=UTF-8:${escapeVCardValue(profile.full_name)}`);
+  if (/^[\u4e00-\u9fff]{2,4}$/.test(profile.full_name.trim())) {
+    const t = profile.full_name.trim();
+    lines.push(`N;CHARSET=UTF-8:${escapeVCardValue(t.slice(0, 1))};${escapeVCardValue(t.slice(1))};;;`);
+  } else {
+    lines.push(`N;CHARSET=UTF-8:${escapeVCardValue(profile.full_name)};;;;`);
+  }
+  if (profile.english_name) {
+    lines.push(`NICKNAME;CHARSET=UTF-8:${escapeVCardValue(profile.english_name)}`);
+  }
+  if (profile.company_name) {
+    lines.push(`ORG;CHARSET=UTF-8:${escapeVCardValue(profile.company_name)};`);
+  }
+  if (profile.title) {
+    lines.push(`TITLE;CHARSET=UTF-8:${escapeVCardValue(profile.title)}`);
+  }
+  for (const p of profile.phones) {
+    const type = p.type === 'mobile' ? 'CELL,VOICE' : p.type === 'fax' ? 'WORK,FAX' : 'WORK,VOICE';
+    lines.push(`TEL;TYPE=${type}:${p.ext ? `${p.number},${p.ext}` : p.number}`);
+  }
+  for (const em of profile.emails) {
+    lines.push(`EMAIL;TYPE=INTERNET,WORK:${escapeVCardValue(em)}`);
+  }
+  if (profile.website) {
+    const url = /^https?:\/\//i.test(profile.website) ? profile.website : `https://${profile.website}`;
+    lines.push(`URL:${url}`);
+  }
+  if (profile.address) {
+    lines.push(`ADR;TYPE=WORK;CHARSET=UTF-8:;;${escapeVCardValue(profile.address)};;;;`);
+  }
+  const noteParts: string[] = [];
+  if (profile.company_tax_id) noteParts.push(`統一編號：${profile.company_tax_id}`);
+  if (profile.social_links?.line) noteParts.push(`LINE：${profile.social_links.line}`);
+  if (profile.social_links?.linkedin) noteParts.push(`LinkedIn：${profile.social_links.linkedin}`);
+  if (profile.social_links?.wechat) noteParts.push(`WeChat：${profile.social_links.wechat}`);
+  if (profile.bio) noteParts.push(profile.bio);
+  if (noteParts.length > 0) {
+    lines.push(`NOTE;CHARSET=UTF-8:${escapeVCardValue(noteParts.join('\n'))}`);
+  }
+  lines.push('END:VCARD');
+  return lines.join('\r\n') + '\r\n';
+}
+
+export class ProfileService {
+  public async listProfiles(): Promise<MyProfile[]> {
+    const res = await query<RawProfileRow>(
+      `SELECT * FROM my_profiles ORDER BY is_default DESC, sort_order ASC, created_at ASC`
+    );
+    return res.rows.map(mapProfileRow);
+  }
+
+  public async getPublicProfileBySlug(slug: string): Promise<MyProfile | null> {
+    const res = await query<RawProfileRow>(
+      `SELECT * FROM my_profiles WHERE slug = $1 AND is_public = TRUE LIMIT 1`,
+      [slug]
+    );
+    return res.rows[0] ? mapProfileRow(res.rows[0]) : null;
+  }
+
+  public async createProfile(input: CreateProfileInput): Promise<MyProfile> {
+    return withTransaction(async (client) => {
+      const existingCount = await client.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM my_profiles`);
+      const shouldBeDefault = input.is_default || Number(existingCount.rows[0]?.cnt ?? 0) === 0;
+
+      if (shouldBeDefault) {
+        await client.query(`UPDATE my_profiles SET is_default = FALSE WHERE is_default = TRUE`);
+      }
+
+      const slug = input.slug || generateSlug(input);
+      const res = await client.query<RawProfileRow>(
+        `
+        INSERT INTO my_profiles (
+          slug, identity_label, theme_preset, avatar_url,
+          full_name, english_name, title, company_name, company_tax_id,
+          phones, emails, website, address, social_links, bio,
+          is_default, is_public, sort_order
+        ) VALUES (
+          $1, $2, $3, $4,
+          $5, $6, $7, $8, $9,
+          $10::jsonb, $11::jsonb, $12, $13, $14::jsonb, $15,
+          $16, $17, $18
+        )
+        RETURNING *
+        `,
+        [
+          slug,
+          input.identity_label,
+          input.theme_preset,
+          input.avatar_url ?? null,
+          input.full_name,
+          input.english_name ?? null,
+          input.title ?? null,
+          input.company_name ?? null,
+          input.company_tax_id ?? null,
+          JSON.stringify(input.phones ?? []),
+          JSON.stringify(input.emails ?? []),
+          input.website ?? null,
+          input.address ?? null,
+          JSON.stringify(input.social_links ?? { line: null, linkedin: null, wechat: null }),
+          input.bio ?? null,
+          shouldBeDefault,
+          input.is_public ?? true,
+          input.sort_order ?? 0,
+        ]
+      );
+      return mapProfileRow(res.rows[0]);
+    });
+  }
+
+  public async updateProfile(id: string, input: UpdateProfileInput): Promise<MyProfile | null> {
+    return withTransaction(async (client) => {
+      if (input.is_default) {
+        await client.query(`UPDATE my_profiles SET is_default = FALSE WHERE id <> $1::uuid`, [id]);
+      }
+
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      const push = (col: string, val: unknown, isJsonb = false) => {
+        values.push(isJsonb && val !== null ? JSON.stringify(val) : val);
+        fields.push(`${col} = $${values.length}${isJsonb ? '::jsonb' : ''}`);
+      };
+
+      if (input.slug !== undefined) push('slug', input.slug);
+      if (input.identity_label !== undefined) push('identity_label', input.identity_label);
+      if (input.theme_preset !== undefined) push('theme_preset', input.theme_preset);
+      if (input.avatar_url !== undefined) push('avatar_url', input.avatar_url);
+      if (input.full_name !== undefined) push('full_name', input.full_name);
+      if (input.english_name !== undefined) push('english_name', input.english_name);
+      if (input.title !== undefined) push('title', input.title);
+      if (input.company_name !== undefined) push('company_name', input.company_name);
+      if (input.company_tax_id !== undefined) push('company_tax_id', input.company_tax_id);
+      if (input.phones !== undefined) push('phones', input.phones, true);
+      if (input.emails !== undefined) push('emails', input.emails, true);
+      if (input.website !== undefined) push('website', input.website);
+      if (input.address !== undefined) push('address', input.address);
+      if (input.social_links !== undefined) push('social_links', input.social_links, true);
+      if (input.bio !== undefined) push('bio', input.bio);
+      if (input.is_default !== undefined) push('is_default', input.is_default);
+      if (input.is_public !== undefined) push('is_public', input.is_public);
+      if (input.sort_order !== undefined) push('sort_order', input.sort_order);
+
+      if (fields.length === 0) {
+        const cur = await client.query<RawProfileRow>(`SELECT * FROM my_profiles WHERE id = $1::uuid`, [id]);
+        return cur.rows[0] ? mapProfileRow(cur.rows[0]) : null;
+      }
+
+      values.push(id);
+      const res = await client.query<RawProfileRow>(
+        `UPDATE my_profiles SET ${fields.join(', ')} WHERE id = $${values.length}::uuid RETURNING *`,
+        values
+      );
+      return res.rows[0] ? mapProfileRow(res.rows[0]) : null;
+    });
+  }
+
+  public async deleteProfile(id: string): Promise<boolean> {
+    const res = await query(`DELETE FROM my_profiles WHERE id = $1::uuid`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+}
+
+export const profileService = new ProfileService();

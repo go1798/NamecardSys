@@ -28,6 +28,7 @@ const envSchema = z.object({
     .optional()
     .default('false')
     .transform((v) => v === 'true'),
+  ACCESS_PASSCODE: z.string().optional().default(''),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

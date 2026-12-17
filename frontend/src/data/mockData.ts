@@ -1,4 +1,4 @@
-import type { CardRecord, TagRecord } from '../types';
+import type { CardRecord, MyProfile, TagRecord } from '../types';
 
 function makeCardSvgDataUrl(opts: {
   bg1: string;
@@ -35,6 +35,55 @@ function makeCardSvgDataUrl(opts: {
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
+
+export const DEMO_PROFILES: MyProfile[] = [
+  {
+    id: '99999999-9999-4999-8999-999999999901',
+    slug: 'ceo-profile',
+    identity_label: '企業主身份',
+    theme_preset: 'violet',
+    avatar_url: null,
+    full_name: '我的主身份名片',
+    english_name: 'Founder & GM',
+    title: '總經理',
+    company_name: '點擊左下角「編輯」設定您的專屬數位名片',
+    company_tax_id: null,
+    phones: [{ type: 'mobile', number: '0912-345-678', ext: null }],
+    emails: ['hello@example.com'],
+    website: 'https://go1798.github.io/NamecardSys/',
+    address: '臺北市信義區松仁路100號',
+    social_links: { line: 'my_line_id', linkedin: null, wechat: null },
+    bio: '歡迎點擊「編輯」自訂您的頭像、職稱、公司與聯絡方式，並新增多組不同身份名片。',
+    is_default: true,
+    is_public: true,
+    sort_order: 0,
+    created_at: '2026-06-01T00:00:00.000Z',
+    updated_at: '2026-06-01T00:00:00.000Z',
+  },
+  {
+    id: '99999999-9999-4999-8999-999999999902',
+    slug: 'association-director',
+    identity_label: '商會／協會身份',
+    theme_preset: 'emerald',
+    avatar_url: null,
+    full_name: '我的第二身份名片',
+    english_name: 'Board Director',
+    title: '常務理事',
+    company_name: '台灣產業交流發展協會',
+    company_tax_id: null,
+    phones: [{ type: 'mobile', number: '0912-345-678', ext: null }],
+    emails: ['director@association.org.tw'],
+    website: null,
+    address: '臺北市大安區敦化南路二段',
+    social_links: { line: 'my_line_id', linkedin: null, wechat: null },
+    bio: '跨界產業交流、商務合作與資源媒合。',
+    is_default: false,
+    is_public: true,
+    sort_order: 1,
+    created_at: '2026-06-02T00:00:00.000Z',
+    updated_at: '2026-06-02T00:00:00.000Z',
+  },
+];
 
 export const DEMO_TAGS: TagRecord[] = [
   { id: '11111111-1111-4111-8111-111111111101', name: '重要客戶', color: '#E11D48' },
@@ -104,6 +153,9 @@ export const DEMO_CARDS: CardRecord[] = [
     ai_confidence: 0.96,
     is_starred: true,
     needs_review: false,
+    birthday: '1982-12-20',
+    birthday_year_known: true,
+    personal_preferences: '偏好高山烏龍茶、不喝酒、喜歡打高爾夫',
     created_at: '2026-06-04T08:15:00.000Z',
     updated_at: '2026-06-12T10:30:00.000Z',
     company: {
@@ -150,6 +202,22 @@ export const DEMO_CARDS: CardRecord[] = [
         updated_at: '2026-06-12T10:30:00.000Z',
       },
     ],
+    gifts: [
+      {
+        id: '55555555-5555-4555-8555-555555555501',
+        card_id: '33333333-3333-4333-8333-333333333301',
+        direction: 'sent',
+        occasion: '中秋',
+        gift_name: '微熱山丘鳳梨酥＋梨山烏龍茶禮盒',
+        quantity: 1,
+        estimated_value: 2200,
+        gift_date: '2026-09-18',
+        photo_url: null,
+        notes: '寄公司地址由特助代收，對方來訊表示茶葉很好喝',
+        created_at: '2026-09-18T10:00:00.000Z',
+        updated_at: '2026-09-18T10:00:00.000Z',
+      },
+    ],
   },
   {
     id: '33333333-3333-4333-8333-333333333302',
@@ -194,6 +262,9 @@ export const DEMO_CARDS: CardRecord[] = [
     ai_confidence: 0.91,
     is_starred: true,
     needs_review: false,
+    birthday: '2000-12-25',
+    birthday_year_known: false,
+    personal_preferences: '喜歡單一麥芽威士忌、忌吃牛',
     created_at: '2026-07-10T09:20:00.000Z',
     updated_at: '2026-07-12T15:00:00.000Z',
     company: {
@@ -231,6 +302,22 @@ export const DEMO_CARDS: CardRecord[] = [
         next_followup_date: '2026-07-20',
         created_at: '2026-07-12T15:00:00.000Z',
         updated_at: '2026-07-12T15:00:00.000Z',
+      },
+    ],
+    gifts: [
+      {
+        id: '55555555-5555-4555-8555-555555555502',
+        card_id: '33333333-3333-4333-8333-333333333302',
+        direction: 'received',
+        occasion: '拜訪伴手禮',
+        gift_name: '台中俊美太陽餅禮盒',
+        quantity: 2,
+        estimated_value: 900,
+        gift_date: '2026-07-12',
+        photo_url: null,
+        notes: '餐會現場致贈',
+        created_at: '2026-07-12T15:10:00.000Z',
+        updated_at: '2026-07-12T15:10:00.000Z',
       },
     ],
   },
@@ -302,6 +389,9 @@ export const DEMO_CARDS: CardRecord[] = [
     ai_confidence: 0.72,
     is_starred: false,
     needs_review: true,
+    birthday: null,
+    birthday_year_known: true,
+    personal_preferences: null,
     created_at: '2026-08-01T14:00:00.000Z',
     updated_at: '2026-08-01T14:00:00.000Z',
     company: {
@@ -333,6 +423,7 @@ export const DEMO_CARDS: CardRecord[] = [
         updated_at: '2026-08-02T11:00:00.000Z',
       },
     ],
+    gifts: [],
   },
   {
     id: '33333333-3333-4333-8333-333333333304',
@@ -372,6 +463,9 @@ export const DEMO_CARDS: CardRecord[] = [
     ai_confidence: 0.93,
     is_starred: false,
     needs_review: false,
+    birthday: null,
+    birthday_year_known: true,
+    personal_preferences: null,
     created_at: '2026-08-10T09:00:00.000Z',
     updated_at: '2026-08-10T09:00:00.000Z',
     company: {
@@ -392,5 +486,6 @@ export const DEMO_CARDS: CardRecord[] = [
     referrer: null,
     tags: [DEMO_TAGS[4]],
     notes: [],
+    gifts: [],
   },
 ];

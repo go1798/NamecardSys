@@ -10,6 +10,7 @@ import {
 } from '../services/moeaGcis.service.js';
 import { cardToVCard, escapeVCardValue } from '../services/vcard.service.js';
 import { generateExcelBackup } from '../services/excel.service.js';
+import { parseVcfToCards } from '../services/vcfImport.service.js';
 import type { CandidateCompany, CardRecord } from '../types/index.js';
 
 describe('Gemini Vision Normalization & Anti-Hallucination', () => {
@@ -114,6 +115,9 @@ describe('vCard 3.0 & ExcelJS Export', () => {
     ai_confidence: 0.96,
     is_starred: true,
     needs_review: false,
+    birthday: '1986-08-15',
+    birthday_year_known: true,
+    personal_preferences: '偏好烏龍茶，不喝酒',
     created_at: '2026-06-04T08:00:00.000Z',
     updated_at: '2026-06-04T08:00:00.000Z',
     company: {
@@ -148,6 +152,22 @@ describe('vCard 3.0 & ExcelJS Export', () => {
         updated_at: '2026-06-04T09:00:00.000Z',
       },
     ],
+    gifts: [
+      {
+        id: '55555555-5555-4555-8555-555555555501',
+        card_id: '33333333-3333-4333-8333-333333333301',
+        direction: 'sent',
+        occasion: '中秋',
+        gift_name: '微熱山丘鳳梨酥禮盒',
+        quantity: 2,
+        estimated_value: 1600,
+        gift_date: '2026-09-20',
+        photo_url: null,
+        notes: '寄公司地址',
+        created_at: '2026-09-20T08:00:00.000Z',
+        updated_at: '2026-09-20T08:00:00.000Z',
+      },
+    ],
   };
 
   it('escapes RFC 2426 characters and formats CRLF vCard 3.0 with MOEA NOTE', () => {
@@ -169,8 +189,10 @@ describe('vCard 3.0 & ExcelJS Export', () => {
 
     const summary = wb.getWorksheet('名片與商工總表');
     const notes = wb.getWorksheet('互動跟進紀錄');
+    const gifts = wb.getWorksheet('收送禮往來紀錄');
     assert.ok(summary, 'Summary worksheet should exist');
     assert.ok(notes, 'Notes worksheet should exist');
+    assert.ok(gifts, 'Gifts worksheet should exist');
 
     assert.equal(summary.views[0]?.state, 'frozen');
     // Column 22 = 資本總額 (NT$), Column 23 = 實收資本額 (NT$)
@@ -182,5 +204,32 @@ describe('vCard 3.0 & ExcelJS Export', () => {
     assert.equal(summary.getRow(2).getCell(23).value, 85000000);
     assert.equal(summary.rowCount, 2);
     assert.equal(notes.rowCount, 2);
+    assert.equal(gifts.rowCount, 2);
+    assert.equal(gifts.getRow(2).getCell(8).value, 1600);
+    assert.equal(gifts.getRow(2).getCell(8).numFmt, '#,##0');
+  });
+
+  it('parses batch .vcf files with BDAY, phones, emails, and Chinese org fields', () => {
+    const sampleVcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'FN:陳雅玫',
+      'ORG:頂粵吉品股份有限公司;餐飲部',
+      'TITLE:餐飲副總經理',
+      'TEL;TYPE=CELL:0911-222-333',
+      'EMAIL:amy@example.com',
+      'BDAY:--0815',
+      'NOTE:統一編號：24536806\\nLINE：amy_tw',
+      'END:VCARD',
+    ].join('\r\n');
+
+    const parsed = parseVcfToCards(sampleVcf);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].full_name, '陳雅玫');
+    assert.equal(parsed[0].company_name, '頂粵吉品股份有限公司');
+    assert.equal(parsed[0].company_tax_id, '24536806');
+    assert.equal(parsed[0].birthday, '2000-08-15');
+    assert.equal(parsed[0].birthday_year_known, false);
+    assert.equal(parsed[0].social_links.line, 'amy_tw');
   });
 });

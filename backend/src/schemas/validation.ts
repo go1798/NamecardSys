@@ -97,6 +97,14 @@ export const createCardSchema = z.object({
   ai_confidence: z.number().min(0).max(1).nullable().optional().transform((v) => v ?? null),
   is_starred: z.boolean().default(false),
   needs_review: z.boolean().default(false),
+  birthday: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, '生日格式需為 YYYY-MM-DD')
+    .nullable()
+    .optional()
+    .transform((v) => v || null),
+  birthday_year_known: z.boolean().default(true),
+  personal_preferences: z.string().trim().max(1000).nullable().optional().transform((v) => v || null),
   tag_ids: z.array(z.string().uuid()).default([]),
   skip_moea_lookup: z.boolean().default(false),
 });
@@ -156,8 +164,77 @@ export const moeaLookupBodySchema = z.object({
   full_name: z.string().trim().nullable().optional(),
 });
 
+export const createGiftSchema = z.object({
+  direction: z.enum(['sent', 'received']),
+  occasion: z.string().trim().min(1).max(64).default('其他'),
+  gift_name: z.string().trim().min(1, '禮品名稱不得為空').max(255),
+  quantity: z.coerce.number().int().positive().max(9999).default(1),
+  estimated_value: z.coerce
+    .number()
+    .int()
+    .nonnegative()
+    .max(100_000_000)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined || Number.isNaN(v) ? null : v)),
+  gift_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
+    .optional(),
+  photo_url: z.string().nullable().optional().transform((v) => v || null),
+  notes: z.string().trim().max(1000).nullable().optional().transform((v) => v || null),
+});
+
+export const createProfileSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9-]+$/, '短網址僅允許小寫英數與連字號')
+    .min(2)
+    .max(80)
+    .optional(),
+  identity_label: z.string().trim().min(1, '請填寫身份名稱').max(80),
+  theme_preset: z
+    .enum(['violet', 'obsidian', 'emerald', 'ocean', 'gold', 'crimson'])
+    .default('violet'),
+  avatar_url: z.string().nullable().optional().transform((v) => v || null),
+  full_name: z.string().trim().min(1, '姓名不得為空').max(120),
+  english_name: z.string().trim().max(120).nullable().optional().transform((v) => v || null),
+  title: z.string().trim().max(160).nullable().optional().transform((v) => v || null),
+  company_name: z.string().trim().max(255).nullable().optional().transform((v) => v || null),
+  company_tax_id: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .transform((v) => {
+      if (!v) return null;
+      const digits = v.replace(/\D/g, '');
+      return digits.length === 8 ? digits : null;
+    }),
+  phones: z.array(phoneEntrySchema).default([]),
+  emails: z.array(z.string().trim().email().max(255)).default([]),
+  website: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
+  address: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
+  social_links: socialLinksSchema.optional().default({ line: null, linkedin: null, wechat: null }),
+  bio: z.string().trim().max(600).nullable().optional().transform((v) => v || null),
+  is_default: z.boolean().default(false),
+  is_public: z.boolean().default(true),
+  sort_order: z.coerce.number().int().default(0),
+});
+
+export const updateProfileSchema = createProfileSchema.partial();
+
+export const importVcfBodySchema = z.object({
+  vcf_content: z.string().min(10, 'VCF 內容不得為空'),
+  tag_ids: z.array(z.string().uuid()).optional().default([]),
+});
+
 export type CreateCardInput = z.infer<typeof createCardSchema>;
 export type UpdateCardInput = z.infer<typeof updateCardSchema>;
 export type ListCardsQuery = z.infer<typeof listCardsQuerySchema>;
 export type CreateNoteInput = z.infer<typeof createNoteSchema>;
 export type CreateTagInput = z.infer<typeof createTagSchema>;
+export type CreateGiftInput = z.infer<typeof createGiftSchema>;
+export type CreateProfileInput = z.infer<typeof createProfileSchema>;
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;

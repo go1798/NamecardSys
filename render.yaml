@@ -24,3 +24,5 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: ACCESS_PASSCODE
+        sync: false
