@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Loader2, ScanLine } from 'lucide-react';
+import { ArrowLeft, Check, Loader2, ScanLine, Tag, X } from 'lucide-react';
 import type {
   CandidateCompany,
   CardFilters,
@@ -9,6 +9,7 @@ import type {
   MyProfile,
   NoteType,
   TagRecord,
+  UserSummary,
 } from './types';
 import { DEMO_CARDS, DEMO_PROFILES, DEMO_TAGS } from './data/mockData';
 import {
@@ -23,6 +24,7 @@ import {
 import { downloadOfflineCsvFallback, downloadVCardFile } from './utils/vcardClient';
 import { exportBirthdaysIcs, getUpcomingBirthdays } from './utils/birthday';
 import { useTheme } from './hooks/useTheme';
+import { usePreferences } from './hooks/usePreferences';
 import { FloatingDock, type AppTab } from './components/FloatingDock';
 import { CardFolderList } from './components/CardFolderList';
 import { CardDetail } from './components/CardDetail';
@@ -73,6 +75,7 @@ function filterCardsLocally(cards: CardRecord[], filters: CardFilters): CardReco
 
 export function App() {
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
+  const { preferences, updatePreference } = usePreferences();
   const [publicSlug, setPublicSlug] = useState<string | null>(() => parsePublicProfileSlug());
 
   useEffect(() => {
@@ -84,8 +87,12 @@ export function App() {
   const [initializing, setInitializing] = useState(true);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
   const [webauthnRegistered, setWebauthnRegistered] = useState(false);
   const [health, setHealth] = useState<HealthStatus>({ ok: false });
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [postSaveTagCard, setPostSaveTagCard] = useState<CardRecord | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('cards');
   const [cards, setCards] = useState<CardRecord[]>([]);
@@ -125,7 +132,9 @@ export function App() {
       if (h.auth_enabled) {
         try {
           const authStatus = await apiClient.checkAuthStatus(window.location.hostname);
+          setNeedsInitialSetup(Boolean(authStatus.needs_initial_setup));
           setWebauthnRegistered(Boolean(authStatus.webauthn_registered));
+          setCurrentUser(authStatus.user ?? null);
           if (authStatus.auth_enabled && !authStatus.authenticated) {
             setIsDemoMode(false);
             setAuthRequired(true);
@@ -150,6 +159,9 @@ export function App() {
         setAllUnfilteredCards(cardsRes.items);
         setTags(tagsRes.items);
         setProfiles(profilesRes.items);
+        setLastSyncedAt(
+          new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })
+        );
         setSelectedId((prev) =>
           prev && cardsRes.items.some((c) => c.id === prev) ? prev : (cardsRes.items[0]?.id ?? null)
         );
@@ -266,8 +278,11 @@ export function App() {
   if (authRequired) {
     return (
       <PasscodeLockScreen
+        needsInitialSetup={needsInitialSetup}
         webauthnRegistered={webauthnRegistered}
-        onUnlocked={() => {
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setNeedsInitialSetup(false);
           setAuthRequired(false);
           setInitializing(true);
           connectAndLoad().finally(() => setInitializing(false));
@@ -593,6 +608,31 @@ export function App() {
     }
   };
 
+  const runPostSaveAutomations = (savedCard: CardRecord) => {
+    // 1. 自動保存到通訊錄（下載單筆 .vcf）
+    if (preferences.autoSaveToContacts) {
+      if (isDemoMode) {
+        downloadVCardFile([savedCard], `${savedCard.full_name || savedCard.english_name || 'contact'}.vcf`);
+      } else {
+        window.open(apiClient.getExportVcfUrl({ q: '' }, savedCard.id), '_blank', 'noopener,noreferrer');
+      }
+    }
+    // 2. 自動保存名片圖檔到相簿 / 本機下載
+    if (preferences.autoDownloadCardImage && savedCard.front_image_url) {
+      const a = document.createElement('a');
+      a.href = savedCard.front_image_url;
+      a.download = `${savedCard.full_name || savedCard.english_name || 'namecard'}.webp`;
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    // 3. 保存名片時彈出分組設置
+    if (preferences.promptGroupOnSave && tags.length > 0) {
+      setPostSaveTagCard(savedCard);
+    }
+  };
+
   const handleSaveNewCard = async (payload: CreateCardPayload) => {
     if (isDemoMode) {
       const now = new Date().toISOString();
@@ -653,6 +693,7 @@ export function App() {
       setSelectedId(newCard.id);
       setActiveTab('cards');
       showToast(`已建立「${newCard.full_name || '新名片'}」（試用模式本機暫存）`);
+      runPostSaveAutomations(newCard);
       return;
     }
 
@@ -666,16 +707,19 @@ export function App() {
         ? `已建檔，偵測到 ${duplicates.length} 筆疑似重複已標記待複核`
         : `已成功建檔「${card.full_name || '新名片'}」`
     );
+    runPostSaveAutomations(card);
   };
 
-  const handleExportBatchVcf = () => {
+  const handleExportBatchVcf = (customFilters?: CardFilters) => {
+    const activeFilters = customFilters ?? filters;
     const dateStamp = new Date().toISOString().slice(0, 10);
     if (isDemoMode) {
-      downloadVCardFile(visibleCards, `namecards-demo-${dateStamp}.vcf`);
-      showToast(`已匯出 ${visibleCards.length} 筆聯絡人為 vCard 3.0 (.vcf)`);
+      const target = customFilters ? filterCardsLocally(cards, customFilters) : visibleCards;
+      downloadVCardFile(target, `namecards-demo-${dateStamp}.vcf`);
+      showToast(`已匯出 ${target.length} 筆聯絡人為 vCard 3.0 (.vcf)`);
       return;
     }
-    window.location.href = apiClient.getExportVcfUrl(filters);
+    window.location.href = apiClient.getExportVcfUrl(activeFilters);
   };
 
   const handleExportSelectedVcf = (selectedCards: CardRecord[]) => {
@@ -693,14 +737,16 @@ export function App() {
     window.location.href = apiClient.getExportVcfUrl(filters, card.id);
   };
 
-  const handleExportXlsx = () => {
+  const handleExportXlsx = (customFilters?: CardFilters) => {
+    const activeFilters = customFilters ?? filters;
     const dateStamp = new Date().toISOString().slice(0, 10);
     if (isDemoMode) {
-      downloadOfflineCsvFallback(visibleCards, `namecards-demo-${dateStamp}.csv`);
+      const target = customFilters ? filterCardsLocally(cards, customFilters) : visibleCards;
+      downloadOfflineCsvFallback(target, `namecards-demo-${dateStamp}.csv`);
       showToast('試用模式已匯出 Excel 相容 CSV 備份');
       return;
     }
-    window.location.href = apiClient.getExportXlsxUrl(filters);
+    window.location.href = apiClient.getExportXlsxUrl(activeFilters);
   };
 
   const handleRetryCloudConnection = async () => {
@@ -766,6 +812,8 @@ export function App() {
               tags={tags}
               filters={filters}
               selectedId={selectedCard?.id ?? null}
+              sortOrder={preferences.sortOrder}
+              displayOrder={preferences.displayOrder}
               isDemoMode={isDemoMode}
               alertCount={alertCount}
               birthdayCount={birthdayCount}
@@ -858,22 +906,30 @@ export function App() {
         </div>
       )}
 
-      {/* 分頁 4：設定（含分組標籤管理與所有匯出／匯入工具） */}
+      {/* 分頁 4：設定（iOS 雙層子頁、多用戶管理、一鍵同步中心與 9 項通用偏好） */}
       {activeTab === 'settings' && (
         <div className="flex-1 overflow-y-auto">
           <SettingsView
+            currentUser={currentUser}
+            onUserUpdated={setCurrentUser}
             defaultProfile={defaultProfile}
+            cards={statsSource}
             tags={tags}
             themePreference={themePreference}
             onThemeChange={setThemePreference}
+            preferences={preferences}
+            onPreferenceChange={updatePreference}
             privacyMasked={privacyMasked}
             onPrivacyMaskChange={setPrivacyMasked}
             isDemoMode={isDemoMode}
             health={health}
-            totalCards={statsSource.length}
+            lastSyncedAt={lastSyncedAt}
             birthdayCount={birthdayCount}
             followupCount={followupCount}
             onRetryCloudConnection={handleRetryCloudConnection}
+            onRefreshAll={async () => {
+              await connectAndLoad();
+            }}
             onEditDefaultProfile={() => {
               setEditingProfile(defaultProfile);
               setProfileEditorOpen(true);
@@ -890,10 +946,14 @@ export function App() {
             onDeleteTag={handleDeleteTag}
             onLockNow={() => {
               setStoredAuthToken('');
+              setCurrentUser(null);
               setAuthRequired(true);
               void apiClient
                 .checkAuthStatus(window.location.hostname)
-                .then((s) => setWebauthnRegistered(Boolean(s.webauthn_registered)))
+                .then((s) => {
+                  setWebauthnRegistered(Boolean(s.webauthn_registered));
+                  setNeedsInitialSetup(Boolean(s.needs_initial_setup));
+                })
                 .catch(() => {});
             }}
             onToast={showToast}
@@ -938,9 +998,77 @@ export function App() {
         initialStep={scanInitialStep}
         isDemoMode={isDemoMode}
         tags={tags}
+        ocrLanguage={preferences.ocrLanguage}
         onClose={() => setScanOpen(false)}
         onSaveCard={handleSaveNewCard}
       />
+
+      {/* 建檔後快速分組彈窗（當「保存名片時彈出分組設置」開啟時觸發） */}
+      {postSaveTagCard && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setPostSaveTagCard(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-t-3xl border border-slate-200 bg-white p-5 pb-8 shadow-2xl sm:rounded-3xl sm:pb-5 dark:border-white/10 dark:bg-[#1c1c1e]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                <Tag className="h-4 w-4 text-indigo-500" />
+                為「{postSaveTagCard.full_name || '新名片'}」設定分組標籤
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPostSaveTagCard(null)}
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2 py-2">
+              {tags.map((tag) => {
+                const liveCard =
+                  allUnfilteredCards.find((c) => c.id === postSaveTagCard.id) ?? postSaveTagCard;
+                const active = liveCard.tags.some((t) => t.id === tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    onClick={() => {
+                      const nextIds = active
+                        ? liveCard.tags.filter((t) => t.id !== tag.id).map((t) => t.id)
+                        : [...liveCard.tags.map((t) => t.id), tag.id];
+                      void handleUpdateCard(liveCard.id, { tag_ids: nextIds });
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                      active
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: active ? '#fff' : tag.color }}
+                    />
+                    {tag.name}
+                    {active && <Check className="h-3 w-3" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPostSaveTagCard(null)}
+              className="mt-4 w-full rounded-2xl bg-slate-900 py-2.5 text-xs font-bold text-white dark:bg-white dark:text-slate-950 cursor-pointer"
+            >
+              完成分組設定
+            </button>
+          </div>
+        </div>
+      )}
 
       <ProfileEditorModal
         isOpen={profileEditorOpen}

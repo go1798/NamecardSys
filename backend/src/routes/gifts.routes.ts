@@ -13,13 +13,14 @@ const listGiftsQuerySchema = z.object({
 
 /**
  * GET /api/gifts
- * 工具箱年度／節慶收送禮總覽
+ * 人財網年度／節慶收送禮總覽（依登入用戶隔離）
  */
 giftsRouter.get(
   '/',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const filters = listGiftsQuerySchema.parse(req.query);
-    const items = await giftService.listAllGifts(filters);
+    const items = await giftService.listAllGifts(userId, filters);
     res.json({ items });
   })
 );

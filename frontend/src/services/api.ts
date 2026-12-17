@@ -14,24 +14,41 @@ import type {
   ProfileThemePreset,
   SocialLinks,
   TagRecord,
+  UserRole,
+  UserSummary,
   VoiceSummaryResult,
 } from '../types';
+import { getStoredLockPolicy } from '../hooks/usePreferences';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
 const TOKEN_STORAGE_KEY = 'namecard_auth_token';
 
 export function getStoredAuthToken(): string {
   if (typeof window === 'undefined') return '';
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  return (
+    window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ||
+    window.localStorage.getItem(TOKEN_STORAGE_KEY) ||
+    ''
+  );
 }
 
-export function setStoredAuthToken(token: string): void {
+export function setStoredAuthToken(token: string, sessionOnly?: boolean): void {
   if (typeof window === 'undefined') return;
-  if (token) {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  const useSession = sessionOnly ?? getStoredLockPolicy() === 'session';
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  if (!token) return;
+  if (useSession) {
+    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
   } else {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
   }
+}
+
+export function migrateTokenStoragePolicy(policy: '30d' | 'session'): void {
+  const token = getStoredAuthToken();
+  if (!token) return;
+  setStoredAuthToken(token, policy === 'session');
 }
 
 export interface CreateCardPayload {
@@ -104,11 +121,21 @@ export interface HealthStatus {
   gemini_model?: string;
   storage_driver?: string;
   auth_enabled?: boolean;
+  multi_user?: boolean;
   latencyMs?: number;
 }
 
+export interface AuthStatusResponse {
+  auth_enabled: boolean;
+  needs_initial_setup: boolean;
+  authenticated: boolean;
+  user: UserSummary | null;
+  webauthn_registered: boolean;
+  webauthn_count: number;
+}
+
 export class UnauthorizedError extends Error {
-  constructor(message = '需要輸入個人存取密碼') {
+  constructor(message = '請先登入您的帳號') {
     super(message);
     this.name = 'UnauthorizedError';
   }
@@ -166,6 +193,7 @@ export const apiClient = {
         gemini_model?: string;
         storage_driver?: string;
         auth_enabled?: boolean;
+        multi_user?: boolean;
         database?: { latencyMs?: number };
       };
       return {
@@ -174,6 +202,7 @@ export const apiClient = {
         gemini_model: data.gemini_model,
         storage_driver: data.storage_driver,
         auth_enabled: data.auth_enabled,
+        multi_user: data.multi_user,
         latencyMs: data.database?.latencyMs,
       };
     } catch {
@@ -181,25 +210,81 @@ export const apiClient = {
     }
   },
 
-  async checkAuthStatus(rpId?: string): Promise<{
-    auth_enabled: boolean;
-    authenticated: boolean;
-    webauthn_registered: boolean;
-    webauthn_count: number;
-  }> {
+  async checkAuthStatus(rpId?: string): Promise<AuthStatusResponse> {
     const qs = rpId ? `?rp_id=${encodeURIComponent(rpId)}` : '';
     return apiFetch(`/auth/status${qs}`);
   },
 
-  async login(passcode: string): Promise<{ ok: boolean; token: string }> {
-    const res = await apiFetch<{ ok: boolean; token: string }>('/auth/login', {
+  async register(payload: {
+    email: string;
+    password: string;
+    display_name: string;
+    invite_code?: string;
+  }): Promise<{ ok: boolean; token: string; user: UserSummary }> {
+    const res = await apiFetch<{ ok: boolean; token: string; user: UserSummary }>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ passcode }),
+      body: JSON.stringify(payload),
     });
     if (res.token) setStoredAuthToken(res.token);
     return res;
   },
 
+  async login(
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; token: string; user: UserSummary }> {
+    const res = await apiFetch<{ ok: boolean; token: string; user: UserSummary }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    if (res.token) setStoredAuthToken(res.token);
+    return res;
+  },
+
+  async getMe(): Promise<{ user: UserSummary }> {
+    return apiFetch('/auth/me');
+  },
+
+  async updateMe(payload: {
+    display_name?: string;
+    webhook_url?: string | null;
+  }): Promise<{ user: UserSummary }> {
+    return apiFetch('/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async changePassword(current_password: string, new_password: string): Promise<{ ok: boolean }> {
+    return apiFetch('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    });
+  },
+
+  // --- 管理員專屬 API ---
+  async getAdminOverview(): Promise<{ invite_code: string; users: UserSummary[] }> {
+    return apiFetch('/auth/admin/overview');
+  },
+
+  async updateInviteCode(invite_code: string): Promise<{ ok: boolean; invite_code: string }> {
+    return apiFetch('/auth/admin/invite-code', {
+      method: 'PUT',
+      body: JSON.stringify({ invite_code }),
+    });
+  },
+
+  async adminUpdateUser(
+    id: string,
+    patch: { is_active?: boolean; monthly_scan_quota?: number; role?: UserRole }
+  ): Promise<{ user: UserSummary }> {
+    return apiFetch(`/auth/admin/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  // --- Apple Face ID / Touch ID WebAuthn ---
   async listWebAuthnCredentials(): Promise<{
     items: Array<{
       id: string;
@@ -259,11 +344,14 @@ export const apiClient = {
     authenticator_data: string;
     client_data_json: string;
     signature: string;
-  }): Promise<{ ok: boolean; token: string }> {
-    const res = await apiFetch<{ ok: boolean; token: string }>('/auth/webauthn/login-verify', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  }): Promise<{ ok: boolean; token: string; user: UserSummary }> {
+    const res = await apiFetch<{ ok: boolean; token: string; user: UserSummary }>(
+      '/auth/webauthn/login-verify',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
     if (res.token) setStoredAuthToken(res.token);
     return res;
   },
@@ -421,11 +509,18 @@ export const apiClient = {
     return apiFetch(`/tags/${id}`, { method: 'DELETE' });
   },
 
-  async analyzeScan(frontBlob: Blob, backBlob?: Blob | null): Promise<AnalyzeScanResponse> {
+  async analyzeScan(
+    frontBlob: Blob,
+    backBlob?: Blob | null,
+    lang?: string
+  ): Promise<AnalyzeScanResponse> {
     const form = new FormData();
     form.append('front', frontBlob, 'front.webp');
     if (backBlob) {
       form.append('back', backBlob, 'back.webp');
+    }
+    if (lang && lang !== 'auto') {
+      form.append('lang', lang);
     }
     return apiFetch('/scan/analyze', {
       method: 'POST',
@@ -445,7 +540,33 @@ export const apiClient = {
     });
   },
 
-  getExportVcfUrl(filters: CardFilters, singleCardId?: string): string {
+  async markPhoneSynced(cardIds?: string[]): Promise<{ ok: boolean; updated: number }> {
+    return apiFetch('/export/mark-phone-synced', {
+      method: 'POST',
+      body: JSON.stringify(cardIds ? { card_ids: cardIds } : {}),
+    });
+  },
+
+  async restoreJsonBackup(backupData: unknown): Promise<{
+    ok: boolean;
+    imported_tags: number;
+    imported_profiles: number;
+    imported_cards: number;
+    imported_notes: number;
+    imported_gifts: number;
+    skipped_cards: number;
+  }> {
+    return apiFetch('/export/json-restore', {
+      method: 'POST',
+      body: JSON.stringify(backupData),
+    });
+  },
+
+  getExportVcfUrl(
+    filters: CardFilters,
+    singleCardId?: string,
+    options?: { unsyncedOnly?: boolean }
+  ): string {
     const token = getStoredAuthToken();
     const params = new URLSearchParams();
     if (token) params.set('token', token);
@@ -457,6 +578,7 @@ export const apiClient = {
     if (filters.starred) params.set('starred', 'true');
     if (filters.needs_review) params.set('needs_review', 'true');
     if (filters.tag_id) params.set('tag_id', filters.tag_id);
+    if (options?.unsyncedOnly) params.set('unsynced_only', 'true');
     const qs = params.toString();
     return `${API_BASE}/export/vcf${qs ? `?${qs}` : ''}`;
   },
@@ -471,5 +593,25 @@ export const apiClient = {
     if (filters.tag_id) params.set('tag_id', filters.tag_id);
     const qs = params.toString();
     return `${API_BASE}/export/xlsx${qs ? `?${qs}` : ''}`;
+  },
+
+  getExportCsvUrl(format: 'google' | 'outlook' | 'crm', filters: CardFilters): string {
+    const token = getStoredAuthToken();
+    const params = new URLSearchParams();
+    params.set('format', format);
+    if (token) params.set('token', token);
+    if (filters.q.trim()) params.set('q', filters.q.trim());
+    if (filters.starred) params.set('starred', 'true');
+    if (filters.needs_review) params.set('needs_review', 'true');
+    if (filters.tag_id) params.set('tag_id', filters.tag_id);
+    return `${API_BASE}/export/csv?${params.toString()}`;
+  },
+
+  getJsonBackupUrl(): string {
+    const token = getStoredAuthToken();
+    const params = new URLSearchParams();
+    if (token) params.set('token', token);
+    const qs = params.toString();
+    return `${API_BASE}/export/json-backup${qs ? `?${qs}` : ''}`;
   },
 };

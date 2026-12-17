@@ -18,7 +18,38 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- =============================================================================
--- 1. companies（台灣經濟部商工登記主檔）
+-- 0. users & app_settings（多用戶帳號、邀請碼與個人 Webhook 設定）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS users (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email               VARCHAR(255) NOT NULL UNIQUE,
+  password_hash       TEXT NOT NULL,
+  display_name        VARCHAR(120) NOT NULL,
+  role                VARCHAR(16) NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  monthly_scan_quota  INTEGER NOT NULL DEFAULT 100 CHECK (monthly_scan_quota >= 0),
+  ai_scan_count       INTEGER NOT NULL DEFAULT 0,
+  ai_scan_month       VARCHAR(7) NOT NULL DEFAULT TO_CHAR(NOW(), 'YYYY-MM'),
+  webhook_url         TEXT,
+  last_login_at       TIMESTAMPTZ,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_users_updated_at ON users;
+CREATE TRIGGER trg_users_updated_at
+  BEFORE UPDATE ON users
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key         VARCHAR(64) PRIMARY KEY,
+  value       TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- =============================================================================
+-- 1. companies（台灣經濟部商工登記主檔 — 全站共享快取）
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS companies (
   id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -88,6 +119,9 @@ CREATE TABLE IF NOT EXISTS cards (
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS birthday DATE;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS birthday_year_known BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS personal_preferences TEXT;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS synced_to_phone_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_cards_user_id ON cards(user_id);
 
 DROP TRIGGER IF EXISTS trg_cards_updated_at ON cards;
 CREATE TRIGGER trg_cards_updated_at
@@ -121,11 +155,18 @@ CREATE TRIGGER trg_card_notes_updated_at
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS tags (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  name        VARCHAR(64) NOT NULL UNIQUE,
+  user_id     UUID REFERENCES users(id) ON DELETE CASCADE,
+  name        VARCHAR(64) NOT NULL,
   color       VARCHAR(16) NOT NULL DEFAULT '#3B82F6',
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE tags ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
+-- 移除舊版全站 UNIQUE(name)，改為每用戶內獨立唯一
+ALTER TABLE tags DROP CONSTRAINT IF EXISTS tags_name_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_user_name_uniq ON tags(COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid), name);
+CREATE INDEX IF NOT EXISTS idx_tags_user_id ON tags(user_id);
 
 DROP TRIGGER IF EXISTS trg_tags_updated_at ON tags;
 CREATE TRIGGER trg_tags_updated_at
@@ -204,15 +245,18 @@ CREATE TRIGGER trg_my_profiles_updated_at
 
 CREATE INDEX IF NOT EXISTS idx_my_profiles_slug ON my_profiles(slug);
 
--- 既有資料庫無痛升級個人紙本名片欄位（冪等）
+-- 既有資料庫無痛升級個人紙本名片與多用戶欄位（冪等）
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_front_image_url TEXT;
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_back_image_url TEXT;
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_my_profiles_user_id ON my_profiles(user_id);
 
 -- =============================================================================
--- 7. webauthn_credentials（Apple Face ID / Touch ID 生物辨識憑證）
+-- 7. webauthn_credentials（Apple Face ID / Touch ID 生物辨識憑證，依用戶隔離）
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS webauthn_credentials (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id         UUID REFERENCES users(id) ON DELETE CASCADE,
   credential_id   TEXT NOT NULL UNIQUE,
   public_key_spki TEXT NOT NULL,
   algorithm       INTEGER NOT NULL DEFAULT -7,
@@ -223,7 +267,9 @@ CREATE TABLE IF NOT EXISTS webauthn_credentials (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE webauthn_credentials ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_webauthn_rp_id ON webauthn_credentials(rp_id);
+CREATE INDEX IF NOT EXISTS idx_webauthn_user_id ON webauthn_credentials(user_id);
 
 -- =============================================================================
 -- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）

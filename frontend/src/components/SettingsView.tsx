@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bell,
   Cake,
   Camera,
   CheckCircle2,
-  ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   CloudOff,
   Crown,
+  Database,
   Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
+  HardDrive,
+  KeyRound,
   Laptop,
   Loader2,
   Lock,
@@ -21,40 +24,65 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  Save,
   ScanFace,
   ScanLine,
   Shield,
+  SlidersHorizontal,
   Smartphone,
   Sun,
   Tag,
   Trash2,
-  Upload,
+  Users,
 } from 'lucide-react';
-import type { MyProfile, TagRecord } from '../types';
-import { apiClient, type HealthStatus } from '../services/api';
+import type { CardFilters, CardRecord, MyProfile, TagRecord, UserSummary } from '../types';
+import {
+  apiClient,
+  migrateTokenStoragePolicy,
+  type HealthStatus,
+} from '../services/api';
 import type { ThemePreference } from '../hooks/useTheme';
+import {
+  clearLocalAppCache,
+  estimateLocalStorageBytes,
+  formatStorageBytes,
+  type DisplayOrderOption,
+  type FontSizeOption,
+  type LockPolicyOption,
+  type OcrLanguageOption,
+  type SortOrderOption,
+  type UserPreferences,
+} from '../hooks/usePreferences';
 import {
   isPlatformBiometricAvailable,
   registerBiometricPasskey,
 } from '../utils/webauthn';
+import { SyncHubSubPage } from './settings/SyncHubSubPage';
+import { AdminUsersSubPage } from './settings/AdminUsersSubPage';
 
 interface SettingsViewProps {
+  currentUser: UserSummary | null;
+  onUserUpdated: (user: UserSummary) => void;
   defaultProfile: MyProfile | null;
+  cards: CardRecord[];
   tags: TagRecord[];
   themePreference: ThemePreference;
   onThemeChange: (pref: ThemePreference) => void;
+  preferences: UserPreferences;
+  onPreferenceChange: <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => void;
   privacyMasked: boolean;
   onPrivacyMaskChange: (masked: boolean) => void;
   isDemoMode: boolean;
   health: HealthStatus;
-  totalCards: number;
+  lastSyncedAt: string | null;
   birthdayCount: number;
   followupCount: number;
   onRetryCloudConnection: () => Promise<boolean>;
+  onRefreshAll: () => Promise<void>;
   onEditDefaultProfile: () => void;
   onQuickScan: () => void;
-  onExportXlsx: () => void;
-  onExportVcf: () => void;
+  onExportXlsx: (customFilters?: CardFilters) => void;
+  onExportVcf: (customFilters?: CardFilters) => void;
   onExportBirthdaysIcs: () => void;
   onImportVcfFile: (vcfContent: string) => Promise<void>;
   onCreateTag: (name: string, color: string) => Promise<void>;
@@ -63,31 +91,64 @@ interface SettingsViewProps {
   onToast: (msg: string) => void;
 }
 
-type SectionKey =
+type SubPageKey =
+  | null
+  | 'account'
   | 'sync'
-  | 'general'
   | 'tags'
-  | 'data'
+  | 'general'
   | 'notify'
   | 'privacy'
   | 'permissions'
-  | null;
+  | 'admin';
 
 const TAG_PALETTE = ['#E11D48', '#2563EB', '#059669', '#D97706', '#7C3AED', '#0891B2', '#64748B'];
 
+function ToggleSwitch({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+        checked ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-white/20'
+      }`}
+    >
+      <span
+        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-5' : 'translate-x-0.5'
+        }`}
+      />
+    </button>
+  );
+}
+
 export function SettingsView({
+  currentUser,
+  onUserUpdated,
   defaultProfile,
+  cards,
   tags,
   themePreference,
   onThemeChange,
+  preferences,
+  onPreferenceChange,
   privacyMasked,
   onPrivacyMaskChange,
   isDemoMode,
   health,
-  totalCards,
+  lastSyncedAt,
   birthdayCount,
   followupCount,
   onRetryCloudConnection,
+  onRefreshAll,
   onEditDefaultProfile,
   onQuickScan,
   onExportXlsx,
@@ -99,16 +160,31 @@ export function SettingsView({
   onLockNow,
   onToast,
 }: SettingsViewProps) {
-  const vcfInputRef = useRef<HTMLInputElement | null>(null);
-  const [expanded, setExpanded] = useState<SectionKey>('general');
+  const [subPage, setSubPage] = useState<SubPageKey>(null);
   const [reconnecting, setReconnecting] = useState(false);
-  const [importingVcf, setImportingVcf] = useState(false);
+
+  // Account sub-page states
+  const [displayNameDraft, setDisplayNameDraft] = useState(currentUser?.display_name || '');
+  const [savingName, setSavingName] = useState(false);
+  const [showChangePwd, setShowChangePwd] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [savingPwd, setSavingPwd] = useState(false);
+
+  // Tags sub-page states
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState(TAG_PALETTE[1]);
+
+  // General storage state
+  const [cacheBytes, setCacheBytes] = useState(() => estimateLocalStorageBytes());
+
+  // Permissions state
   const [permStatus, setPermStatus] = useState<{ camera: string; mic: string }>({
     camera: '未檢測',
     mic: '未檢測',
   });
+
+  // WebAuthn Face ID state
   const [biometricSupported, setBiometricSupported] = useState(false);
   const [bindingFaceId, setBindingFaceId] = useState(false);
   const [biometricDevices, setBiometricDevices] = useState<
@@ -116,16 +192,89 @@ export function SettingsView({
   >([]);
 
   useEffect(() => {
+    setDisplayNameDraft(currentUser?.display_name || '');
+  }, [currentUser?.display_name]);
+
+  useEffect(() => {
     void isPlatformBiometricAvailable().then(setBiometricSupported);
   }, []);
 
   useEffect(() => {
-    if (expanded !== 'privacy' || isDemoMode) return;
-    apiClient
-      .listWebAuthnCredentials()
-      .then((res) => setBiometricDevices(res.items))
-      .catch(() => {});
-  }, [expanded, isDemoMode]);
+    if (subPage === 'general') {
+      setCacheBytes(estimateLocalStorageBytes());
+    }
+    if (subPage === 'privacy' && !isDemoMode) {
+      apiClient
+        .listWebAuthnCredentials()
+        .then((res) => setBiometricDevices(res.items))
+        .catch(() => {});
+    }
+    if (subPage === 'permissions' && navigator.permissions) {
+      const queryPerm = async (name: 'camera' | 'microphone') => {
+        try {
+          const res = await navigator.permissions.query({ name: name as PermissionName });
+          if (res.state === 'granted') return '已允許 ✅';
+          if (res.state === 'denied') return '已拒絕 ❌';
+          return '使用時詢問';
+        } catch {
+          return '依瀏覽器設定';
+        }
+      };
+      Promise.all([queryPerm('camera'), queryPerm('microphone')]).then(([camera, mic]) => {
+        setPermStatus({ camera, mic });
+      });
+    }
+  }, [subPage, isDemoMode]);
+
+  const unsyncedCount = cards.filter((c) => !c.synced_to_phone_at).length;
+
+  const handleSyncNow = async () => {
+    setReconnecting(true);
+    try {
+      const ok = await onRetryCloudConnection();
+      if (ok) {
+        await onRefreshAll();
+        onToast('雲端名片資料庫已立即同步完成');
+      }
+    } finally {
+      setReconnecting(false);
+    }
+  };
+
+  const handleSaveDisplayName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!displayNameDraft.trim() || isDemoMode) return;
+    setSavingName(true);
+    try {
+      const { user } = await apiClient.updateMe({ display_name: displayNameDraft.trim() });
+      onUserUpdated(user);
+      onToast('已更新顯示名稱');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '更新名稱失敗');
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPwd.length < 6) {
+      onToast('新密碼至少需要 6 個字元');
+      return;
+    }
+    setSavingPwd(true);
+    try {
+      await apiClient.changePassword(currentPwd, newPwd);
+      setCurrentPwd('');
+      setNewPwd('');
+      setShowChangePwd(false);
+      onToast('密碼已更新成功！');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '修改密碼失敗');
+    } finally {
+      setSavingPwd(false);
+    }
+  };
 
   const handleBindFaceId = async () => {
     if (isDemoMode) {
@@ -134,7 +283,15 @@ export function SettingsView({
     }
     setBindingFaceId(true);
     try {
-      const created = await registerBiometricPasskey();
+      const created = await registerBiometricPasskey(
+        currentUser
+          ? {
+              id: currentUser.id,
+              email: currentUser.email,
+              display_name: currentUser.display_name,
+            }
+          : undefined
+      );
       setBiometricDevices((prev) => [
         {
           id: created.id,
@@ -144,7 +301,7 @@ export function SettingsView({
         },
         ...prev,
       ]);
-      onToast(`已成功綁定 ${created.device_label}！下次解鎖即可直接使用臉部／指紋辨識`);
+      onToast(`已成功綁定 ${created.device_label}！下次登入即可一鍵 Face ID 解鎖`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : '生物辨識綁定失敗或已取消');
     } finally {
@@ -165,226 +322,285 @@ export function SettingsView({
     setNewTagName('');
   };
 
-  const handleVcfSelected = async (file: File | undefined) => {
-    if (!file) return;
-    setImportingVcf(true);
-    try {
-      const content = await file.text();
-      await onImportVcfFile(content);
-    } finally {
-      setImportingVcf(false);
-      if (vcfInputRef.current) vcfInputRef.current.value = '';
-    }
+  const handleClearCache = () => {
+    const removed = clearLocalAppCache();
+    setCacheBytes(estimateLocalStorageBytes());
+    onToast(`已清理本機快取（${removed} 項暫存資料已釋放，雲端名片不受影響）`);
   };
 
-  useEffect(() => {
-    if (expanded !== 'permissions' || !navigator.permissions) return;
-    const queryPerm = async (name: 'camera' | 'microphone') => {
-      try {
-        const res = await navigator.permissions.query({ name: name as PermissionName });
-        if (res.state === 'granted') return '已允許 ✅';
-        if (res.state === 'denied') return '已拒絕 ❌';
-        return '使用時詢問';
-      } catch {
-        return '依瀏覽器設定';
-      }
-    };
-    Promise.all([queryPerm('camera'), queryPerm('microphone')]).then(([camera, mic]) => {
-      setPermStatus({ camera, mic });
-    });
-  }, [expanded]);
-
-  const handleReconnect = async () => {
-    setReconnecting(true);
-    try {
-      await onRetryCloudConnection();
-    } finally {
-      setReconnecting(false);
-    }
+  const handleLockPolicyChange = (policy: LockPolicyOption) => {
+    onPreferenceChange('lockPolicy', policy);
+    migrateTokenStoragePolicy(policy);
+    onToast(
+      policy === 'session'
+        ? '已切換為「關閉瀏覽器即自動鎖定」模式'
+        : '已切換為「自動記住登入 30 天」模式'
+    );
   };
 
-  const toggle = (key: Exclude<SectionKey, null>) =>
-    setExpanded((prev) => (prev === key ? null : key));
+  const subPageTitles: Record<Exclude<SubPageKey, null>, string> = {
+    account: '帳戶與同步',
+    sync: '一鍵同步與備份',
+    tags: '分組與標籤管理',
+    general: '通用',
+    notify: '生日與跟進通知',
+    privacy: '應用加鎖與隱私',
+    permissions: '系統權限管理',
+    admin: '用戶與邀請管理',
+  };
 
-  return (
-    <div className="mx-auto max-w-xl px-4 pt-4 pb-28 space-y-5">
-      <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-        設定
-      </h1>
-
-      {/* 頂部個人檔案卡（對齊參考圖頭像＋名稱／信箱） */}
-      <button
-        type="button"
-        onClick={onEditDefaultProfile}
-        className="flex w-full items-center gap-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 text-left transition hover:border-indigo-400/50 dark:border-white/10 dark:bg-[#18181b] cursor-pointer"
-      >
-        <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-tr from-[#3B82F6] via-[#6366F1] to-[#A855F7] text-lg font-bold text-white">
-          {defaultProfile?.avatar_url ? (
-            <img
-              src={defaultProfile.avatar_url}
-              alt={defaultProfile.full_name}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <span>{defaultProfile?.full_name?.slice(0, 1) || '名'}</span>
-          )}
-          <span className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-white">
-            <Camera className="h-3 w-3" />
-          </span>
-        </div>
-
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-bold text-slate-900 dark:text-white">
-            {defaultProfile?.full_name || '點擊設定個人數位名片'}
-          </p>
-          <p className="truncate text-xs text-slate-500 dark:text-zinc-400">
-            {defaultProfile?.emails[0] || defaultProfile?.company_name || '管理多組身份名片'}
-          </p>
-        </div>
-        <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
-      </button>
-
-      {/* 金色專屬快捷卡片（零綁定全部免費啟用，4 顆真實可點快捷鍵） */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#fef3c7] via-[#fde68a]/70 to-[#fef9c3] p-4 text-amber-950 shadow-sm border border-amber-300/60">
+  // =========================================================
+  // 子頁面視圖（iOS < 返回導覽列）
+  // =========================================================
+  if (subPage) {
+    return (
+      <div className="mx-auto max-w-xl px-4 pt-3 pb-28 space-y-4">
+        {/* Top Sub-Page Nav */}
         <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-sm font-extrabold">
-            <Crown className="h-4 w-4 fill-amber-500 text-amber-600" />
-            個人雲端專屬 · 零綁定
-          </span>
-          <span className="rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-            {isDemoMode ? '試用模式' : `已存 ${totalCards} 張`}
-          </span>
+          <button
+            type="button"
+            onClick={() => setSubPage(null)}
+            className="inline-flex items-center gap-1 rounded-full py-1.5 pr-3 text-sm font-bold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-white/5 cursor-pointer"
+          >
+            <ChevronLeft className="h-5 w-5" />
+            返回
+          </button>
+          <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+            {subPageTitles[subPage]}
+          </h2>
+          <div className="w-14" />
         </div>
 
-        <div className="mt-4 grid grid-cols-4 gap-2 text-center">
-          <button
-            type="button"
-            onClick={onQuickScan}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              <ScanLine className="h-5 w-5" />
-            </span>
-            <span className="text-[11px] font-bold">無限掃描</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleReconnect()}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              {isDemoMode ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
-            </span>
-            <span className="text-[11px] font-bold">雲端同步</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onExportXlsx}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              <FileSpreadsheet className="h-5 w-5" />
-            </span>
-            <span className="text-[11px] font-bold">匯出 Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onExportVcf}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              <Download className="h-5 w-5" />
-            </span>
-            <span className="text-[11px] font-bold">通訊錄備份</span>
-          </button>
-        </div>
-      </section>
-
-      {/* APP 設定（iOS Inset Grouped 清單風格） */}
-      <div>
-        <p className="mb-2 px-1 text-xs font-semibold text-slate-400 dark:text-zinc-500">
-          APP 設定
-        </p>
-
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
-          {/* 1. 帳戶與同步 */}
-          <div>
-            <button
-              type="button"
-              onClick={() => toggle('sync')}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-            >
-              <span>帳戶與同步</span>
-              <span className="flex items-center gap-2 text-xs text-slate-400">
-                <span className={isDemoMode ? 'text-amber-500' : 'text-emerald-500'}>
-                  {isDemoMode ? '離線試用' : '已連線'}
+        {/* 1. 帳戶與同步 */}
+        {subPage === 'account' && (
+          <div className="space-y-4">
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+              <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+                <span className="text-slate-600 dark:text-zinc-300">登入信箱</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {currentUser?.email || '離線試用帳號'}
                 </span>
-                {expanded === 'sync' ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-              </span>
-            </button>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+                <span className="text-slate-600 dark:text-zinc-300">帳號權限</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-bold text-indigo-600 dark:text-indigo-300">
+                  {currentUser?.role === 'admin' ? '👑 系統管理員（無上限）' : `一般成員（月配額 ${currentUser?.monthly_scan_quota ?? 100} 次）`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+                <span className="text-slate-600 dark:text-zinc-300">本月 AI 掃描次數</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {currentUser
+                    ? `${currentUser.ai_scan_count} / ${currentUser.role === 'admin' ? '∞' : currentUser.monthly_scan_quota}`
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+                <span className="text-slate-600 dark:text-zinc-300">綁定手機（預設名片）</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">
+                  {defaultProfile?.phones[0]?.number || '尚未設定'}
+                </span>
+              </div>
+            </div>
 
-            {expanded === 'sync' && (
-              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-2.5 dark:bg-white/[0.03]">
-                <p className="text-slate-600 dark:text-zinc-400">
-                  AI 模型：<strong className="text-slate-800 dark:text-zinc-200">{health.gemini_model || 'gemini-3.5-flash-lite'}</strong>
-                  {health.latencyMs ? ` · DB 延遲 ${health.latencyMs}ms` : ''}
-                </p>
-                <div className="flex flex-wrap gap-2">
+            {/* 編輯顯示名稱 */}
+            {currentUser && !isDemoMode && (
+              <form
+                onSubmit={handleSaveDisplayName}
+                className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-2.5 dark:border-white/10 dark:bg-[#18181b]"
+              >
+                <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300">
+                  帳號顯示名稱
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={displayNameDraft}
+                    onChange={(e) => setDisplayNameDraft(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingName || !displayNameDraft.trim()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
+                  >
+                    {savingName ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                    儲存
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* 修改密碼 & 立即同步 */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+              {!isDemoMode && (
+                <div>
                   <button
                     type="button"
-                    disabled={reconnecting}
-                    onClick={() => void handleReconnect()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                    onClick={() => setShowChangePwd((v) => !v)}
+                    className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${reconnecting ? 'animate-spin' : ''}`} />
-                    {reconnecting ? '重新連線中...' : '重新偵測雲端'}
+                    <span className="flex items-center gap-2">
+                      <KeyRound className="h-4 w-4 text-indigo-500" />
+                      修改登入密碼
+                    </span>
+                    <ChevronRight className={`h-4 w-4 text-slate-400 transition ${showChangePwd ? 'rotate-90' : ''}`} />
                   </button>
-                  {health.auth_enabled && (
-                    <button
-                      type="button"
-                      onClick={onLockNow}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-500 cursor-pointer"
+                  {showChangePwd && (
+                    <form
+                      onSubmit={handleChangePassword}
+                      className="bg-slate-50/70 px-4 pb-4 pt-2 space-y-2.5 dark:bg-white/[0.03]"
                     >
-                      <LogOut className="h-3.5 w-3.5" />
-                      立即鎖定登出
-                    </button>
+                      <input
+                        type="password"
+                        value={currentPwd}
+                        onChange={(e) => setCurrentPwd(e.target.value)}
+                        placeholder="請輸入目前密碼"
+                        required
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                      />
+                      <input
+                        type="password"
+                        value={newPwd}
+                        onChange={(e) => setNewPwd(e.target.value)}
+                        placeholder="請輸入新密碼（至少 6 碼）"
+                        required
+                        minLength={6}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingPwd}
+                        className="w-full rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white disabled:opacity-45 cursor-pointer"
+                      >
+                        {savingPwd ? '更新中...' : '確認修改密碼'}
+                      </button>
+                    </form>
                   )}
                 </div>
-              </div>
+              )}
+
+              <button
+                type="button"
+                disabled={reconnecting}
+                onClick={() => void handleSyncNow()}
+                className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <RefreshCw className={`h-4 w-4 text-emerald-500 ${reconnecting ? 'animate-spin' : ''}`} />
+                  立即同步雲端資料
+                </span>
+                <span className="text-xs text-slate-400">
+                  {lastSyncedAt ? `上次 ${lastSyncedAt}` : health.latencyMs ? `${health.latencyMs}ms` : '點擊同步'}
+                </span>
+              </button>
+            </div>
+
+            {/* 退出登入 */}
+            {!isDemoMode && (
+              <button
+                type="button"
+                onClick={onLockNow}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-500/30 bg-white py-3.5 text-sm font-bold text-rose-500 hover:bg-rose-50 dark:bg-[#18181b] dark:hover:bg-rose-500/10 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                退出登入 / 切換帳號
+              </button>
             )}
           </div>
+        )}
 
-          {/* 2. 通用（深淺色主題） */}
-          <div>
-            <button
-              type="button"
-              onClick={() => toggle('general')}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-            >
-              <span>通用（外觀主題）</span>
-              <span className="flex items-center gap-2 text-xs text-slate-400">
-                {themePreference === 'system'
-                  ? '跟隨系統'
-                  : themePreference === 'dark'
-                    ? '極簡深色'
-                    : '清爽淺色'}
-                {expanded === 'general' ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-              </span>
-            </button>
+        {/* 2. 一鍵同步與備份（2×3 視覺網格） */}
+        {subPage === 'sync' && (
+          <SyncHubSubPage
+            cards={cards}
+            tags={tags}
+            currentUser={currentUser}
+            isDemoMode={isDemoMode}
+            onUserUpdated={onUserUpdated}
+            onRefreshAll={onRefreshAll}
+            onImportVcfFile={onImportVcfFile}
+            onExportXlsx={onExportXlsx}
+            onExportVcf={onExportVcf}
+            onToast={onToast}
+          />
+        )}
 
-            {expanded === 'general' && (
-              <div className="grid grid-cols-3 gap-2 bg-slate-50/70 px-4 pb-4 pt-2 dark:bg-white/[0.03]">
+        {/* 3. 分組與標籤管理 */}
+        {subPage === 'tags' && (
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-4 dark:border-white/10 dark:bg-[#18181b]">
+            <form onSubmit={handleTagAdd} className="space-y-3">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                  placeholder="輸入新標籤（例：VIP客戶、供應商）"
+                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={!newTagName.trim()}
+                  className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  新增
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-500 dark:text-zinc-400">標籤顏色：</span>
+                {TAG_PALETTE.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setNewTagColor(c)}
+                    className={`h-5 w-5 rounded-full cursor-pointer ${
+                      newTagColor === c ? 'ring-2 ring-offset-2 ring-indigo-500 dark:ring-offset-[#18181b]' : ''
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </form>
+
+            <div className="border-t border-slate-100 pt-3 dark:border-white/10">
+              {tags.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-400">尚未建立任何分組標籤</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {tags.map((tag) => (
+                    <div
+                      key={tag.id}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1.5 pl-3 pr-2 text-xs font-semibold text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
+                    >
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: tag.color }} />
+                      <span>{tag.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`確定要刪除標籤「${tag.name}」嗎？`)) {
+                            void onDeleteTag(tag.id);
+                          }
+                        }}
+                        className="rounded-full p-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 4. 通用（9 項真實可持久化的個人偏好） */}
+        {subPage === 'general' && (
+          <div className="space-y-4">
+            {/* 外觀主題 */}
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-2.5 dark:border-white/10 dark:bg-[#18181b]">
+              <p className="text-xs font-bold text-slate-500 dark:text-zinc-400">外觀主題</p>
+              <div className="grid grid-cols-3 gap-2">
                 {(
                   [
                     ['system', '跟隨系統', Laptop],
@@ -401,7 +617,7 @@ export function SettingsView({
                       className={`flex flex-col items-center gap-1 rounded-xl border py-2.5 text-xs font-semibold transition cursor-pointer ${
                         active
                           ? 'border-indigo-500 bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                          : 'border-slate-200 bg-white text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300'
                       }`}
                     >
                       <Icon className="h-4 w-4" />
@@ -410,350 +626,549 @@ export function SettingsView({
                   );
                 })}
               </div>
-            )}
-          </div>
+            </div>
 
-          {/* 3. 分組與標籤管理 */}
-          <div>
+            {/* 掃描與自動化開關 */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">
+                    新增名片自動保存到通訊錄
+                  </p>
+                  <p className="text-[11px] text-slate-400">建檔後自動觸發單筆 .vcf 下載</p>
+                </div>
+                <ToggleSwitch
+                  checked={preferences.autoSaveToContacts}
+                  onChange={(v) => onPreferenceChange('autoSaveToContacts', v)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">
+                    保存名片時彈出分組設置
+                  </p>
+                  <p className="text-[11px] text-slate-400">建檔完成立即挑選標籤分組</p>
+                </div>
+                <ToggleSwitch
+                  checked={preferences.promptGroupOnSave}
+                  onChange={(v) => onPreferenceChange('promptGroupOnSave', v)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">
+                    保存圖片到相簿（自動下載圖檔）
+                  </p>
+                  <p className="text-[11px] text-slate-400">掃描建檔後同步儲存高畫質名片圖</p>
+                </div>
+                <ToggleSwitch
+                  checked={preferences.autoDownloadCardImage}
+                  onChange={(v) => onPreferenceChange('autoDownloadCardImage', v)}
+                />
+              </div>
+            </div>
+
+            {/* 顯示、字體與 AI 辨識語言 */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <span className="text-sm font-medium text-slate-900 dark:text-white">字體大小</span>
+                <select
+                  value={preferences.fontSize}
+                  onChange={(e) => onPreferenceChange('fontSize', e.target.value as FontSizeOption)}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                >
+                  <option value="normal">標準</option>
+                  <option value="large">較大（舒適）</option>
+                  <option value="xlarge">特大（清晰）</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <span className="text-sm font-medium text-slate-900 dark:text-white">AI 辨識語言</span>
+                <select
+                  value={preferences.ocrLanguage}
+                  onChange={(e) =>
+                    onPreferenceChange('ocrLanguage', e.target.value as OcrLanguageOption)
+                  }
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                >
+                  <option value="auto">自動偵測（中英日）</option>
+                  <option value="zh-TW">繁體中文優先</option>
+                  <option value="en">英文優先</option>
+                  <option value="ja">日文優先</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <span className="text-sm font-medium text-slate-900 dark:text-white">排列順序</span>
+                <select
+                  value={preferences.sortOrder}
+                  onChange={(e) =>
+                    onPreferenceChange('sortOrder', e.target.value as SortOrderOption)
+                  }
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                >
+                  <option value="date">按建立日期（預設）</option>
+                  <option value="name">按姓名筆畫 / A-Z</option>
+                  <option value="company">按公司名稱</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <span className="text-sm font-medium text-slate-900 dark:text-white">顯示順序</span>
+                <select
+                  value={preferences.displayOrder}
+                  onChange={(e) =>
+                    onPreferenceChange('displayOrder', e.target.value as DisplayOrderOption)
+                  }
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                >
+                  <option value="zh_first">中文名 ‧ 英文名</option>
+                  <option value="en_first">英文名 ‧ 中文名</option>
+                  <option value="company_first">公司名稱優先</option>
+                </select>
+              </div>
+            </div>
+
+            {/* 清理佔用空間 */}
+            <div className="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 dark:border-white/10 dark:bg-[#18181b]">
+              <div className="flex items-center gap-2.5">
+                <HardDrive className="h-4 w-4 text-slate-400" />
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">清理佔用空間</p>
+                  <p className="text-[11px] text-slate-400">
+                    本機暫存約 {formatStorageBytes(cacheBytes)}（不影響雲端資料庫）
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearCache}
+                className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-zinc-200 cursor-pointer"
+              >
+                立即清理
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 5. 生日與跟進通知 */}
+        {subPage === 'notify' && (
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3 dark:border-white/10 dark:bg-[#18181b]">
+            <p className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+              <Bell className="h-4 w-4 text-rose-500" />
+              近期提醒統計
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-rose-50 p-3 dark:bg-rose-500/10">
+                <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300">前後 7 日壽星</p>
+                <p className="mt-1 text-2xl font-extrabold text-rose-600 dark:text-rose-300">
+                  {birthdayCount} <span className="text-xs font-normal">位</span>
+                </p>
+              </div>
+              <div className="rounded-xl bg-indigo-50 p-3 dark:bg-indigo-500/10">
+                <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">待跟進事項</p>
+                <p className="mt-1 text-2xl font-extrabold text-indigo-600 dark:text-indigo-300">
+                  {followupCount} <span className="text-xs font-normal">筆</span>
+                </p>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => toggle('tags')}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+              onClick={onExportBirthdaysIcs}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
             >
-              <span className="flex items-center gap-2">
-                <Tag className="h-4 w-4 text-indigo-500" />
-                分組與標籤管理
-              </span>
-              <span className="flex items-center gap-2 text-xs text-slate-400">
-                {tags.length} 個標籤
-                {expanded === 'tags' ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-              </span>
+              <Cake className="h-4 w-4" />
+              匯出年度生日提醒至 iPhone / Google 行事曆 (.ics)
             </button>
+          </div>
+        )}
 
-            {expanded === 'tags' && (
-              <div className="bg-slate-50/70 px-4 pb-4 pt-2 space-y-3 dark:bg-white/[0.03]">
-                <form onSubmit={handleTagAdd} className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={newTagName}
-                    onChange={(e) => setNewTagName(e.target.value)}
-                    placeholder="輸入新標籤（例：VIP客戶、供應商）"
-                    className="flex-1 min-w-[150px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                  />
-                  <div className="flex items-center gap-1.5">
-                    {TAG_PALETTE.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setNewTagColor(c)}
-                        className={`h-4 w-4 rounded-full cursor-pointer ${
-                          newTagColor === c ? 'ring-2 ring-offset-1 ring-indigo-500' : ''
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
+        {/* 6. 應用加鎖與隱私 */}
+        {subPage === 'privacy' && (
+          <div className="space-y-4">
+            {/* 隱私遮罩 & 鎖定策略 */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div className="flex items-center gap-2">
+                  {privacyMasked ? (
+                    <EyeOff className="h-4 w-4 text-indigo-500" />
+                  ) : (
+                    <Eye className="h-4 w-4 text-slate-400" />
+                  )}
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-white">
+                      簡報隱私遮罩模式
+                    </p>
+                    <p className="text-[11px] text-slate-400">自動隱藏聯絡人電話與 Email 中段</p>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={!newTagName.trim()}
-                    className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    新增
-                  </button>
-                </form>
+                </div>
+                <ToggleSwitch checked={privacyMasked} onChange={onPrivacyMaskChange} />
+              </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {tags.map((tag) => (
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div className="flex items-center gap-2">
+                  <Lock className="h-4 w-4 text-indigo-500" />
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-white">應用加鎖策略</p>
+                    <p className="text-[11px] text-slate-400">控制重新開啟 App 時是否需驗證</p>
+                  </div>
+                </div>
+                <select
+                  value={preferences.lockPolicy}
+                  onChange={(e) => handleLockPolicyChange(e.target.value as LockPolicyOption)}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                >
+                  <option value="30d">自動記住 30 天</option>
+                  <option value="session">關閉即自動鎖定</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Apple Face ID / Touch ID */}
+            <div className="rounded-2xl border border-indigo-500/25 bg-indigo-500/10 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-indigo-700 dark:text-indigo-300">
+                  <ScanFace className="h-4 w-4" />
+                  Apple Face ID / Touch ID 生物辨識
+                </p>
+                <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">
+                  已綁定 {biometricDevices.length} 台
+                </span>
+              </div>
+
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
+                綁定專屬於您帳號（{currentUser?.email || '目前帳號'}）的 Apple Face ID / Touch ID，下次開啟即可一鍵臉部辨識登入。
+              </p>
+
+              {biometricDevices.length > 0 && (
+                <div className="space-y-1.5">
+                  {biometricDevices.map((dev) => (
                     <div
-                      key={tag.id}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white py-1 pl-2.5 pr-1.5 text-xs font-medium text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
+                      key={dev.id}
+                      className="flex items-center justify-between rounded-xl bg-white/90 px-3 py-2 text-xs dark:bg-[#111114]"
                     >
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: tag.color }}
-                      />
-                      <span>{tag.name}</span>
+                      <span className="font-semibold text-slate-800 dark:text-zinc-200">
+                        {dev.device_label}
+                        <span className="ml-1.5 font-normal text-slate-400">
+                          ({dev.created_at.slice(0, 10)})
+                        </span>
+                      </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (window.confirm(`確定要刪除標籤「${tag.name}」嗎？`)) {
-                            void onDeleteTag(tag.id);
-                          }
-                        }}
-                        className="rounded-full p-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                        onClick={() => void handleDeleteBiometric(dev.id)}
+                        className="rounded p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
-          </div>
-
-          {/* 4. 資料匯入與匯出（.vcf / .xlsx / 生日 .ics） */}
-          <div>
-            <button
-              type="button"
-              onClick={() => toggle('data')}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-            >
-              <span className="flex items-center gap-2">
-                <Download className="h-4 w-4 text-emerald-500" />
-                資料匯入與匯出備份
-              </span>
-              {expanded === 'data' ? (
-                <ChevronDown className="h-4 w-4 text-slate-400" />
-              ) : (
-                <ChevronRight className="h-4 w-4 text-slate-400" />
               )}
-            </button>
 
-            {expanded === 'data' && (
-              <div className="grid grid-cols-1 gap-2 bg-slate-50/70 px-4 pb-4 pt-2 sm:grid-cols-2 dark:bg-white/[0.03]">
-                <button
-                  type="button"
-                  disabled={importingVcf}
-                  onClick={() => vcfInputRef.current?.click()}
-                  className="flex items-center gap-2.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2.5 text-left text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
-                >
-                  {importingVcf ? (
-                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                  ) : (
-                    <Upload className="h-4 w-4 shrink-0" />
-                  )}
-                  <span>批次匯入舊名片 (.vcf)</span>
-                </button>
-                <input
-                  ref={vcfInputRef}
-                  type="file"
-                  accept=".vcf,text/vcard,text/x-vcard"
-                  className="hidden"
-                  onChange={(e) => void handleVcfSelected(e.target.files?.[0])}
-                />
-
-                <button
-                  type="button"
-                  onClick={onExportXlsx}
-                  className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer"
-                >
-                  <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-500" />
-                  <span>匯出三工作表 Excel (.xlsx)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onExportVcf}
-                  className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer"
-                >
-                  <Download className="h-4 w-4 shrink-0 text-indigo-500" />
-                  <span>匯出通訊錄 vCard (.vcf)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onExportBirthdaysIcs}
-                  className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer"
-                >
-                  <Cake className="h-4 w-4 shrink-0 text-rose-500" />
-                  <span>匯出壽星行事曆 (.ics)</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* 5. 生日與跟進通知 */}
-          <div>
-            <button
-              type="button"
-              onClick={() => toggle('notify')}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-            >
-              <span>生日與跟進通知</span>
-              <span className="flex items-center gap-2 text-xs text-slate-400">
-                {birthdayCount + followupCount} 筆提醒
-                {expanded === 'notify' ? (
-                  <ChevronDown className="h-4 w-4" />
+              <button
+                type="button"
+                disabled={bindingFaceId || !biometricSupported}
+                onClick={() => void handleBindFaceId()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-45 cursor-pointer"
+              >
+                {bindingFaceId ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <ChevronRight className="h-4 w-4" />
+                  <ScanFace className="h-4 w-4" />
                 )}
-              </span>
-            </button>
+                {!biometricSupported
+                  ? '此瀏覽器不支援生物辨識'
+                  : bindingFaceId
+                    ? '等待 Face ID 驗證...'
+                    : '綁定這台裝置的 Face ID / Touch ID'}
+              </button>
+            </div>
+          </div>
+        )}
 
-            {expanded === 'notify' && (
-              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-2 dark:bg-white/[0.03]">
-                <p className="flex items-center gap-1.5 text-slate-600 dark:text-zinc-300">
-                  <Bell className="h-3.5 w-3.5 text-rose-500" />
-                  未來 14 天壽星：{birthdayCount} 位 · 待跟進排程：{followupCount} 筆
-                </p>
-                <button
-                  type="button"
-                  onClick={onExportBirthdaysIcs}
-                  className="rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
-                >
-                  匯出年度生日提醒至 iPhone 行事曆 (.ics)
-                </button>
-              </div>
+        {/* 7. 系統權限管理 */}
+        {subPage === 'permissions' && (
+          <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+            <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+              <span className="flex items-center gap-2 text-slate-700 dark:text-zinc-200">
+                <Camera className="h-4 w-4 text-indigo-500" />
+                即時抓邊相機權限
+              </span>
+              <span className="text-xs font-bold text-slate-600 dark:text-zinc-200">
+                {permStatus.camera}
+              </span>
+            </div>
+            <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+              <span className="flex items-center gap-2 text-slate-700 dark:text-zinc-200">
+                <Mic className="h-4 w-4 text-sky-500" />
+                語音轉文字麥克風權限
+              </span>
+              <span className="text-xs font-bold text-slate-600 dark:text-zinc-200">
+                {permStatus.mic}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* 8. 管理員：用戶與邀請管理 */}
+        {subPage === 'admin' && currentUser?.role === 'admin' && (
+          <AdminUsersSubPage currentUser={currentUser} onToast={onToast} />
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================
+  // 設定主頁（iOS Inset Grouped 第一層）
+  // =========================================================
+  return (
+    <div className="mx-auto max-w-xl px-4 pt-4 pb-28 space-y-5">
+      <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+        設定
+      </h1>
+
+      {/* 頂部個人檔案卡 */}
+      <button
+        type="button"
+        onClick={onEditDefaultProfile}
+        className="flex w-full items-center gap-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 text-left transition hover:border-indigo-400/50 dark:border-white/10 dark:bg-[#18181b] cursor-pointer"
+      >
+        <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-tr from-[#3B82F6] via-[#6366F1] to-[#A855F7] text-lg font-bold text-white">
+          {defaultProfile?.avatar_url ? (
+            <img
+              src={defaultProfile.avatar_url}
+              alt={defaultProfile.full_name}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span>{(currentUser?.display_name || defaultProfile?.full_name || '名').slice(0, 1)}</span>
+          )}
+          <span className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-white">
+            <Camera className="h-3 w-3" />
+          </span>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <p className="truncate text-base font-bold text-slate-900 dark:text-white">
+              {currentUser?.display_name || defaultProfile?.full_name || '點擊設定個人數位名片'}
+            </p>
+            {currentUser?.role === 'admin' && (
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-300">
+                <Crown className="h-2.5 w-2.5" />
+                管理員
+              </span>
             )}
           </div>
+          <p className="truncate text-xs text-slate-500 dark:text-zinc-400">
+            {currentUser?.email || defaultProfile?.emails[0] || '管理多組身份名片'}
+          </p>
+        </div>
+        <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
+      </button>
 
-          {/* 4. 隱私設置（存取密碼鎖 & 遮罩模式） */}
-          <div>
+      {/* 金色專屬快捷卡片 */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#fef3c7] via-[#fde68a]/70 to-[#fef9c3] p-4 text-amber-950 shadow-sm border border-amber-300/60">
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 text-sm font-extrabold">
+            <Crown className="h-4 w-4 fill-amber-500 text-amber-600" />
+            個人雲端專屬 · 零綁定
+          </span>
+          <span className="rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+            {isDemoMode ? '試用模式' : `已存 ${cards.length} 張`}
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-4 gap-2 text-center">
+          <button
+            type="button"
+            onClick={onQuickScan}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              <ScanLine className="h-5 w-5" />
+            </span>
+            <span className="text-[11px] font-bold">極速掃描</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('sync')}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              {isDemoMode ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
+            </span>
+            <span className="text-[11px] font-bold">一鍵同步</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onExportXlsx()}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              <FileSpreadsheet className="h-5 w-5" />
+            </span>
+            <span className="text-[11px] font-bold">匯出 Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('sync')}
+            className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
+              <Download className="h-5 w-5" />
+            </span>
+            <span className="text-[11px] font-bold">備份還原</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 管理員專區（僅 admin 顯示） */}
+      {currentUser?.role === 'admin' && !isDemoMode && (
+        <div>
+          <p className="mb-2 px-1 text-xs font-semibold text-amber-600 dark:text-amber-400">
+            系統管理員
+          </p>
+          <div className="overflow-hidden rounded-2xl border border-amber-300/60 bg-white dark:border-amber-500/30 dark:bg-[#18181b]">
             <button
               type="button"
-              onClick={() => toggle('privacy')}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+              onClick={() => setSubPage('admin')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-bold text-slate-900 dark:text-white cursor-pointer"
             >
-              <span>隱私與存取密碼保護</span>
-              <span className="flex items-center gap-2 text-xs text-slate-400">
-                {health.auth_enabled ? '已上鎖 🔒' : '未設定密碼'}
-                {expanded === 'privacy' ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
+              <span className="flex items-center gap-2.5">
+                <Users className="h-4 w-4 text-amber-500" />
+                👑 用戶與邀請碼管理
               </span>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
             </button>
-
-            {expanded === 'privacy' && (
-              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-3 dark:bg-white/[0.03]">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-zinc-200">
-                    {privacyMasked ? <EyeOff className="h-4 w-4 text-indigo-500" /> : <Eye className="h-4 w-4 text-slate-400" />}
-                    簡報隱私遮罩（隱藏電話／Email 中段）
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onPrivacyMaskChange(!privacyMasked)}
-                    className={`rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer ${
-                      privacyMasked
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-200 text-slate-700 dark:bg-white/10 dark:text-zinc-300'
-                    }`}
-                  >
-                    {privacyMasked ? '已開啟' : '已關閉'}
-                  </button>
-                </div>
-
-                {/* Apple Face ID / Touch ID 生物辨識解鎖綁定區 */}
-                <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
-                      <ScanFace className="h-4 w-4" />
-                      Apple Face ID / Touch ID 生物辨識解鎖
-                    </p>
-                    <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
-                      已綁定 {biometricDevices.length} 台
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-zinc-300">
-                    使用 iPhone Face ID 或 Mac Touch ID 快速解鎖名片夾，無需每次輸入密碼（仍保留密碼作為備援）。
-                  </p>
-
-                  {biometricDevices.length > 0 && (
-                    <div className="space-y-1.5">
-                      {biometricDevices.map((dev) => (
-                        <div
-                          key={dev.id}
-                          className="flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] dark:bg-[#111114]"
-                        >
-                          <span className="font-semibold text-slate-800 dark:text-zinc-200">
-                            {dev.device_label}
-                            <span className="ml-1.5 font-normal text-slate-400">
-                              ({dev.created_at.slice(0, 10)})
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteBiometric(dev.id)}
-                            className="rounded p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
-                            title="移除此裝置"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={bindingFaceId || !biometricSupported}
-                    onClick={() => void handleBindFaceId()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-45 cursor-pointer"
-                  >
-                    {bindingFaceId ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <ScanFace className="h-3.5 w-3.5" />
-                    )}
-                    {!biometricSupported
-                      ? '此瀏覽器不支援生物辨識'
-                      : bindingFaceId
-                        ? '等待 Face ID 驗證...'
-                        : '啟用／綁定這台裝置的 Face ID'}
-                  </button>
-                </div>
-
-                <div className="rounded-xl border border-slate-200/80 bg-white p-3 text-[11px] leading-relaxed text-slate-600 dark:border-white/10 dark:bg-[#111114] dark:text-zinc-400">
-                  <p className="flex items-center gap-1 font-bold text-slate-800 dark:text-zinc-200">
-                    <Lock className="h-3.5 w-3.5 text-indigo-500" />
-                    個人雲端存取密碼鎖
-                  </p>
-                  <p className="mt-1">
-                    {health.auth_enabled
-                      ? '已啟用 ACCESS_PASSCODE 保護！私人 API 皆需解鎖，您的「公開數位名片連結」仍免密碼供客戶查看。'
-                      : '前往 Render 後台 → Environment 新增環境變數 ACCESS_PASSCODE（填您自訂的密碼）並儲存，系統即自動上鎖！'}
-                  </p>
-                </div>
-              </div>
-            )}
           </div>
+        </div>
+      )}
 
-          {/* 5. 系統權限管理 */}
-          <div>
-            <button
-              type="button"
-              onClick={() => toggle('permissions')}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-            >
-              <span>系統權限管理</span>
-              {expanded === 'permissions' ? (
-                <ChevronDown className="h-4 w-4 text-slate-400" />
-              ) : (
-                <ChevronRight className="h-4 w-4 text-slate-400" />
+      {/* APP 設定（iOS Inset Grouped 清單） */}
+      <div>
+        <p className="mb-2 px-1 text-xs font-semibold text-slate-400 dark:text-zinc-500">
+          APP 設定
+        </p>
+
+        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+          <button
+            type="button"
+            onClick={() => setSubPage('account')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Cloud className="h-4 w-4 text-indigo-500" />
+              帳戶與同步
+            </span>
+            <span className="flex items-center gap-1.5 text-xs">
+              <span className={isDemoMode ? 'text-amber-500' : 'text-emerald-500'}>
+                {isDemoMode ? '離線試用' : '已連線'}
+              </span>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('sync')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Database className="h-4 w-4 text-emerald-500" />
+              一鍵同步與備份
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-slate-400">
+              {unsyncedCount > 0 && (
+                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                  {unsyncedCount} 筆待同步
+                </span>
               )}
-            </button>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </span>
+          </button>
 
-            {expanded === 'permissions' && (
-              <div className="bg-slate-50/70 px-4 pb-4 pt-2 text-xs space-y-2 dark:bg-white/[0.03]">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-slate-700 dark:text-zinc-300">
-                    <Camera className="h-3.5 w-3.5 text-indigo-500" />
-                    即時抓邊相機權限
-                  </span>
-                  <span className="font-semibold text-slate-600 dark:text-zinc-200">
-                    {permStatus.camera}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-slate-700 dark:text-zinc-300">
-                    <Mic className="h-3.5 w-3.5 text-sky-500" />
-                    語音轉文字麥克風權限
-                  </span>
-                  <span className="font-semibold text-slate-600 dark:text-zinc-200">
-                    {permStatus.mic}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => setSubPage('tags')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Tag className="h-4 w-4 text-violet-500" />
+              分組與標籤管理
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-slate-400">
+              {tags.length} 個標籤
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('general')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <SlidersHorizontal className="h-4 w-4 text-sky-500" />
+              通用
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-slate-400">
+              {themePreference === 'system'
+                ? '跟隨系統'
+                : themePreference === 'dark'
+                  ? '深色'
+                  : '淺色'}
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('notify')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Bell className="h-4 w-4 text-rose-500" />
+              生日與跟進通知
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-slate-400">
+              {birthdayCount + followupCount} 筆提醒
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('privacy')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Lock className="h-4 w-4 text-amber-500" />
+              應用加鎖與隱私
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-slate-400">
+              Face ID / 隱私遮罩
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('permissions')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Shield className="h-4 w-4 text-teal-500" />
+              系統權限管理
+            </span>
+            <ChevronRight className="h-4 w-4 text-slate-400" />
+          </button>
         </div>
       </div>
 
@@ -769,7 +1184,7 @@ export function SettingsView({
         <p className="flex items-center gap-1.5 pt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
           <Shield className="h-3.5 w-3.5" />
           <CheckCircle2 className="h-3.5 w-3.5" />
-          NamecardSys v2.0 · 個人專屬零綁定架構
+          NamecardSys v3.0 · 多用戶雲端專屬架構
         </p>
       </div>
     </div>

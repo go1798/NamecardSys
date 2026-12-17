@@ -12,19 +12,21 @@ import {
 } from '../schemas/validation.js';
 import { cardService } from '../services/card.service.js';
 import { giftService } from '../services/gift.service.js';
+import { userService } from '../services/user.service.js';
 import { parseVcfToCards } from '../services/vcfImport.service.js';
 
 export const cardsRouter = Router();
 
 /**
  * GET /api/cards
- * 多維度 pg_trgm 模糊搜尋與條件篩選
+ * 多維度 pg_trgm 模糊搜尋與條件篩選（嚴格依登入用戶隔離）
  */
 cardsRouter.get(
   '/',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const queryParams = listCardsQuerySchema.parse(req.query);
-    const result = await cardService.listCards(queryParams);
+    const result = await cardService.listCards(userId, queryParams);
     res.json(result);
   })
 );
@@ -35,8 +37,9 @@ cardsRouter.get(
 cardsRouter.get(
   '/:id',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const card = await cardService.getCardById(id);
+    const card = await cardService.getCardById(userId, id);
     if (!card) {
       throw new HttpError(404, '找不到指定的名片');
     }
@@ -47,12 +50,13 @@ cardsRouter.get(
 cardsRouter.post(
   '/import-vcf',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { vcf_content, tag_ids } = importVcfBodySchema.parse(req.body);
     const parsedCards = parseVcfToCards(vcf_content);
     if (parsedCards.length === 0) {
       throw new HttpError(400, '無法從檔案中解析出有效名片，請確認為標準 vCard (.vcf) 格式');
     }
-    const result = await cardService.importCardsBatch(parsedCards, tag_ids);
+    const result = await cardService.importCardsBatch(userId, parsedCards, tag_ids);
     res.status(201).json({
       total_parsed: parsedCards.length,
       ...result,
@@ -62,27 +66,54 @@ cardsRouter.post(
 
 /**
  * POST /api/cards
- * 交易安全建立名片與商工公司主檔，回傳新名片與去重警示
+ * 交易安全建立名片與商工公司主檔，回傳新名片與去重警示；若用戶有設定 CRM Webhook 則非同步推送
  */
 cardsRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const payload = createCardSchema.parse(req.body);
-    const result = await cardService.createCard(payload);
+    const result = await cardService.createCard(userId, payload);
+
+    // 非同步觸發用戶自訂 CRM Webhook（Make / Zapier / n8n / HubSpot）
+    void userService
+      .findById(userId)
+      .then((user) => {
+        if (!user?.webhook_url) return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        return fetch(user.webhook_url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'NamecardSys-Webhook/3.0' },
+          body: JSON.stringify({
+            event: 'card.created',
+            timestamp: new Date().toISOString(),
+            user_email: user.email,
+            card: result.card,
+          }),
+          signal: controller.signal,
+        })
+          .catch((err) => {
+            console.warn('[Webhook] Delivery failed:', err instanceof Error ? err.message : err);
+          })
+          .finally(() => clearTimeout(timer));
+      })
+      .catch(() => undefined);
+
     res.status(201).json(result);
   })
 );
 
 /**
  * PATCH /api/cards/:id
- * 更新名片欄位、星號、待複核、引薦人或標籤關聯
  */
 cardsRouter.patch(
   '/:id',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
     const payload = updateCardSchema.parse(req.body);
-    const updated = await cardService.updateCard(id, payload);
+    const updated = await cardService.updateCard(userId, id, payload);
     if (!updated) {
       throw new HttpError(404, '找不到指定的名片');
     }
@@ -96,8 +127,9 @@ cardsRouter.patch(
 cardsRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const deleted = await cardService.deleteCard(id);
+    const deleted = await cardService.deleteCard(userId, id);
     if (!deleted) {
       throw new HttpError(404, '找不到指定的名片');
     }
@@ -107,14 +139,14 @@ cardsRouter.delete(
 
 /**
  * POST /api/cards/:id/select-company
- * 多筆同名行號／候選公司供前端人工切換確認
  */
 cardsRouter.post(
   '/:id/select-company',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
     const { candidate } = selectCompanySchema.parse(req.body);
-    const updated = await cardService.selectCandidateCompany(id, candidate);
+    const updated = await cardService.selectCandidateCompany(userId, id, candidate);
     if (!updated) {
       throw new HttpError(404, '找不到指定的名片');
     }
@@ -124,13 +156,13 @@ cardsRouter.post(
 
 /**
  * POST /api/cards/:id/resync-company
- * 重新向經濟部商工 API 同步最新公司登記情報
  */
 cardsRouter.post(
   '/:id/resync-company',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const updated = await cardService.resyncCompany(id);
+    const updated = await cardService.resyncCompany(userId, id);
     if (!updated) {
       throw new HttpError(404, '找不到指定的名片');
     }
@@ -140,13 +172,13 @@ cardsRouter.post(
 
 /**
  * POST /api/cards/:id/notes
- * 新增互動跟進紀錄
  */
 cardsRouter.post(
   '/:id/notes',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const card = await cardService.getCardById(id);
+    const card = await cardService.getCardById(userId, id);
     if (!card) {
       throw new HttpError(404, '找不到指定的名片');
     }
@@ -162,8 +194,13 @@ cardsRouter.post(
 cardsRouter.delete(
   '/:id/notes/:noteId',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse({ id: req.params.id });
     const { id: noteId } = uuidParamSchema.parse({ id: req.params.noteId });
+    const card = await cardService.getCardById(userId, id);
+    if (!card) {
+      throw new HttpError(404, '找不到指定的名片');
+    }
     const deleted = await cardService.deleteNote(id, noteId);
     if (!deleted) {
       throw new HttpError(404, '找不到指定的互動紀錄');
@@ -174,13 +211,13 @@ cardsRouter.delete(
 
 /**
  * POST /api/cards/:id/gifts
- * 新增收送禮紀錄（含禮品照片）
  */
 cardsRouter.post(
   '/:id/gifts',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const card = await cardService.getCardById(id);
+    const card = await cardService.getCardById(userId, id);
     if (!card) {
       throw new HttpError(404, '找不到指定的名片');
     }
@@ -196,8 +233,13 @@ cardsRouter.post(
 cardsRouter.delete(
   '/:id/gifts/:giftId',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse({ id: req.params.id });
     const { id: giftId } = uuidParamSchema.parse({ id: req.params.giftId });
+    const card = await cardService.getCardById(userId, id);
+    if (!card) {
+      throw new HttpError(404, '找不到指定的名片');
+    }
     const deleted = await giftService.deleteGift(id, giftId);
     if (!deleted) {
       throw new HttpError(404, '找不到指定的收送禮紀錄');

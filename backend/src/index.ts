@@ -40,8 +40,8 @@ export function createApp(): express.Express {
     })
   );
 
-  app.use(express.json({ limit: '20mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
   // 本機儲存圖片靜態路由
   const uploadDir = path.resolve(process.cwd(), env.LOCAL_UPLOAD_DIR);

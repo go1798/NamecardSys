@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
-  isAuthEnabled,
-  issueAuthToken,
+  extractTokenFromRequest,
+  issueUserToken,
+  parseUserToken,
+  requireAdmin,
   requireAuth,
-  verifyAuthToken,
-  verifyPasscode,
 } from '../middleware/auth.js';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
 import {
@@ -14,12 +14,37 @@ import {
   verifyAssertionSignature,
   webAuthnService,
 } from '../services/webauthn.service.js';
+import { userService } from '../services/user.service.js';
 import { uuidParamSchema } from '../schemas/validation.js';
 
 export const authRouter = Router();
 
+const registerSchema = z.object({
+  email: z.string().trim().email('請輸入有效的 Email 格式'),
+  password: z.string().min(6, '密碼至少需要 6 個字元').max(128),
+  display_name: z.string().trim().min(1, '請輸入顯示名稱').max(120),
+  invite_code: z.string().trim().optional(),
+});
+
 const loginSchema = z.object({
-  passcode: z.string().min(1, '請輸入存取密碼'),
+  email: z.string().trim().email('請輸入有效的 Email'),
+  password: z.string().min(1, '請輸入密碼'),
+});
+
+const changePasswordSchema = z.object({
+  current_password: z.string().min(1, '請輸入目前密碼'),
+  new_password: z.string().min(6, '新密碼至少需要 6 個字元').max(128),
+});
+
+const updateMeSchema = z.object({
+  display_name: z.string().trim().min(1).max(120).optional(),
+  webhook_url: z
+    .string()
+    .trim()
+    .url('Webhook 須為有效的 http(s) 網址')
+    .nullable()
+    .optional()
+    .or(z.literal('').transform(() => null)),
 });
 
 const rpIdSchema = z.object({
@@ -44,17 +69,36 @@ const webAuthnLoginVerifySchema = z.object({
   signature: z.string().min(10),
 });
 
+const adminUpdateUserSchema = z.object({
+  is_active: z.boolean().optional(),
+  monthly_scan_quota: z.coerce.number().int().min(0).max(999999).optional(),
+  role: z.enum(['admin', 'member']).optional(),
+});
+
+const inviteCodeUpdateSchema = z.object({
+  invite_code: z.string().trim().min(3, '邀請碼至少 3 個字元').max(64),
+});
+
 authRouter.get(
   '/status',
   asyncHandler(async (req, res) => {
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    const token = extractTokenFromRequest(req);
+    const parsed = parseUserToken(token);
     const rpId = typeof req.query.rp_id === 'string' ? req.query.rp_id.trim() : undefined;
-    const enabled = isAuthEnabled();
-    const creds = await webAuthnService.listCredentials(rpId).catch(() => []);
+
+    const [totalUsers, creds, currentUser] = await Promise.all([
+      userService.countUsers().catch(() => 0),
+      webAuthnService.listCredentials(rpId).catch(() => []),
+      parsed ? userService.findById(parsed.userId).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    const activeUser = currentUser && currentUser.is_active ? currentUser : null;
+
     res.json({
-      auth_enabled: enabled,
-      authenticated: !enabled || verifyAuthToken(token),
+      auth_enabled: true,
+      needs_initial_setup: totalUsers === 0,
+      authenticated: Boolean(activeUser),
+      user: activeUser,
       webauthn_registered: creds.length > 0,
       webauthn_count: creds.length,
     });
@@ -62,30 +106,124 @@ authRouter.get(
 );
 
 authRouter.post(
+  '/register',
+  asyncHandler(async (req, res) => {
+    const payload = registerSchema.parse(req.body);
+    try {
+      const user = await userService.registerUser({
+        email: payload.email,
+        password: payload.password,
+        displayName: payload.display_name,
+        inviteCode: payload.invite_code,
+      });
+      res.status(201).json({
+        ok: true,
+        token: issueUserToken(user.id, user.role),
+        user,
+      });
+    } catch (err) {
+      throw new HttpError(400, err instanceof Error ? err.message : '註冊失敗');
+    }
+  })
+);
+
+authRouter.post(
   '/login',
   asyncHandler(async (req, res) => {
-    if (!isAuthEnabled()) {
-      res.json({ ok: true, auth_enabled: false, token: '' });
-      return;
-    }
-    const { passcode } = loginSchema.parse(req.body);
-    if (!verifyPasscode(passcode)) {
-      throw new HttpError(401, '存取密碼不正確，請重試');
+    const { email, password } = loginSchema.parse(req.body);
+    const user = await userService.authenticate(email, password);
+    if (!user) {
+      throw new HttpError(401, 'Email 或密碼不正確，或此帳號已停用');
     }
     res.json({
       ok: true,
-      auth_enabled: true,
-      token: issueAuthToken(),
+      token: issueUserToken(user.id, user.role),
+      user,
     });
   })
 );
 
-// --- WebAuthn (Apple Face ID / Touch ID) 註冊（需已解鎖狀態） ---
+authRouter.get(
+  '/me',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const user = await userService.findById(req.authUser!.id);
+    if (!user) throw new HttpError(404, '找不到用戶資料');
+    res.json({ user });
+  })
+);
+
+authRouter.patch(
+  '/me',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const payload = updateMeSchema.parse(req.body);
+    const updated = await userService.updateProfileSettings(req.authUser!.id, payload);
+    res.json({ user: updated });
+  })
+);
+
+authRouter.post(
+  '/change-password',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { current_password, new_password } = changePasswordSchema.parse(req.body);
+    try {
+      await userService.changePassword(req.authUser!.id, current_password, new_password);
+      res.json({ ok: true });
+    } catch (err) {
+      throw new HttpError(400, err instanceof Error ? err.message : '修改密碼失敗');
+    }
+  })
+);
+
+// --- 管理員專屬路由（邀請碼管理 & 用戶管理） ---
+authRouter.get(
+  '/admin/overview',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (_req, res) => {
+    const [users, inviteCode] = await Promise.all([
+      userService.listAllUsers(),
+      userService.getInviteCode(),
+    ]);
+    res.json({ users, invite_code: inviteCode });
+  })
+);
+
+authRouter.patch(
+  '/admin/invite-code',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { invite_code } = inviteCodeUpdateSchema.parse(req.body);
+    const saved = await userService.setInviteCode(invite_code);
+    res.json({ invite_code: saved });
+  })
+);
+
+authRouter.patch(
+  '/admin/users/:id',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = uuidParamSchema.parse(req.params);
+    if (id === req.authUser!.id && req.body?.is_active === false) {
+      throw new HttpError(400, '無法停用自己的管理員帳號');
+    }
+    const payload = adminUpdateUserSchema.parse(req.body);
+    const updated = await userService.adminUpdateUser(id, payload);
+    if (!updated) throw new HttpError(404, '找不到該用戶');
+    res.json({ user: updated });
+  })
+);
+
+// --- WebAuthn (Apple Face ID / Touch ID) 註冊（綁定至目前登入用戶） ---
 authRouter.get(
   '/webauthn/credentials',
   requireAuth,
-  asyncHandler(async (_req, res) => {
-    const items = await webAuthnService.listCredentials();
+  asyncHandler(async (req, res) => {
+    const items = await webAuthnService.listCredentials(undefined, req.authUser!.id);
     res.json({
       items: items.map((c) => ({
         id: c.id,
@@ -103,7 +241,7 @@ authRouter.delete(
   requireAuth,
   asyncHandler(async (req, res) => {
     const { id } = uuidParamSchema.parse(req.params);
-    const deleted = await webAuthnService.deleteCredential(id);
+    const deleted = await webAuthnService.deleteCredential(id, req.authUser!.id);
     if (!deleted) throw new HttpError(404, '找不到指定的裝置憑證');
     res.status(204).send();
   })
@@ -115,7 +253,7 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const { rp_id } = rpIdSchema.parse(req.body);
     const challenge = createChallenge(rp_id, 'register');
-    const existing = await webAuthnService.listCredentials(rp_id);
+    const existing = await webAuthnService.listCredentials(rp_id, req.authUser!.id);
     res.json({
       challenge,
       rp_id,
@@ -134,6 +272,7 @@ authRouter.post(
       throw new HttpError(400, '生物辨識註冊階段已逾時，請重新點擊綁定');
     }
     const saved = await webAuthnService.saveCredential({
+      userId: req.authUser!.id,
       credentialId: payload.credential_id,
       publicKeySpki: payload.public_key_spki,
       algorithm: payload.algorithm,
@@ -149,14 +288,14 @@ authRouter.post(
   })
 );
 
-// --- WebAuthn (Apple Face ID / Touch ID) 登入解鎖（免先登入） ---
+// --- WebAuthn (Apple Face ID / Touch ID) 登入解鎖（自動辨識對應的用戶帳號） ---
 authRouter.post(
   '/webauthn/login-options',
   asyncHandler(async (req, res) => {
     const { rp_id } = rpIdSchema.parse(req.body);
     const creds = await webAuthnService.listCredentials(rp_id);
     if (creds.length === 0) {
-      throw new HttpError(404, '此網域尚未綁定 Face ID / Touch ID 裝置，請先使用密碼登入後於設定中啟用');
+      throw new HttpError(404, '尚未綁定 Face ID / Touch ID 裝置，請先使用帳號密碼登入後於設定中綁定');
     }
     const challenge = createChallenge(rp_id, 'login');
     res.json({
@@ -177,8 +316,13 @@ authRouter.post(
     }
 
     const cred = await webAuthnService.findByCredentialId(payload.credential_id);
-    if (!cred || cred.rp_id !== payload.rp_id) {
+    if (!cred || cred.rp_id !== payload.rp_id || !cred.user_id) {
       throw new HttpError(401, '找不到對應的裝置生物辨識憑證');
+    }
+
+    const user = await userService.findById(cred.user_id);
+    if (!user || !user.is_active) {
+      throw new HttpError(401, '此生物辨識對應的帳號已停用');
     }
 
     const verification = verifyAssertionSignature({
@@ -198,8 +342,8 @@ authRouter.post(
 
     res.json({
       ok: true,
-      auth_enabled: isAuthEnabled(),
-      token: issueAuthToken(),
+      token: issueUserToken(user.id, user.role),
+      user,
     });
   })
 );

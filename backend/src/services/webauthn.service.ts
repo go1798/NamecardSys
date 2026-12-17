@@ -3,6 +3,7 @@ import { query } from '../db/pool.js';
 
 export interface WebAuthnCredentialRecord {
   id: string;
+  user_id: string | null;
   credential_id: string;
   public_key_spki: string;
   algorithm: number;
@@ -133,15 +134,22 @@ export function verifyAssertionSignature(params: {
 }
 
 export class WebAuthnService {
-  public async listCredentials(rpId?: string): Promise<WebAuthnCredentialRecord[]> {
-    const res = rpId
-      ? await query<WebAuthnCredentialRecord>(
-          `SELECT * FROM webauthn_credentials WHERE rp_id = $1 ORDER BY created_at DESC`,
-          [rpId]
-        )
-      : await query<WebAuthnCredentialRecord>(
-          `SELECT * FROM webauthn_credentials ORDER BY created_at DESC`
-        );
+  public async listCredentials(rpId?: string, userId?: string): Promise<WebAuthnCredentialRecord[]> {
+    const where: string[] = [];
+    const vals: unknown[] = [];
+    if (rpId) {
+      vals.push(rpId);
+      where.push(`rp_id = $${vals.length}`);
+    }
+    if (userId) {
+      vals.push(userId);
+      where.push(`user_id = $${vals.length}::uuid`);
+    }
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const res = await query<WebAuthnCredentialRecord>(
+      `SELECT * FROM webauthn_credentials ${whereSql} ORDER BY created_at DESC`,
+      vals
+    );
     return res.rows;
   }
 
@@ -154,13 +162,13 @@ export class WebAuthnService {
   }
 
   public async saveCredential(params: {
+    userId: string;
     credentialId: string;
     publicKeySpki: string;
     algorithm: number;
     rpId: string;
     deviceLabel: string;
   }): Promise<WebAuthnCredentialRecord> {
-    // 驗證公鑰 DER 格式合法性
     crypto.createPublicKey({
       key: Buffer.from(params.publicKeySpki, 'base64'),
       format: 'der',
@@ -170,14 +178,16 @@ export class WebAuthnService {
     const res = await query<WebAuthnCredentialRecord>(
       `
       INSERT INTO webauthn_credentials (
-        credential_id, public_key_spki, algorithm, rp_id, device_label
-      ) VALUES ($1, $2, $3, $4, $5)
+        user_id, credential_id, public_key_spki, algorithm, rp_id, device_label
+      ) VALUES ($1::uuid, $2, $3, $4, $5, $6)
       ON CONFLICT (credential_id) DO UPDATE SET
+        user_id = EXCLUDED.user_id,
         public_key_spki = EXCLUDED.public_key_spki,
         device_label = EXCLUDED.device_label
       RETURNING *
       `,
       [
+        params.userId,
         params.credentialId,
         params.publicKeySpki,
         params.algorithm,
@@ -195,8 +205,11 @@ export class WebAuthnService {
     );
   }
 
-  public async deleteCredential(id: string): Promise<boolean> {
-    const res = await query(`DELETE FROM webauthn_credentials WHERE id = $1::uuid`, [id]);
+  public async deleteCredential(id: string, userId: string): Promise<boolean> {
+    const res = await query(
+      `DELETE FROM webauthn_credentials WHERE id = $1::uuid AND user_id = $2::uuid`,
+      [id, userId]
+    );
     return (res.rowCount ?? 0) > 0;
   }
 }

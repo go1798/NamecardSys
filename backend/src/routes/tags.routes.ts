@@ -7,8 +7,9 @@ export const tagsRouter = Router();
 
 tagsRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    const tags = await cardService.listTags();
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const tags = await cardService.listTags(userId);
     res.json({ items: tags });
   })
 );
@@ -16,8 +17,9 @@ tagsRouter.get(
 tagsRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const payload = createTagSchema.parse(req.body);
-    const tag = await cardService.createTag(payload);
+    const tag = await cardService.createTag(userId, payload);
     res.status(201).json(tag);
   })
 );
@@ -25,8 +27,9 @@ tagsRouter.post(
 tagsRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const deleted = await cardService.deleteTag(id);
+    const deleted = await cardService.deleteTag(userId, id);
     if (!deleted) {
       throw new HttpError(404, '找不到指定的標籤');
     }

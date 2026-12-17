@@ -35,6 +35,7 @@ interface ScanModalProps {
   initialStep?: 'upload' | 'camera';
   isDemoMode: boolean;
   tags: TagRecord[];
+  ocrLanguage?: string;
   onClose: () => void;
   onSaveCard: (payload: CreateCardPayload) => Promise<void>;
 }
@@ -50,6 +51,7 @@ export function ScanModal({
   initialStep = 'upload',
   isDemoMode,
   tags,
+  ocrLanguage = 'auto',
   onClose,
   onSaveCard,
 }: ScanModalProps) {
@@ -276,7 +278,8 @@ export function ScanModal({
     try {
       const res = await apiClient.analyzeScan(
         frontWarped.result.blob,
-        backWarped?.result.blob ?? null
+        backWarped?.result.blob ?? null,
+        ocrLanguage
       );
 
       // 第二層自動轉正：依 Gemini Vision 判讀的文字朝向，將豎著拍或倒拍的名片自動旋轉成正向！

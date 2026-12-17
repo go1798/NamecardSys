@@ -5,6 +5,7 @@ import { geminiVisionService } from '../services/geminiVision.service.js';
 import { moeaGcisService } from '../services/moeaGcis.service.js';
 import { storageService } from '../services/storage.service.js';
 import { cardService } from '../services/card.service.js';
+import { userService } from '../services/user.service.js';
 import { moeaLookupBodySchema } from '../schemas/validation.js';
 
 export const scanRouter = Router();
@@ -12,10 +13,11 @@ export const scanRouter = Router();
 /**
  * POST /api/scan/analyze
  * 接收前端已透視校正的 WebP 正反面圖檔：
- * 1. 上傳至物件儲存（R2 / S3 / Local / Base64）
- * 2. 呼叫 Gemini Vision Structured Outputs 抽取結構化名片欄位
- * 3. 呼叫台灣經濟部商工登記雙軌查詢（統編精準 / 名稱加權模糊）
- * 4. 執行入庫前去重預檢（姓名+公司、電話、Email）
+ * 1. 檢查並累計當月 AI 掃描配額（管理員無上限）
+ * 2. 上傳至物件儲存（R2 / S3 / Local / Base64）
+ * 3. 呼叫 Gemini Vision Structured Outputs 抽取結構化名片欄位（支援辨識語言偏好）
+ * 4. 呼叫台灣經濟部商工登記雙軌查詢（統編精準 / 名稱加權模糊）
+ * 5. 執行入庫前去重預檢（限該用戶自己的名片）
  */
 scanRouter.post(
   '/analyze',
@@ -24,6 +26,7 @@ scanRouter.post(
     { name: 'back', maxCount: 1 },
   ]),
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const files = req.files as Record<string, Express.Multer.File[]> | undefined;
     const frontFile = files?.front?.[0];
     const backFile = files?.back?.[0];
@@ -52,9 +55,22 @@ scanRouter.post(
       );
     }
 
+    // 檢查當月配額
+    try {
+      await userService.consumeAiScanQuota(userId);
+    } catch (err) {
+      throw new HttpError(429, err instanceof Error ? err.message : '本月 AI 掃描配額已用完', {
+        front_image_url: frontStored.url,
+        back_image_url: backStored?.url ?? null,
+      });
+    }
+
+    const langHint = typeof req.body?.lang === 'string' ? req.body.lang : undefined;
+
     const extracted = await geminiVisionService.extractNamecard(
       { buffer: frontFile.buffer, mimeType: frontFile.mimetype },
-      backFile ? { buffer: backFile.buffer, mimeType: backFile.mimetype } : null
+      backFile ? { buffer: backFile.buffer, mimeType: backFile.mimetype } : null,
+      langHint
     );
 
     // 3. 平行執行：台灣經濟部商工雙軌補齊 + 入庫前去重偵測
@@ -66,6 +82,7 @@ scanRouter.post(
         fullName: extracted.full_name,
       }),
       cardService.findDuplicates({
+        userId,
         fullName: extracted.full_name,
         companyName: extracted.company_name,
         phones: extracted.phones,

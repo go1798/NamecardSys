@@ -46,13 +46,16 @@ function mapGiftRow(row: RawGiftRow): CardGift {
 }
 
 export class GiftService {
-  public async listAllGifts(filters?: {
-    year?: string;
-    occasion?: string;
-    direction?: GiftDirection;
-  }): Promise<CardGift[]> {
-    const where: string[] = [];
-    const values: unknown[] = [];
+  public async listAllGifts(
+    userId: string,
+    filters?: {
+      year?: string;
+      occasion?: string;
+      direction?: GiftDirection;
+    }
+  ): Promise<CardGift[]> {
+    const where: string[] = ['c.user_id = $1::uuid'];
+    const values: unknown[] = [userId];
 
     if (filters?.year && /^\d{4}$/.test(filters.year)) {
       values.push(Number(filters.year));
@@ -67,7 +70,7 @@ export class GiftService {
       where.push(`g.direction = $${values.length}`);
     }
 
-    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const whereSql = `WHERE ${where.join(' AND ')}`;
     const res = await query<RawGiftRow>(
       `
       SELECT g.*, c.full_name AS card_full_name, c.company_name AS card_company_name

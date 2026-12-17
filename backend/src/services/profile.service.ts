@@ -114,9 +114,10 @@ export function profileToVCard(profile: MyProfile): string {
 }
 
 export class ProfileService {
-  public async listProfiles(): Promise<MyProfile[]> {
+  public async listProfiles(userId: string): Promise<MyProfile[]> {
     const res = await query<RawProfileRow>(
-      `SELECT * FROM my_profiles ORDER BY is_default DESC, sort_order ASC, created_at ASC`
+      `SELECT * FROM my_profiles WHERE user_id = $1::uuid ORDER BY is_default DESC, sort_order ASC, created_at ASC`,
+      [userId]
     );
     return res.rows.map(mapProfileRow);
   }
@@ -129,34 +130,41 @@ export class ProfileService {
     return res.rows[0] ? mapProfileRow(res.rows[0]) : null;
   }
 
-  public async createProfile(input: CreateProfileInput): Promise<MyProfile> {
+  public async createProfile(userId: string, input: CreateProfileInput): Promise<MyProfile> {
     return withTransaction(async (client) => {
-      const existingCount = await client.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM my_profiles`);
+      const existingCount = await client.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM my_profiles WHERE user_id = $1::uuid`,
+        [userId]
+      );
       const shouldBeDefault = input.is_default || Number(existingCount.rows[0]?.cnt ?? 0) === 0;
 
       if (shouldBeDefault) {
-        await client.query(`UPDATE my_profiles SET is_default = FALSE WHERE is_default = TRUE`);
+        await client.query(
+          `UPDATE my_profiles SET is_default = FALSE WHERE user_id = $1::uuid AND is_default = TRUE`,
+          [userId]
+        );
       }
 
       const slug = input.slug || generateSlug(input);
       const res = await client.query<RawProfileRow>(
         `
         INSERT INTO my_profiles (
-          slug, identity_label, theme_preset, avatar_url,
+          user_id, slug, identity_label, theme_preset, avatar_url,
           card_front_image_url, card_back_image_url,
           full_name, english_name, title, company_name, company_tax_id,
           phones, emails, website, address, social_links, bio,
           is_default, is_public, sort_order
         ) VALUES (
-          $1, $2, $3, $4,
-          $5, $6,
-          $7, $8, $9, $10, $11,
-          $12::jsonb, $13::jsonb, $14, $15, $16::jsonb, $17,
-          $18, $19, $20
+          $1::uuid, $2, $3, $4, $5,
+          $6, $7,
+          $8, $9, $10, $11, $12,
+          $13::jsonb, $14::jsonb, $15, $16, $17::jsonb, $18,
+          $19, $20, $21
         )
         RETURNING *
         `,
         [
+          userId,
           slug,
           input.identity_label,
           input.theme_preset,
@@ -183,10 +191,17 @@ export class ProfileService {
     });
   }
 
-  public async updateProfile(id: string, input: UpdateProfileInput): Promise<MyProfile | null> {
+  public async updateProfile(
+    userId: string,
+    id: string,
+    input: UpdateProfileInput
+  ): Promise<MyProfile | null> {
     return withTransaction(async (client) => {
       if (input.is_default) {
-        await client.query(`UPDATE my_profiles SET is_default = FALSE WHERE id <> $1::uuid`, [id]);
+        await client.query(
+          `UPDATE my_profiles SET is_default = FALSE WHERE user_id = $1::uuid AND id <> $2::uuid`,
+          [userId, id]
+        );
       }
 
       const fields: string[] = [];
@@ -222,21 +237,27 @@ export class ProfileService {
       if (input.sort_order !== undefined) push('sort_order', input.sort_order);
 
       if (fields.length === 0) {
-        const cur = await client.query<RawProfileRow>(`SELECT * FROM my_profiles WHERE id = $1::uuid`, [id]);
+        const cur = await client.query<RawProfileRow>(
+          `SELECT * FROM my_profiles WHERE id = $1::uuid AND user_id = $2::uuid`,
+          [id, userId]
+        );
         return cur.rows[0] ? mapProfileRow(cur.rows[0]) : null;
       }
 
-      values.push(id);
+      values.push(id, userId);
       const res = await client.query<RawProfileRow>(
-        `UPDATE my_profiles SET ${fields.join(', ')} WHERE id = $${values.length}::uuid RETURNING *`,
+        `UPDATE my_profiles SET ${fields.join(', ')} WHERE id = $${values.length - 1}::uuid AND user_id = $${values.length}::uuid RETURNING *`,
         values
       );
       return res.rows[0] ? mapProfileRow(res.rows[0]) : null;
     });
   }
 
-  public async deleteProfile(id: string): Promise<boolean> {
-    const res = await query(`DELETE FROM my_profiles WHERE id = $1::uuid`, [id]);
+  public async deleteProfile(userId: string, id: string): Promise<boolean> {
+    const res = await query(
+      `DELETE FROM my_profiles WHERE id = $1::uuid AND user_id = $2::uuid`,
+      [id, userId]
+    );
     return (res.rowCount ?? 0) > 0;
   }
 }

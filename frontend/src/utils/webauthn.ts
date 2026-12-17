@@ -1,4 +1,5 @@
 import { apiClient } from '../services/api';
+import type { UserSummary } from '../types';
 
 function bufferToBase64Url(buf: ArrayBuffer | Uint8Array): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -51,7 +52,11 @@ export async function isPlatformBiometricAvailable(): Promise<boolean> {
 /**
  * 綁定目前裝置的 Apple Face ID / Touch ID（WebAuthn Platform Passkey）
  */
-export async function registerBiometricPasskey(): Promise<{
+export async function registerBiometricPasskey(user?: {
+  id: string;
+  email: string;
+  display_name: string;
+}): Promise<{
   id: string;
   device_label: string;
 }> {
@@ -62,7 +67,7 @@ export async function registerBiometricPasskey(): Promise<{
 
   const rpId = window.location.hostname;
   const opts = await apiClient.getWebAuthnRegisterOptions(rpId);
-  const userIdBytes = new TextEncoder().encode('namecardsys-owner');
+  const userIdBytes = new TextEncoder().encode(user?.id || 'namecardsys-owner');
 
   const credential = (await navigator.credentials.create({
     publicKey: {
@@ -73,8 +78,8 @@ export async function registerBiometricPasskey(): Promise<{
       },
       user: {
         id: userIdBytes as BufferSource,
-        name: 'owner@namecardsys',
-        displayName: 'NamecardSys 擁有者',
+        name: user?.email || 'owner@namecardsys',
+        displayName: user?.display_name || 'NamecardSys 用戶',
       },
       pubKeyCredParams: [
         { type: 'public-key', alg: -7 }, // ES256 (Apple Secure Enclave 首選)
@@ -124,7 +129,7 @@ export async function registerBiometricPasskey(): Promise<{
 /**
  * 呼叫 Apple Face ID / Touch ID 驗證並取得 30 天登入 Token
  */
-export async function unlockWithBiometric(): Promise<void> {
+export async function unlockWithBiometric(): Promise<UserSummary> {
   const rpId = window.location.hostname;
   const opts = await apiClient.getWebAuthnLoginOptions(rpId);
 
@@ -148,7 +153,7 @@ export async function unlockWithBiometric(): Promise<void> {
 
   const response = assertion.response as AuthenticatorAssertionResponse;
 
-  await apiClient.verifyWebAuthnLogin({
+  const res = await apiClient.verifyWebAuthnLogin({
     rp_id: opts.rp_id,
     challenge: opts.challenge,
     credential_id: bufferToBase64Url(assertion.rawId),
@@ -156,4 +161,5 @@ export async function unlockWithBiometric(): Promise<void> {
     client_data_json: bufferToBase64Url(response.clientDataJSON),
     signature: bufferToBase64Url(response.signature),
   });
+  return res.user;
 }

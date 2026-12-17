@@ -1,31 +1,46 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env.js';
+import type { UserRole } from '../types/index.js';
+import { userService } from '../services/user.service.js';
+
+export interface AuthTokenPayload {
+  userId: string;
+  role: UserRole;
+  exp: number;
+  v: 3;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      authUser?: {
+        id: string;
+        role: UserRole;
+      };
+    }
+  }
+}
 
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 天有效
 
-export function isAuthEnabled(): boolean {
-  return Boolean(env.ACCESS_PASSCODE && env.ACCESS_PASSCODE.trim().length > 0);
-}
-
 function getSigningSecret(): string {
-  return crypto
-    .createHash('sha256')
-    .update(`namecardsys-v2:${env.ACCESS_PASSCODE.trim()}`)
-    .digest('hex');
+  const seed =
+    env.JWT_SECRET ||
+    env.ACCESS_PASSCODE ||
+    env.DATABASE_URL ||
+    'namecardsys-local-fallback-secret';
+  return crypto.createHash('sha256').update(`namecardsys-v3:${seed}`).digest('hex');
 }
 
-export function verifyPasscode(candidate: string): boolean {
-  if (!isAuthEnabled()) return true;
-  const expected = Buffer.from(env.ACCESS_PASSCODE.trim(), 'utf-8');
-  const actual = Buffer.from(candidate.trim(), 'utf-8');
-  if (expected.length !== actual.length) return false;
-  return crypto.timingSafeEqual(expected, actual);
-}
-
-export function issueAuthToken(): string {
-  const exp = Date.now() + TOKEN_TTL_MS;
-  const payload = Buffer.from(JSON.stringify({ exp, v: 2 })).toString('base64url');
+export function issueUserToken(userId: string, role: UserRole): string {
+  const payloadObj: AuthTokenPayload = {
+    userId,
+    role,
+    exp: Date.now() + TOKEN_TTL_MS,
+    v: 3,
+  };
+  const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
   const sig = crypto
     .createHmac('sha256', getSigningSecret())
     .update(payload)
@@ -33,11 +48,10 @@ export function issueAuthToken(): string {
   return `${payload}.${sig}`;
 }
 
-export function verifyAuthToken(token: string | undefined | null): boolean {
-  if (!isAuthEnabled()) return true;
-  if (!token) return false;
+export function parseUserToken(token: string | undefined | null): AuthTokenPayload | null {
+  if (!token) return null;
   const parts = token.split('.');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
   const [payload, sig] = parts;
 
   const expectedSig = crypto
@@ -48,41 +62,73 @@ export function verifyAuthToken(token: string | undefined | null): boolean {
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return false;
+    return null;
   }
 
   try {
-    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
-      exp?: number;
-    };
-    return typeof decoded.exp === 'number' && decoded.exp > Date.now();
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as Partial<AuthTokenPayload>;
+    if (
+      decoded.v === 3 &&
+      typeof decoded.userId === 'string' &&
+      (decoded.role === 'admin' || decoded.role === 'member') &&
+      typeof decoded.exp === 'number' &&
+      decoded.exp > Date.now()
+    ) {
+      return decoded as AuthTokenPayload;
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-/**
- * 個人存取密碼鎖中介軟體：
- * - 若未設定 ACCESS_PASSCODE 環境變數則直接放行
- * - 支援 Authorization: Bearer <token> 或 ?token=<token>（供檔案匯出下載用）
- */
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  if (!isAuthEnabled()) {
-    next();
-    return;
-  }
-
+export function extractTokenFromRequest(req: Request): string | null {
   const authHeader = req.headers.authorization;
-  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
-  const queryToken = typeof req.query.token === 'string' ? req.query.token : null;
+  if (authHeader?.startsWith('Bearer ')) return authHeader.slice(7).trim();
+  if (typeof req.query.token === 'string' && req.query.token.trim()) return req.query.token.trim();
+  return null;
+}
 
-  if (verifyAuthToken(bearerToken || queryToken)) {
+/**
+ * 多用戶存取驗證中介軟體：
+ * 驗證 Bearer Token / ?token=，確認帳號存在且未停用，將 req.authUser 注入後續路由
+ */
+export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const token = extractTokenFromRequest(req);
+    const parsed = parseUserToken(token);
+    if (!parsed) {
+      res.status(401).json({
+        error: '請先登入帳號後再操作',
+        auth_required: true,
+      });
+      return;
+    }
+
+    const user = await userService.findById(parsed.userId);
+    if (!user || !user.is_active) {
+      res.status(401).json({
+        error: '此帳號不存在或已被管理員停用',
+        auth_required: true,
+      });
+      return;
+    }
+
+    req.authUser = { id: user.id, role: user.role };
     next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (req.authUser?.role !== 'admin') {
+    res.status(403).json({ error: '此操作僅限系統管理員使用' });
     return;
   }
-
-  res.status(401).json({
-    error: '需要輸入個人存取密碼才能操作',
-    auth_required: true,
-  });
+  next();
 }

@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CardFilters, CardRecord, TagRecord } from '../types';
+import type { DisplayOrderOption, SortOrderOption } from '../hooks/usePreferences';
 import { getGoogleMapsUrl } from '../utils/format';
 
 interface CardFolderListProps {
@@ -27,6 +28,8 @@ interface CardFolderListProps {
   tags: TagRecord[];
   filters: CardFilters;
   selectedId: string | null;
+  sortOrder?: SortOrderOption;
+  displayOrder?: DisplayOrderOption;
   isDemoMode: boolean;
   alertCount: number;
   birthdayCount: number;
@@ -51,6 +54,8 @@ export function CardFolderList({
   tags,
   filters,
   selectedId,
+  sortOrder = 'date',
+  displayOrder = 'zh_first',
   isDemoMode,
   alertCount,
   birthdayCount,
@@ -86,8 +91,24 @@ export function CardFolderList({
     return () => window.clearTimeout(timer);
   }, [searchInput, filters, onFiltersChange]);
 
-  // 依建檔日期（YYYY-MM-DD）由新到舊分組
+  // 依使用者偏好的排列順序分組／排序（建立日期 / 姓名 / 公司名稱）
   const groupedByDate = useMemo(() => {
+    if (sortOrder === 'name') {
+      const sorted = [...cards].sort((a, b) => {
+        const na = a.full_name || a.english_name || a.company_name || '';
+        const nb = b.full_name || b.english_name || b.company_name || '';
+        return na.localeCompare(nb, 'zh-Hant');
+      });
+      return sorted.length > 0 ? [['依姓名排序', sorted] as [string, CardRecord[]]] : [];
+    }
+    if (sortOrder === 'company') {
+      const sorted = [...cards].sort((a, b) => {
+        const ca = a.company_name || a.company?.official_name || '未填寫公司';
+        const cb = b.company_name || b.company?.official_name || '未填寫公司';
+        return ca.localeCompare(cb, 'zh-Hant');
+      });
+      return sorted.length > 0 ? [['依公司名稱排序', sorted] as [string, CardRecord[]]] : [];
+    }
     const groups = new Map<string, CardRecord[]>();
     const sorted = [...cards].sort((a, b) => b.created_at.localeCompare(a.created_at));
     for (const card of sorted) {
@@ -97,7 +118,7 @@ export function CardFolderList({
       groups.set(dateKey, list);
     }
     return Array.from(groups.entries());
-  }, [cards]);
+  }, [cards, sortOrder]);
 
   const activeGroupLabel = useMemo(() => {
     if (filters.starred) return '重點星標';
@@ -334,10 +355,20 @@ export function CardFolderList({
                   const isSelected = card.id === selectedId;
                   const isChecked = selectedIds.includes(card.id);
                   const displayName = card.full_name || card.english_name || '未命名聯絡人';
-                  const fullDisplay =
-                    card.full_name && card.english_name
-                      ? `${card.full_name} ${card.english_name}`
-                      : displayName;
+                  const companyLabel =
+                    card.company_name || card.company?.official_name || '未填寫公司';
+                  const personDisplay =
+                    displayOrder === 'en_first'
+                      ? card.english_name && card.full_name
+                        ? `${card.english_name} ${card.full_name}`
+                        : card.english_name || card.full_name || '未命名聯絡人'
+                      : card.full_name && card.english_name
+                        ? `${card.full_name} ${card.english_name}`
+                        : displayName;
+                  const primaryLine =
+                    displayOrder === 'company_first' ? companyLabel : personDisplay;
+                  const tertiaryLine =
+                    displayOrder === 'company_first' ? personDisplay : companyLabel;
 
                   return (
                     <div
@@ -393,11 +424,11 @@ export function CardFolderList({
                         )}
                       </div>
 
-                      {/* 中間：姓名 / 職稱 / 公司 */}
+                      {/* 中間：姓名 / 職稱 / 公司（依顯示順序偏好動態呈現） */}
                       <div className="min-w-0 flex-1 py-0.5">
                         <div className="flex items-center gap-1.5">
                           <span className="truncate text-[15px] font-bold text-slate-900 dark:text-[#F5F5F7]">
-                            {fullDisplay}
+                            {primaryLine}
                           </span>
                           {card.is_starred && (
                             <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
@@ -411,7 +442,7 @@ export function CardFolderList({
                         </p>
 
                         <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-[#71717A]">
-                          {card.company_name || card.company?.official_name || '未填寫公司'}
+                          {tertiaryLine}
                         </p>
                       </div>
 

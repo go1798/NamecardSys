@@ -29,6 +29,8 @@ const envSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   ACCESS_PASSCODE: z.string().optional().default(''),
+  INVITE_CODE: z.string().optional().default('VIP2026'),
+  JWT_SECRET: z.string().optional().default(''),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

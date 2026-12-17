@@ -270,15 +270,26 @@ export class GeminiVisionService {
    */
   public async extractNamecard(
     frontImage: VisionImageInput,
-    backImage?: VisionImageInput | null
+    backImage?: VisionImageInput | null,
+    languageHint?: string
   ): Promise<ExtractedCardData> {
     const ai = this.getClient();
 
+    const langInstruction =
+      languageHint === 'en'
+        ? '（使用者偏好英文辨識：請確保英文姓名、英文職稱與英文公司名稱完整抽取）'
+        : languageHint === 'ja'
+          ? '（使用者偏好日文／繁中辨識：請精準保留日文漢字與假名姓名、職稱與地址）'
+          : languageHint === 'zh-TW'
+            ? '（使用者偏好繁體中文優先：中英雙語名片請將中文姓名作為 full_name）'
+            : '';
+
     const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
       {
-        text: backImage
-          ? '以下為同一張名片的「正面」與「背面」透視校正圖檔，請合併抽取結構化欄位：'
-          : '以下為名片「正面」透視校正圖檔，請抽取結構化欄位：',
+        text:
+          (backImage
+            ? '以下為同一張名片的「正面」與「背面」透視校正圖檔，請合併抽取結構化欄位：'
+            : '以下為名片「正面」透視校正圖檔，請抽取結構化欄位：') + langInstruction,
       },
       {
         inlineData: {

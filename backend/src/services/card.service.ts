@@ -48,6 +48,7 @@ interface RawCardRow {
   birthday: Date | string | null;
   birthday_year_known: boolean;
   personal_preferences: string | null;
+  synced_to_phone_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
   // Joined company columns (prefixed comp_)
@@ -176,6 +177,7 @@ function mapCardRow(
     birthday: toDateOnlyString(row.birthday),
     birthday_year_known: row.birthday_year_known !== false,
     personal_preferences: row.personal_preferences ?? null,
+    synced_to_phone_at: row.synced_to_phone_at ? toIsoString(row.synced_to_phone_at) : null,
     created_at: toIsoString(row.created_at),
     updated_at: toIsoString(row.updated_at),
     company,
@@ -396,9 +398,10 @@ export class CardService {
   }
 
   /**
-   * 去重偵測：入庫前比對相同「姓名＋公司」、相同手機號碼或相同 Email
+   * 去重偵測：入庫前比對同一用戶下相同「姓名＋公司」、相同手機號碼或相同 Email
    */
   public async findDuplicates(params: {
+    userId: string;
     fullName?: string | null;
     companyName?: string | null;
     phones?: PhoneEntry[];
@@ -417,7 +420,7 @@ export class CardService {
     }
 
     const conditions: string[] = [];
-    const values: unknown[] = [];
+    const values: unknown[] = [params.userId];
 
     if (cleanName && cleanCompany) {
       values.push(cleanName, cleanCompany);
@@ -442,7 +445,7 @@ export class CardService {
 
     if (conditions.length === 0) return [];
 
-    let whereSql = `(${conditions.join(' OR ')})`;
+    let whereSql = `user_id = $1::uuid AND (${conditions.join(' OR ')})`;
     if (params.excludeCardId) {
       values.push(params.excludeCardId);
       whereSql += ` AND id <> $${values.length}::uuid`;
@@ -489,14 +492,21 @@ export class CardService {
   }
 
   /**
-   * 多維度 pg_trgm 模糊搜尋與篩選（姓名、英文名、公司名稱、統一編號、代表人、認識場合、原始 OCR 全文）
+   * 多維度 pg_trgm 模糊搜尋與篩選（嚴格依 user_id 隔離）
    */
-  public async listCards(filters: ListCardsQuery): Promise<{
+  public async listCards(
+    userId: string,
+    filters: ListCardsQuery & { unsynced_only?: boolean }
+  ): Promise<{
     items: CardRecord[];
     total: number;
   }> {
-    const whereClauses: string[] = [];
-    const values: unknown[] = [];
+    const whereClauses: string[] = ['c.user_id = $1::uuid'];
+    const values: unknown[] = [userId];
+
+    if (filters.unsynced_only) {
+      whereClauses.push(`c.synced_to_phone_at IS NULL`);
+    }
 
     if (filters.starred !== undefined) {
       values.push(filters.starred);
@@ -573,8 +583,11 @@ export class CardService {
     };
   }
 
-  public async getCardById(id: string): Promise<CardRecord | null> {
-    const res = await query<RawCardRow>(`${CARD_SELECT_SQL} WHERE c.id = $1::uuid`, [id]);
+  public async getCardById(userId: string, id: string): Promise<CardRecord | null> {
+    const res = await query<RawCardRow>(
+      `${CARD_SELECT_SQL} WHERE c.id = $1::uuid AND c.user_id = $2::uuid`,
+      [id, userId]
+    );
     if (res.rows.length === 0) return null;
     const hydrated = await this.hydrateRelations(res.rows);
     return hydrated[0] ?? null;
@@ -583,7 +596,10 @@ export class CardService {
   /**
    * 交易安全建檔：將 companies upsert + cards insert + card_tags 寫入包在同一個 BEGIN/COMMIT/ROLLBACK 交易中
    */
-  public async createCard(input: CreateCardInput): Promise<{
+  public async createCard(
+    userId: string,
+    input: CreateCardInput
+  ): Promise<{
     card: CardRecord;
     duplicates: DuplicateMatch[];
   }> {
@@ -605,6 +621,7 @@ export class CardService {
     }
 
     const duplicates = await this.findDuplicates({
+      userId,
       fullName: input.full_name,
       companyName: input.company_name,
       phones: input.phones,
@@ -628,7 +645,7 @@ export class CardService {
       const cardRes = await client.query<{ id: string }>(
         `
         INSERT INTO cards (
-          company_id, referrer_id, full_name, english_name,
+          user_id, company_id, referrer_id, full_name, english_name,
           titles, department, company_name, company_tax_id,
           phones, emails, social_links, website, address,
           front_image_url, back_image_url, crop_corners,
@@ -636,17 +653,18 @@ export class CardService {
           raw_ocr_text, ai_confidence, is_starred, needs_review,
           birthday, birthday_year_known, personal_preferences
         ) VALUES (
-          $1, $2, $3, $4,
-          $5::jsonb, $6, $7, $8,
-          $9::jsonb, $10::jsonb, $11::jsonb, $12, $13,
-          $14, $15, $16::jsonb,
-          $17, $18, $19::jsonb,
-          $20, $21, $22, $23,
-          $24::date, $25, $26
+          $1::uuid, $2, $3, $4, $5,
+          $6::jsonb, $7, $8, $9,
+          $10::jsonb, $11::jsonb, $12::jsonb, $13, $14,
+          $15, $16, $17::jsonb,
+          $18, $19, $20::jsonb,
+          $21, $22, $23, $24,
+          $25::date, $26, $27
         )
         RETURNING id
         `,
         [
+          userId,
           companyId,
           input.referrer_id ?? null,
           input.full_name ?? null,
@@ -690,7 +708,7 @@ export class CardService {
       return newCardId;
     });
 
-    const card = await this.getCardById(cardId);
+    const card = await this.getCardById(userId, cardId);
     if (!card) {
       throw new Error('名片建檔後讀取失敗');
     }
@@ -701,8 +719,12 @@ export class CardService {
   /**
    * 交易安全更新名片欄位與標籤（若更新 selected_company 則一併 upsert companies）
    */
-  public async updateCard(id: string, input: UpdateCardInput): Promise<CardRecord | null> {
-    const existing = await this.getCardById(id);
+  public async updateCard(
+    userId: string,
+    id: string,
+    input: UpdateCardInput
+  ): Promise<CardRecord | null> {
+    const existing = await this.getCardById(userId, id);
     if (!existing) return null;
 
     await withTransaction(async (client) => {
@@ -758,9 +780,9 @@ export class CardService {
       }
 
       if (fields.length > 0) {
-        values.push(id);
+        values.push(id, userId);
         await client.query(
-          `UPDATE cards SET ${fields.join(', ')} WHERE id = $${values.length}::uuid`,
+          `UPDATE cards SET ${fields.join(', ')} WHERE id = $${values.length - 1}::uuid AND user_id = $${values.length}::uuid`,
           values
         );
       }
@@ -776,17 +798,18 @@ export class CardService {
       }
     });
 
-    return this.getCardById(id);
+    return this.getCardById(userId, id);
   }
 
   /**
    * 人工切換同名行號／候選商工公司（交易安全更新 companies 與 cards）
    */
   public async selectCandidateCompany(
+    userId: string,
     cardId: string,
     candidate: CandidateCompany
   ): Promise<CardRecord | null> {
-    const existing = await this.getCardById(cardId);
+    const existing = await this.getCardById(userId, cardId);
     if (!existing) return null;
 
     await withTransaction(async (client) => {
@@ -797,20 +820,20 @@ export class CardService {
         SET company_id = $1::uuid,
             company_tax_id = COALESCE($2, company_tax_id),
             needs_review = FALSE
-        WHERE id = $3::uuid
+        WHERE id = $3::uuid AND user_id = $4::uuid
         `,
-        [companyId, candidate.tax_id, cardId]
+        [companyId, candidate.tax_id, cardId, userId]
       );
     });
 
-    return this.getCardById(cardId);
+    return this.getCardById(userId, cardId);
   }
 
   /**
    * 重新同步該名片的台灣經濟部商工登記情報
    */
-  public async resyncCompany(cardId: string): Promise<CardRecord | null> {
-    const existing = await this.getCardById(cardId);
+  public async resyncCompany(userId: string, cardId: string): Promise<CardRecord | null> {
+    const existing = await this.getCardById(userId, cardId);
     if (!existing) return null;
 
     const moea = await moeaGcisService.enrich({
@@ -831,24 +854,42 @@ export class CardService {
         SET company_id = $1,
             company_tax_id = COALESCE($2, company_tax_id),
             candidate_companies = $3::jsonb
-        WHERE id = $4::uuid
+        WHERE id = $4::uuid AND user_id = $5::uuid
         `,
-        [companyId, moea.selected?.tax_id ?? null, JSON.stringify(moea.candidates), cardId]
+        [companyId, moea.selected?.tax_id ?? null, JSON.stringify(moea.candidates), cardId, userId]
       );
     });
 
-    return this.getCardById(cardId);
+    return this.getCardById(userId, cardId);
   }
 
-  public async deleteCard(id: string): Promise<boolean> {
-    const res = await query(`DELETE FROM cards WHERE id = $1::uuid`, [id]);
+  public async deleteCard(userId: string, id: string): Promise<boolean> {
+    const res = await query(`DELETE FROM cards WHERE id = $1::uuid AND user_id = $2::uuid`, [
+      id,
+      userId,
+    ]);
     return (res.rowCount ?? 0) > 0;
+  }
+
+  public async markCardsSyncedToPhone(userId: string, cardIds?: string[]): Promise<number> {
+    const res =
+      cardIds && cardIds.length > 0
+        ? await query(
+            `UPDATE cards SET synced_to_phone_at = NOW() WHERE user_id = $1::uuid AND id = ANY($2::uuid[])`,
+            [userId, cardIds]
+          )
+        : await query(
+            `UPDATE cards SET synced_to_phone_at = NOW() WHERE user_id = $1::uuid AND synced_to_phone_at IS NULL`,
+            [userId]
+          );
+    return res.rowCount ?? 0;
   }
 
   /**
    * 批次交易安全匯入（供 .vcf 舊名片搬家使用）
    */
   public async importCardsBatch(
+    userId: string,
     cardsToImport: CreateCardInput[],
     tagIds: string[] = []
   ): Promise<{ imported: number; skipped: number }> {
@@ -864,19 +905,20 @@ export class CardService {
         const inserted = await client.query<{ id: string }>(
           `
           INSERT INTO cards (
-            full_name, english_name, titles, department,
+            user_id, full_name, english_name, titles, department,
             company_name, company_tax_id, phones, emails,
             social_links, website, address, met_at,
             raw_ocr_text, birthday, birthday_year_known, personal_preferences
           ) VALUES (
-            $1, $2, $3::jsonb, $4,
-            $5, $6, $7::jsonb, $8::jsonb,
-            $9::jsonb, $10, $11, $12,
-            $13, $14::date, $15, $16
+            $1::uuid, $2, $3, $4::jsonb, $5,
+            $6, $7, $8::jsonb, $9::jsonb,
+            $10::jsonb, $11, $12, $13,
+            $14, $15::date, $16, $17
           )
           RETURNING id
           `,
           [
+            userId,
             item.full_name ?? null,
             item.english_name ?? null,
             JSON.stringify(item.titles ?? []),
@@ -951,9 +993,9 @@ export class CardService {
     return (res.rowCount ?? 0) > 0;
   }
 
-  // --- 標籤系統 (tags & card_tags) ---
+  // --- 標籤系統 (tags & card_tags，依用戶隔離) ---
 
-  public async listTags(): Promise<TagRecord[]> {
+  public async listTags(userId: string): Promise<TagRecord[]> {
     const res = await query<{
       id: string;
       name: string;
@@ -966,9 +1008,11 @@ export class CardService {
       SELECT t.*, COUNT(ct.card_id)::text AS card_count
       FROM tags t
       LEFT JOIN card_tags ct ON t.id = ct.tag_id
+      WHERE t.user_id = $1::uuid
       GROUP BY t.id
       ORDER BY t.name ASC
-      `
+      `,
+      [userId]
     );
 
     return res.rows.map((r) => ({
@@ -981,7 +1025,7 @@ export class CardService {
     }));
   }
 
-  public async createTag(input: CreateTagInput): Promise<TagRecord> {
+  public async createTag(userId: string, input: CreateTagInput): Promise<TagRecord> {
     const res = await query<{
       id: string;
       name: string;
@@ -990,11 +1034,11 @@ export class CardService {
       updated_at: Date | string;
     }>(
       `
-      INSERT INTO tags (name, color)
-      VALUES ($1, $2)
+      INSERT INTO tags (user_id, name, color)
+      VALUES ($1::uuid, $2, $3)
       RETURNING *
       `,
-      [input.name, input.color]
+      [userId, input.name, input.color]
     );
 
     const row = res.rows[0];
@@ -1008,8 +1052,11 @@ export class CardService {
     };
   }
 
-  public async deleteTag(id: string): Promise<boolean> {
-    const res = await query(`DELETE FROM tags WHERE id = $1::uuid`, [id]);
+  public async deleteTag(userId: string, id: string): Promise<boolean> {
+    const res = await query(`DELETE FROM tags WHERE id = $1::uuid AND user_id = $2::uuid`, [
+      id,
+      userId,
+    ]);
     return (res.rowCount ?? 0) > 0;
   }
 }

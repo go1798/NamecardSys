@@ -10,11 +10,12 @@ import { profileService, profileToVCard } from '../services/profile.service.js';
 export const profilesRouter = Router();
 export const publicProfilesRouter = Router();
 
-// --- 私有管理路由（受密碼鎖保護） ---
+// --- 私有管理路由（嚴格依登入用戶隔離） ---
 profilesRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    const items = await profileService.listProfiles();
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const items = await profileService.listProfiles(userId);
     res.json({ items });
   })
 );
@@ -22,8 +23,9 @@ profilesRouter.get(
 profilesRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const payload = createProfileSchema.parse(req.body);
-    const created = await profileService.createProfile(payload);
+    const created = await profileService.createProfile(userId, payload);
     res.status(201).json(created);
   })
 );
@@ -31,9 +33,10 @@ profilesRouter.post(
 profilesRouter.patch(
   '/:id',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
     const payload = updateProfileSchema.parse(req.body);
-    const updated = await profileService.updateProfile(id, payload);
+    const updated = await profileService.updateProfile(userId, id, payload);
     if (!updated) throw new HttpError(404, '找不到指定的個人數位名片');
     res.json(updated);
   })
@@ -42,14 +45,15 @@ profilesRouter.patch(
 profilesRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const deleted = await profileService.deleteProfile(id);
+    const deleted = await profileService.deleteProfile(userId, id);
     if (!deleted) throw new HttpError(404, '找不到指定的個人數位名片');
     res.status(204).send();
   })
 );
 
-// --- 公開唯讀路由（免密碼，供收到連結的客戶檢視與下載 .vcf） ---
+// --- 公開唯讀路由（免登入，供收到連結的客戶檢視與下載 .vcf） ---
 publicProfilesRouter.get(
   '/:slug',
   asyncHandler(async (req, res) => {

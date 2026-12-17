@@ -1,3 +1,20 @@
+export type UserRole = 'admin' | 'member';
+
+export interface UserSummary {
+  id: string;
+  email: string;
+  display_name: string;
+  role: UserRole;
+  is_active: boolean;
+  monthly_scan_quota: number;
+  ai_scan_count: number;
+  ai_scan_month: string;
+  webhook_url: string | null;
+  last_login_at: string | null;
+  created_at: string;
+  card_count?: number;
+}
+
 export type PhoneType = 'mobile' | 'office' | 'fax' | 'other';
 
 export interface PhoneEntry {
@@ -186,6 +203,7 @@ export interface CardRecord {
   birthday: string | null;
   birthday_year_known: boolean;
   personal_preferences: string | null;
+  synced_to_phone_at: string | null;
   created_at: string;
   updated_at: string;
   // Hydrated relations

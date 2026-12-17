@@ -13,6 +13,9 @@ import {
 import { cardToVCard, escapeVCardValue } from '../services/vcard.service.js';
 import { generateExcelBackup } from '../services/excel.service.js';
 import { parseVcfToCards } from '../services/vcfImport.service.js';
+import { hashPassword, verifyPasswordHash } from '../services/user.service.js';
+import { issueUserToken, parseUserToken } from '../middleware/auth.js';
+import { generateCsvByFormat } from '../services/syncExport.service.js';
 import type { CandidateCompany, CardRecord } from '../types/index.js';
 
 describe('Gemini Vision Normalization & Anti-Hallucination', () => {
@@ -169,6 +172,7 @@ describe('vCard 3.0 & ExcelJS Export', () => {
     birthday: '1986-08-15',
     birthday_year_known: true,
     personal_preferences: '偏好烏龍茶，不喝酒',
+    synced_to_phone_at: null,
     created_at: '2026-06-04T08:00:00.000Z',
     updated_at: '2026-06-04T08:00:00.000Z',
     company: {
@@ -282,5 +286,42 @@ describe('vCard 3.0 & ExcelJS Export', () => {
     assert.equal(parsed[0].birthday, '2000-08-15');
     assert.equal(parsed[0].birthday_year_known, false);
     assert.equal(parsed[0].social_links.line, 'amy_tw');
+  });
+
+  it('generates Google, Outlook, and CRM UTF-8 BOM CSV exports with proper escaping', () => {
+    const googleCsv = generateCsvByFormat('google', [sampleCard]);
+    assert.ok(googleCsv.startsWith('\uFEFFName,Given Name,'));
+    assert.ok(googleCsv.includes('林志明 Jason Lin'));
+    assert.ok(googleCsv.includes('* myContacts ::: 技術夥伴'));
+    assert.ok(googleCsv.includes('"臺北市信義區松仁路100號, 18樓; A室"'));
+
+    const outlookCsv = generateCsvByFormat('outlook', [sampleCard]);
+    assert.ok(outlookCsv.startsWith('\uFEFFFirst Name,Last Name,Company,'));
+    assert.ok(outlookCsv.includes('志明,林,雲端智匯科技股份有限公司'));
+
+    const crmCsv = generateCsvByFormat('crm', [sampleCard]);
+    assert.ok(crmCsv.startsWith('\uFEFFFull Name,English Name,Company,Tax ID,'));
+    assert.ok(crmCsv.includes('24536806'));
+    assert.ok(crmCsv.includes('85000000'));
+  });
+});
+
+describe('Multi-User Auth (scrypt & HMAC-SHA256 tokens)', () => {
+  it('hashes and verifies passwords with scrypt timing-safe comparison', () => {
+    const hash = hashPassword('MySecurePass123!');
+    assert.ok(hash.startsWith('scrypt:'));
+    assert.equal(verifyPasswordHash('MySecurePass123!', hash), true);
+    assert.equal(verifyPasswordHash('WrongPass', hash), false);
+  });
+
+  it('issues and validates v3 user tokens and rejects tampered tokens', () => {
+    const token = issueUserToken('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin');
+    const parsed = parseUserToken(token);
+    assert.ok(parsed);
+    assert.equal(parsed?.userId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    assert.equal(parsed?.role, 'admin');
+
+    const tampered = token.slice(0, -2) + (token.endsWith('aa') ? 'bb' : 'aa');
+    assert.equal(parseUserToken(tampered), null);
   });
 });
