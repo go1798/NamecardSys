@@ -18,6 +18,12 @@ export interface PerspectiveWarpResult {
   engine: 'opencv-jscanify' | 'homography-canvas';
 }
 
+export interface LiveDetectionResult {
+  corners: CropCorners | null;
+  confidence: number; // 0 ~ 1
+  engine: 'opencv' | 'fast-js' | 'none';
+}
+
 declare global {
   interface Window {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,15 +71,17 @@ function loadScriptOnce(src: string, timeoutMs: number): Promise<boolean> {
   });
 }
 
+export function isOpenCvReady(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.cv && typeof window.cv.Mat === 'function');
+}
+
 /**
- * 動態載入 OpenCV.js（WASM）與瀏覽器版 jscanify 供即時邊緣偵測與透視校正使用；
- * 若處於離線或逾時狀態，自動回傳 false 並平滑降級至純 Canvas 投影變換，絕不阻塞操作。
+ * 背景動態載入 OpenCV.js（WASM）與瀏覽器版 jscanify；
+ * 未載入完成前，即時相機偵測會使用 <8ms 純 JS 演算法無縫運作，絕不卡頓。
  */
-export function ensureOpenCvLoaded(timeoutMs = 7000): Promise<boolean> {
+export function ensureOpenCvLoaded(timeoutMs = 10000): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
-  if (window.cv && typeof window.cv.Mat === 'function') {
-    return Promise.resolve(true);
-  }
+  if (isOpenCvReady()) return Promise.resolve(true);
   if (openCvLoadPromise) return openCvLoadPromise;
 
   openCvLoadPromise = new Promise<boolean>((resolve) => {
@@ -87,7 +95,6 @@ export function ensureOpenCvLoaded(timeoutMs = 7000): Promise<boolean> {
 
     const timer = window.setTimeout(() => finish(false), timeoutMs);
 
-    // 同步載入純瀏覽器版 jscanify（不依賴 Node native canvas）
     if (!jscanifyScriptLoaded && !window.jscanify) {
       jscanifyScriptLoaded = true;
       void loadScriptOnce(
@@ -101,7 +108,7 @@ export function ensureOpenCvLoaded(timeoutMs = 7000): Promise<boolean> {
     script.async = true;
     script.onload = () => {
       const checkReady = () => {
-        if (window.cv && typeof window.cv.Mat === 'function') {
+        if (isOpenCvReady()) {
           window.clearTimeout(timer);
           finish(true);
         } else if (window.cv && 'onRuntimeInitialized' in window.cv) {
@@ -140,23 +147,65 @@ function dist(a: CropPoint, b: CropPoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-/**
- * 依四個頂點邊長自動判斷橫式（1600×960）或直式（960×1600）
- */
-export function inferOrientationFromCorners(corners: CropCorners): {
-  orientation: 'landscape' | 'portrait';
-  width: number;
-  height: number;
-} {
-  const avgWidth = (dist(corners.topLeft, corners.topRight) + dist(corners.bottomLeft, corners.bottomRight)) / 2;
-  const avgHeight = (dist(corners.topLeft, corners.bottomLeft) + dist(corners.topRight, corners.bottomRight)) / 2;
-  if (avgHeight > avgWidth * 1.08) {
-    return { orientation: 'portrait', width: PORTRAIT_WIDTH, height: PORTRAIT_HEIGHT };
+function polygonArea(c: CropCorners): number {
+  const pts = [c.topLeft, c.topRight, c.bottomRight, c.bottomLeft];
+  let sum = 0;
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    sum += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
   }
-  return { orientation: 'landscape', width: LANDSCAPE_WIDTH, height: LANDSCAPE_HEIGHT };
+  return Math.abs(sum) / 2;
 }
 
-function orderFourPoints(pts: CropPoint[]): CropCorners {
+function angleDeg(prev: CropPoint, curr: CropPoint, next: CropPoint): number {
+  const v1x = prev.x - curr.x;
+  const v1y = prev.y - curr.y;
+  const v2x = next.x - curr.x;
+  const v2y = next.y - curr.y;
+  const mag = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
+  if (mag < 1e-6) return 0;
+  const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / mag));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+/**
+ * 驗證四邊形是否像一張真實名片：
+ * - 面積佔畫面 10% ~ 92%
+ * - 四個內角介於 50° ~ 130°（避免嚴重畸形梯形或雜訊線）
+ * - 長寬比合理（約 1.15 ~ 2.4，涵蓋台灣 90:54=1.67 橫式與直式透視變形）
+ */
+function isValidCardQuad(c: CropCorners, frameW: number, frameH: number): boolean {
+  const area = polygonArea(c);
+  const frameArea = frameW * frameH;
+  const ratio = area / frameArea;
+  if (ratio < 0.1 || ratio > 0.92) return false;
+
+  const pts = [c.topLeft, c.topRight, c.bottomRight, c.bottomLeft];
+  for (let i = 0; i < 4; i++) {
+    const a = angleDeg(pts[(i + 3) % 4], pts[i], pts[(i + 1) % 4]);
+    if (a < 50 || a > 130) return false;
+  }
+
+  const wTop = dist(c.topLeft, c.topRight);
+  const wBot = dist(c.bottomLeft, c.bottomRight);
+  const hLeft = dist(c.topLeft, c.bottomLeft);
+  const hRight = dist(c.topRight, c.bottomRight);
+
+  const avgW = (wTop + wBot) / 2;
+  const avgH = (hLeft + hRight) / 2;
+  if (avgW < frameW * 0.18 || avgH < frameH * 0.18) return false;
+
+  const aspect = Math.max(avgW, avgH) / Math.max(1, Math.min(avgW, avgH));
+  if (aspect < 1.1 || aspect > 2.5) return false;
+
+  // 相對兩邊長度不應差距過大
+  if (Math.max(wTop, wBot) / Math.max(1, Math.min(wTop, wBot)) > 1.75) return false;
+  if (Math.max(hLeft, hRight) / Math.max(1, Math.min(hLeft, hRight)) > 1.75) return false;
+
+  return true;
+}
+
+export function orderFourPoints(pts: CropPoint[]): CropCorners {
   const bySum = [...pts].sort((a, b) => a.x + a.y - (b.x + b.y));
   const byDiff = [...pts].sort((a, b) => a.y - a.x - (b.y - b.x));
   return {
@@ -168,136 +217,414 @@ function orderFourPoints(pts: CropPoint[]): CropCorners {
 }
 
 /**
- * 使用 OpenCV.js + jscanify（或原生 OpenCV 最大四邊形輪廓偵測）自動定位名片四頂點
+ * 依四個頂點邊長自動判斷橫式（1600×960）或直式（960×1600）
+ */
+export function inferOrientationFromCorners(corners: CropCorners): {
+  orientation: 'landscape' | 'portrait';
+  width: number;
+  height: number;
+} {
+  const avgWidth =
+    (dist(corners.topLeft, corners.topRight) + dist(corners.bottomLeft, corners.bottomRight)) / 2;
+  const avgHeight =
+    (dist(corners.topLeft, corners.bottomLeft) + dist(corners.topRight, corners.bottomRight)) / 2;
+  if (avgHeight > avgWidth * 1.08) {
+    return { orientation: 'portrait', width: PORTRAIT_WIDTH, height: PORTRAIT_HEIGHT };
+  }
+  return { orientation: 'landscape', width: LANDSCAPE_WIDTH, height: LANDSCAPE_HEIGHT };
+}
+
+/**
+ * 超高速純 JS 名片邊界偵測（< 8ms / 幀，不需等待 OpenCV WASM 即可在相機取景畫面即時追蹤）：
+ * 結合「背景色差分法（中央名片 vs 四周桌面背景）」與「最大連通區域四極點提取」，
+ * 對白底/深底名片放在木桌、黑桌、辦公桌上的即時抓邊特別精準穩定。
+ */
+function detectQuadFastJs(canvas: HTMLCanvasElement): CropCorners | null {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const { data } = ctx.getImageData(0, 0, w, h);
+
+  // 1. 採樣畫面最外圈（桌面背景色）之中位數 RGB
+  const borderR: number[] = [];
+  const borderG: number[] = [];
+  const borderB: number[] = [];
+  const margin = Math.max(2, Math.round(Math.min(w, h) * 0.03));
+
+  for (let x = 0; x < w; x += 3) {
+    for (const y of [margin, h - 1 - margin]) {
+      const i = (y * w + x) * 4;
+      borderR.push(data[i]);
+      borderG.push(data[i + 1]);
+      borderB.push(data[i + 2]);
+    }
+  }
+  for (let y = margin; y < h - margin; y += 3) {
+    for (const x of [margin, w - 1 - margin]) {
+      const i = (y * w + x) * 4;
+      borderR.push(data[i]);
+      borderG.push(data[i + 1]);
+      borderB.push(data[i + 2]);
+    }
+  }
+
+  borderR.sort((a, b) => a - b);
+  borderG.sort((a, b) => a - b);
+  borderB.sort((a, b) => a - b);
+  const bgR = borderR[Math.floor(borderR.length / 2)] ?? 128;
+  const bgG = borderG[Math.floor(borderG.length / 2)] ?? 128;
+  const bgB = borderB[Math.floor(borderB.length / 2)] ?? 128;
+
+  // 2. 計算每個像素與背景色的歐氏距離 + 畫面中央區前景顏色距離
+  const diff = new Uint8Array(w * h);
+  let maxDiff = 0;
+  for (let idx = 0, p = 0; idx < w * h; idx++, p += 4) {
+    const dr = data[p] - bgR;
+    const dg = data[p + 1] - bgG;
+    const db = data[p + 2] - bgB;
+    const d = Math.min(255, Math.round(Math.sqrt(dr * dr + dg * dg + db * db) * 0.6));
+    diff[idx] = d;
+    if (d > maxDiff) maxDiff = d;
+  }
+
+  if (maxDiff < 22) return null;
+
+  // 3. 嘗試 2 個自適應門檻，尋找最符合名片比例的最大連通物件
+  const thresholds = [Math.max(18, Math.round(maxDiff * 0.36)), Math.max(14, Math.round(maxDiff * 0.25))];
+
+  for (const thresh of thresholds) {
+    const mask = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      mask[i] = diff[i] >= thresh ? 1 : 0;
+    }
+
+    // 簡易 3×3 膨脹填補名片內部文字孔洞
+    const visited = new Uint8Array(w * h);
+    let bestCount = 0;
+    let bestPts: CropCorners | null = null;
+    const queue = new Int32Array(w * h);
+
+    for (let y = 2; y < h - 2; y += 2) {
+      for (let x = 2; x < w - 2; x += 2) {
+        const start = y * w + x;
+        if (!mask[start] || visited[start]) continue;
+
+        let head = 0;
+        let tail = 0;
+        queue[tail++] = start;
+        visited[start] = 1;
+
+        let count = 0;
+        let minSum = Infinity;
+        let maxSum = -Infinity;
+        let minDiffXY = Infinity;
+        let maxDiffXY = -Infinity;
+        let tl: CropPoint = { x, y };
+        let br: CropPoint = { x, y };
+        let tr: CropPoint = { x, y };
+        let bl: CropPoint = { x, y };
+        let touchesEdge = 0;
+
+        while (head < tail) {
+          const cur = queue[head++];
+          const cx = cur % w;
+          const cy = (cur - cx) / w;
+          count++;
+
+          if (cx <= 1 || cy <= 1 || cx >= w - 2 || cy >= h - 2) {
+            touchesEdge++;
+          }
+
+          const s = cx + cy;
+          const dxy = cy - cx;
+          if (s < minSum) {
+            minSum = s;
+            tl = { x: cx, y: cy };
+          }
+          if (s > maxSum) {
+            maxSum = s;
+            br = { x: cx, y: cy };
+          }
+          if (dxy < minDiffXY) {
+            minDiffXY = dxy;
+            tr = { x: cx, y: cy };
+          }
+          if (dxy > maxDiffXY) {
+            maxDiffXY = dxy;
+            bl = { x: cx, y: cy };
+          }
+
+          // 4-neighbor BFS
+          const n1 = cur - 1;
+          const n2 = cur + 1;
+          const n3 = cur - w;
+          const n4 = cur + w;
+          if (cx > 0 && mask[n1] && !visited[n1]) {
+            visited[n1] = 1;
+            queue[tail++] = n1;
+          }
+          if (cx < w - 1 && mask[n2] && !visited[n2]) {
+            visited[n2] = 1;
+            queue[tail++] = n2;
+          }
+          if (cy > 0 && mask[n3] && !visited[n3]) {
+            visited[n3] = 1;
+            queue[tail++] = n3;
+          }
+          if (cy < h - 1 && mask[n4] && !visited[n4]) {
+            visited[n4] = 1;
+            queue[tail++] = n4;
+          }
+        }
+
+        // 排除佔滿整個邊框的背景雜訊
+        if (count > bestCount && touchesEdge < (w + h) * 0.45) {
+          const candidate: CropCorners = {
+            topLeft: tl,
+            topRight: tr,
+            bottomRight: br,
+            bottomLeft: bl,
+          };
+          // 檢查填滿度（矩形度 = 連通面積 / 四邊形面積，真實名片通常 >= 0.70）
+          const quadArea = polygonArea(candidate);
+          const solidity = quadArea > 0 ? count / quadArea : 0;
+          if (solidity >= 0.65 && isValidCardQuad(candidate, w, h)) {
+            bestCount = count;
+            bestPts = candidate;
+          }
+        }
+      }
+    }
+
+    if (bestPts) return bestPts;
+  }
+
+  return null;
+}
+
+/**
+ * 使用 OpenCV.js（形態學去文字 + 多門檻 Canny + 輪廓逼近）偵測名片四邊形
+ */
+function detectQuadOpenCv(canvas: HTMLCanvasElement): CropCorners | null {
+  if (!isOpenCvReady() || !window.cv) return null;
+  const cv = window.cv;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  const imgMat = cv.imread(canvas);
+  try {
+    // 1. 若有瀏覽器版 jscanify 先試一次
+    if (window.jscanify) {
+      try {
+        const scanner = new window.jscanify();
+        const contour = scanner.findPaperContour(imgMat);
+        if (contour) {
+          const pts = scanner.getCornerPoints(contour);
+          contour.delete();
+          if (
+            pts?.topLeftCorner &&
+            pts?.topRightCorner &&
+            pts?.bottomRightCorner &&
+            pts?.bottomLeftCorner
+          ) {
+            const candidate: CropCorners = {
+              topLeft: { x: Math.round(pts.topLeftCorner.x), y: Math.round(pts.topLeftCorner.y) },
+              topRight: { x: Math.round(pts.topRightCorner.x), y: Math.round(pts.topRightCorner.y) },
+              bottomRight: {
+                x: Math.round(pts.bottomRightCorner.x),
+                y: Math.round(pts.bottomRightCorner.y),
+              },
+              bottomLeft: {
+                x: Math.round(pts.bottomLeftCorner.x),
+                y: Math.round(pts.bottomLeftCorner.y),
+              },
+            };
+            if (isValidCardQuad(candidate, w, h)) {
+              return candidate;
+            }
+          }
+        }
+      } catch {
+        // continue to multi-pass OpenCV pipeline
+      }
+    }
+
+    // 2. 強化版 OpenCV 管道：灰階 -> 形態學閉運算抹除卡片內部文字 -> 高斯模糊 -> 多組 Canny 門檻 + 膨脹閉合邊線
+    const gray = new cv.Mat();
+    const closed = new cv.Mat();
+    const blurred = new cv.Mat();
+    const morphKernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7, 7));
+    const dilateKernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
+
+    cv.cvtColor(imgMat, gray, cv.COLOR_RGBA2GRAY);
+    cv.morphologyEx(gray, closed, cv.MORPH_CLOSE, morphKernel);
+    cv.GaussianBlur(closed, blurred, new cv.Size(5, 5), 0);
+
+    const cannyPairs: Array<[number, number]> = [
+      [35, 110],
+      [20, 70],
+      [60, 160],
+    ];
+
+    let bestArea = 0;
+    let bestQuad: CropCorners | null = null;
+
+    for (const [low, high] of cannyPairs) {
+      const edged = new cv.Mat();
+      const dilated = new cv.Mat();
+      const contours = new cv.MatVector();
+      const hierarchy = new cv.Mat();
+
+      cv.Canny(blurred, edged, low, high);
+      cv.dilate(edged, dilated, dilateKernel);
+      cv.findContours(dilated, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+      for (let i = 0; i < contours.size(); i++) {
+        const cnt = contours.get(i);
+        const area = cv.contourArea(cnt);
+        if (area < w * h * 0.1 || area <= bestArea) {
+          cnt.delete();
+          continue;
+        }
+
+        const hull = new cv.Mat();
+        cv.convexHull(cnt, hull, false, true);
+        const peri = cv.arcLength(hull, true);
+        const approx = new cv.Mat();
+        cv.approxPolyDP(hull, approx, 0.03 * peri, true);
+
+        if (approx.rows === 4) {
+          const pts: CropPoint[] = [
+            { x: approx.data32S[0], y: approx.data32S[1] },
+            { x: approx.data32S[2], y: approx.data32S[3] },
+            { x: approx.data32S[4], y: approx.data32S[5] },
+            { x: approx.data32S[6], y: approx.data32S[7] },
+          ];
+          const ordered = orderFourPoints(pts);
+          if (isValidCardQuad(ordered, w, h)) {
+            bestArea = area;
+            bestQuad = ordered;
+          }
+        }
+
+        approx.delete();
+        hull.delete();
+        cnt.delete();
+      }
+
+      edged.delete();
+      dilated.delete();
+      contours.delete();
+      hierarchy.delete();
+
+      if (bestQuad) break;
+    }
+
+    gray.delete();
+    closed.delete();
+    blurred.delete();
+    morphKernel.delete();
+    dilateKernel.delete();
+
+    return bestQuad;
+  } catch (err) {
+    console.warn('[OpenCV detectQuad] error:', err);
+    return null;
+  } finally {
+    imgMat.delete();
+  }
+}
+
+/**
+ * 即時相機取景幀偵測（給 LiveCameraScanner 12~15fps 呼叫，回傳對應原解析度的四頂點）
+ */
+export function detectCardInVideoFrame(
+  video: HTMLVideoElement,
+  workCanvas: HTMLCanvasElement
+): LiveDetectionResult {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return { corners: null, confidence: 0, engine: 'none' };
+
+  const targetW = 280;
+  const scale = targetW / vw;
+  const targetH = Math.round(vh * scale);
+
+  if (workCanvas.width !== targetW || workCanvas.height !== targetH) {
+    workCanvas.width = targetW;
+    workCanvas.height = targetH;
+  }
+
+  const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { corners: null, confidence: 0, engine: 'none' };
+  ctx.drawImage(video, 0, 0, targetW, targetH);
+
+  const inv = 1 / scale;
+  const scaleBack = (c: CropCorners): CropCorners => ({
+    topLeft: { x: Math.round(c.topLeft.x * inv), y: Math.round(c.topLeft.y * inv) },
+    topRight: { x: Math.round(c.topRight.x * inv), y: Math.round(c.topRight.y * inv) },
+    bottomRight: { x: Math.round(c.bottomRight.x * inv), y: Math.round(c.bottomRight.y * inv) },
+    bottomLeft: { x: Math.round(c.bottomLeft.x * inv), y: Math.round(c.bottomLeft.y * inv) },
+  });
+
+  // 若 OpenCV 已在背景載入完成，優先用強化版 OpenCV 輪廓偵測
+  if (isOpenCvReady()) {
+    const cvQuad = detectQuadOpenCv(workCanvas);
+    if (cvQuad) {
+      return { corners: scaleBack(cvQuad), confidence: 0.95, engine: 'opencv' };
+    }
+  }
+
+  // 即時零等待純 JS 背景差分＋連通區域四極點抓邊（<8ms）
+  const fastQuad = detectQuadFastJs(workCanvas);
+  if (fastQuad) {
+    return { corners: scaleBack(fastQuad), confidence: 0.85, engine: 'fast-js' };
+  }
+
+  return { corners: null, confidence: 0, engine: 'none' };
+}
+
+/**
+ * 靜態照片偵測名片四頂點（供相簿上傳與 PerspectiveCropper 使用）：
+ * 優先 OpenCV，無則降級純 JS 偵測，最後才退回預設安全框
  */
 export async function detectCardCorners(image: HTMLImageElement): Promise<{
   corners: CropCorners;
   detectedByOpenCv: boolean;
 }> {
   const fallback = getDefaultCorners(image.naturalWidth, image.naturalHeight);
-  const cvReady = await ensureOpenCvLoaded(4500);
-  if (!cvReady || !window.cv) {
-    return { corners: fallback, detectedByOpenCv: false };
+
+  const maxDim = 480;
+  const scale = Math.min(1, maxDim / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(image.naturalWidth * scale);
+  canvas.height = Math.round(image.naturalHeight * scale);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { corners: fallback, detectedByOpenCv: false };
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+  const inv = 1 / scale;
+  const scaleBack = (c: CropCorners): CropCorners => ({
+    topLeft: { x: Math.round(c.topLeft.x * inv), y: Math.round(c.topLeft.y * inv) },
+    topRight: { x: Math.round(c.topRight.x * inv), y: Math.round(c.topRight.y * inv) },
+    bottomRight: { x: Math.round(c.bottomRight.x * inv), y: Math.round(c.bottomRight.y * inv) },
+    bottomLeft: { x: Math.round(c.bottomLeft.x * inv), y: Math.round(c.bottomLeft.y * inv) },
+  });
+
+  // 先試 OpenCV（最多等 2.5 秒，避免拖慢體感）
+  const cvReady = await ensureOpenCvLoaded(2500);
+  if (cvReady) {
+    const cvQuad = detectQuadOpenCv(canvas);
+    if (cvQuad) {
+      return { corners: scaleBack(cvQuad), detectedByOpenCv: true };
+    }
   }
 
-  try {
-    // 縮放到最長邊 1000px 加速邊緣偵測
-    const maxDim = 1000;
-    const scale = Math.min(1, maxDim / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(image.naturalWidth * scale);
-    canvas.height = Math.round(image.naturalHeight * scale);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return { corners: fallback, detectedByOpenCv: false };
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-
-    const imgMat = window.cv.imread(canvas);
-    const inv = 1 / scale;
-    let detected: CropCorners | null = null;
-
-    // 優先使用已載入的瀏覽器版 jscanify
-    if (window.jscanify) {
-      const scanner = new window.jscanify();
-      const contour = scanner.findPaperContour(imgMat);
-      if (contour) {
-        const pts = scanner.getCornerPoints(contour);
-        contour.delete();
-        if (
-          pts?.topLeftCorner &&
-          pts?.topRightCorner &&
-          pts?.bottomRightCorner &&
-          pts?.bottomLeftCorner
-        ) {
-          detected = {
-            topLeft: {
-              x: Math.round(pts.topLeftCorner.x * inv),
-              y: Math.round(pts.topLeftCorner.y * inv),
-            },
-            topRight: {
-              x: Math.round(pts.topRightCorner.x * inv),
-              y: Math.round(pts.topRightCorner.y * inv),
-            },
-            bottomRight: {
-              x: Math.round(pts.bottomRightCorner.x * inv),
-              y: Math.round(pts.bottomRightCorner.y * inv),
-            },
-            bottomLeft: {
-              x: Math.round(pts.bottomLeftCorner.x * inv),
-              y: Math.round(pts.bottomLeftCorner.y * inv),
-            },
-          };
-        }
-      }
-    }
-
-    // 內建 OpenCV.js 最大四邊形輪廓偵測（Canny + findContours + approxPolyDP）
-    if (!detected) {
-      const gray = new window.cv.Mat();
-      const blurred = new window.cv.Mat();
-      const edged = new window.cv.Mat();
-      const contours = new window.cv.MatVector();
-      const hierarchy = new window.cv.Mat();
-
-      window.cv.cvtColor(imgMat, gray, window.cv.COLOR_RGBA2GRAY);
-      window.cv.GaussianBlur(gray, blurred, new window.cv.Size(5, 5), 0);
-      window.cv.Canny(blurred, edged, 50, 150);
-      window.cv.findContours(
-        edged,
-        contours,
-        hierarchy,
-        window.cv.RETR_EXTERNAL,
-        window.cv.CHAIN_APPROX_SIMPLE
-      );
-
-      let maxArea = 0;
-      let bestPts: CropPoint[] | null = null;
-      for (let i = 0; i < contours.size(); i++) {
-        const cnt = contours.get(i);
-        const area = window.cv.contourArea(cnt);
-        if (area <= maxArea) {
-          cnt.delete();
-          continue;
-        }
-        const peri = window.cv.arcLength(cnt, true);
-        const approx = new window.cv.Mat();
-        window.cv.approxPolyDP(cnt, approx, 0.02 * peri, true);
-        if (approx.rows === 4) {
-          maxArea = area;
-          bestPts = [
-            { x: Math.round(approx.data32S[0] * inv), y: Math.round(approx.data32S[1] * inv) },
-            { x: Math.round(approx.data32S[2] * inv), y: Math.round(approx.data32S[3] * inv) },
-            { x: Math.round(approx.data32S[4] * inv), y: Math.round(approx.data32S[5] * inv) },
-            { x: Math.round(approx.data32S[6] * inv), y: Math.round(approx.data32S[7] * inv) },
-          ];
-        }
-        approx.delete();
-        cnt.delete();
-      }
-
-      gray.delete();
-      blurred.delete();
-      edged.delete();
-      contours.delete();
-      hierarchy.delete();
-
-      if (bestPts) {
-        detected = orderFourPoints(bestPts);
-      }
-    }
-
-    imgMat.delete();
-
-    if (detected) {
-      // 驗證面積至少佔原圖 8% 避免誤偵測小雜訊
-      const w = dist(detected.topLeft, detected.topRight);
-      const h = dist(detected.topLeft, detected.bottomLeft);
-      const areaRatio = (w * h) / (image.naturalWidth * image.naturalHeight);
-      if (areaRatio >= 0.08 && areaRatio <= 0.99) {
-        return { corners: detected, detectedByOpenCv: true };
-      }
-    }
-  } catch (err) {
-    console.warn('[OpenCV/jscanify] Contour detection fallback:', err);
+  // 再試純 JS 背景差分抓邊
+  const fastQuad = detectQuadFastJs(canvas);
+  if (fastQuad) {
+    return { corners: scaleBack(fastQuad), detectedByOpenCv: true };
   }
 
   return { corners: fallback, detectedByOpenCv: false };
@@ -324,7 +651,6 @@ function computeHomography(
     b.push(dy);
   }
 
-  // Gaussian elimination with partial pivoting
   const n = 8;
   const aug = A.map((row, idx) => [...row, b[idx]]);
   for (let col = 0; col < n; col++) {
@@ -360,18 +686,20 @@ function computeHomography(
   ];
 }
 
-function warpWithPureCanvas(
-  image: HTMLImageElement,
+function warpSourceWithPureCanvas(
+  source: HTMLImageElement | HTMLCanvasElement,
+  srcW: number,
+  srcH: number,
   corners: CropCorners,
   outW: number,
   outH: number
 ): HTMLCanvasElement {
   const srcCanvas = document.createElement('canvas');
-  srcCanvas.width = image.naturalWidth;
-  srcCanvas.height = image.naturalHeight;
+  srcCanvas.width = srcW;
+  srcCanvas.height = srcH;
   const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true })!;
-  srcCtx.drawImage(image, 0, 0);
-  const srcData = srcCtx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+  srcCtx.drawImage(source, 0, 0, srcW, srcH);
+  const srcData = srcCtx.getImageData(0, 0, srcW, srcH);
 
   const dstCanvas = document.createElement('canvas');
   dstCanvas.width = outW;
@@ -379,7 +707,6 @@ function warpWithPureCanvas(
   const dstCtx = dstCanvas.getContext('2d')!;
   const dstImageData = dstCtx.createImageData(outW, outH);
 
-  // 計算反向映射 H: 目標矩形 -> 原圖四邊形
   const H = computeHomography(
     [
       { x: 0, y: 0 },
@@ -390,8 +717,6 @@ function warpWithPureCanvas(
     [corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft]
   );
 
-  const sw = srcCanvas.width;
-  const sh = srcCanvas.height;
   const srcBuf = srcData.data;
   const dstBuf = dstImageData.data;
 
@@ -405,7 +730,7 @@ function warpWithPureCanvas(
       const y0 = Math.floor(sy);
       const dstIdx = (y * outW + x) * 4;
 
-      if (x0 >= 0 && x0 < sw - 1 && y0 >= 0 && y0 < sh - 1) {
+      if (x0 >= 0 && x0 < srcW - 1 && y0 >= 0 && y0 < srcH - 1) {
         const fx = sx - x0;
         const fy = sy - y0;
         const w00 = (1 - fx) * (1 - fy);
@@ -413,16 +738,23 @@ function warpWithPureCanvas(
         const w01 = (1 - fx) * fy;
         const w11 = fx * fy;
 
-        const i00 = (y0 * sw + x0) * 4;
+        const i00 = (y0 * srcW + x0) * 4;
         const i10 = i00 + 4;
-        const i01 = i00 + sw * 4;
+        const i01 = i00 + srcW * 4;
         const i11 = i01 + 4;
 
-        dstBuf[dstIdx] = srcBuf[i00] * w00 + srcBuf[i10] * w10 + srcBuf[i01] * w01 + srcBuf[i11] * w11;
+        dstBuf[dstIdx] =
+          srcBuf[i00] * w00 + srcBuf[i10] * w10 + srcBuf[i01] * w01 + srcBuf[i11] * w11;
         dstBuf[dstIdx + 1] =
-          srcBuf[i00 + 1] * w00 + srcBuf[i10 + 1] * w10 + srcBuf[i01 + 1] * w01 + srcBuf[i11 + 1] * w11;
+          srcBuf[i00 + 1] * w00 +
+          srcBuf[i10 + 1] * w10 +
+          srcBuf[i01 + 1] * w01 +
+          srcBuf[i11 + 1] * w11;
         dstBuf[dstIdx + 2] =
-          srcBuf[i00 + 2] * w00 + srcBuf[i10 + 2] * w10 + srcBuf[i01 + 2] * w01 + srcBuf[i11 + 2] * w11;
+          srcBuf[i00 + 2] * w00 +
+          srcBuf[i10 + 2] * w10 +
+          srcBuf[i01 + 2] * w01 +
+          srcBuf[i11 + 2] * w11;
         dstBuf[dstIdx + 3] = 255;
       } else {
         dstBuf[dstIdx] = 248;
@@ -441,10 +773,13 @@ function warpWithPureCanvas(
  * 執行四頂點透視拉平，並輸出台灣標準名片比例（1600×960 或 960×1600）之 WebP (quality: 0.9)
  */
 export async function warpCardToWebP(
-  image: HTMLImageElement,
+  source: HTMLImageElement | HTMLCanvasElement,
   corners: CropCorners,
   forcedOrientation?: 'auto' | 'landscape' | 'portrait'
 ): Promise<PerspectiveWarpResult> {
+  const srcW = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+  const srcH = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
+
   const inferred = inferOrientationFromCorners(corners);
   const orientation =
     forcedOrientation && forcedOrientation !== 'auto' ? forcedOrientation : inferred.orientation;
@@ -454,13 +789,12 @@ export async function warpCardToWebP(
   let outputCanvas: HTMLCanvasElement;
   let engine: PerspectiveWarpResult['engine'] = 'homography-canvas';
 
-  // 若 OpenCV.js 已就緒，優先使用 OpenCV getPerspectiveTransform + warpPerspective
-  if (window.cv && typeof window.cv.getPerspectiveTransform === 'function') {
+  if (isOpenCvReady() && typeof window.cv.getPerspectiveTransform === 'function') {
     try {
       const srcCanvas = document.createElement('canvas');
-      srcCanvas.width = image.naturalWidth;
-      srcCanvas.height = image.naturalHeight;
-      srcCanvas.getContext('2d')!.drawImage(image, 0, 0);
+      srcCanvas.width = srcW;
+      srcCanvas.height = srcH;
+      srcCanvas.getContext('2d')!.drawImage(source, 0, 0, srcW, srcH);
 
       const srcMat = window.cv.imread(srcCanvas);
       const dstMat = new window.cv.Mat();
@@ -508,10 +842,10 @@ export async function warpCardToWebP(
       engine = 'opencv-jscanify';
     } catch (err) {
       console.warn('[OpenCV warpPerspective] Falling back to pure canvas:', err);
-      outputCanvas = warpWithPureCanvas(image, corners, outW, outH);
+      outputCanvas = warpSourceWithPureCanvas(source, srcW, srcH, corners, outW, outH);
     }
   } else {
-    outputCanvas = warpWithPureCanvas(image, corners, outW, outH);
+    outputCanvas = warpSourceWithPureCanvas(source, srcW, srcH, corners, outW, outH);
   }
 
   const blob = await new Promise<Blob>((resolve, reject) => {

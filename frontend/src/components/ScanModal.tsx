@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Crop,
+  Image as ImageIcon,
   Loader2,
   Search,
   Sparkles,
@@ -18,9 +20,10 @@ import type {
   TagRecord,
 } from '../types';
 import { apiClient, type CreateCardPayload } from '../services/api';
-import type { PerspectiveWarpResult } from '../utils/opencvScanner';
+import { ensureOpenCvLoaded, type PerspectiveWarpResult } from '../utils/opencvScanner';
 import { formatCapitalInWan } from '../utils/format';
 import { PerspectiveCropper } from './PerspectiveCropper';
+import { LiveCameraScanner, type LiveCapturePayload } from './LiveCameraScanner';
 
 interface ScanModalProps {
   isOpen: boolean;
@@ -33,6 +36,7 @@ interface ScanModalProps {
 interface WarpedSide {
   result: PerspectiveWarpResult;
   corners: CropCorners;
+  rawDataUrl?: string;
 }
 
 export function ScanModal({
@@ -45,13 +49,19 @@ export function ScanModal({
   const frontInputRef = useRef<HTMLInputElement | null>(null);
   const backInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [step, setStep] = useState<'upload' | 'crop' | 'review'>('upload');
+  const [step, setStep] = useState<'upload' | 'camera' | 'crop' | 'review'>('upload');
   const [croppingSide, setCroppingSide] = useState<'front' | 'back'>('front');
   const [pendingRawSrc, setPendingRawSrc] = useState<string | null>(null);
   const [batchQueue, setBatchQueue] = useState<File[]>([]);
 
   const [frontWarped, setFrontWarped] = useState<WarpedSide | null>(null);
   const [backWarped, setBackWarped] = useState<WarpedSide | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      void ensureOpenCvLoaded(10000);
+    }
+  }, [isOpen]);
 
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -139,14 +149,41 @@ export function ScanModal({
 
   const handleCropConfirmed = (result: PerspectiveWarpResult, corners: CropCorners) => {
     if (croppingSide === 'front') {
-      setFrontWarped({ result, corners });
+      setFrontWarped({ result, corners, rawDataUrl: pendingRawSrc ?? undefined });
       setFrontImageUrl(result.dataUrl);
     } else {
-      setBackWarped({ result, corners });
+      setBackWarped({ result, corners, rawDataUrl: pendingRawSrc ?? undefined });
       setBackImageUrl(result.dataUrl);
     }
     setPendingRawSrc(null);
     setStep('upload');
+  };
+
+  const openLiveCamera = (side: 'front' | 'back') => {
+    setCroppingSide(side);
+    setStep('camera');
+  };
+
+  const handleLiveCapture = (payload: LiveCapturePayload) => {
+    if (payload.warped && payload.corners) {
+      const sideData: WarpedSide = {
+        result: payload.warped,
+        corners: payload.corners,
+        rawDataUrl: payload.rawDataUrl,
+      };
+      if (croppingSide === 'front') {
+        setFrontWarped(sideData);
+        setFrontImageUrl(payload.warped.dataUrl);
+      } else {
+        setBackWarped(sideData);
+        setBackImageUrl(payload.warped.dataUrl);
+      }
+      setStep('upload');
+    } else {
+      // 未鎖定邊界時，自動帶入四頂點手動微調畫面
+      setPendingRawSrc(payload.rawDataUrl);
+      setStep('crop');
+    }
   };
 
   const handleAnalyzeWithAi = async () => {
@@ -395,13 +432,30 @@ export function ScanModal({
                         <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
                         正面已校正（{frontWarped.result.width}×{frontWarped.result.height} WebP）
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => frontInputRef.current?.click()}
-                        className="text-xs font-medium text-indigo-600 hover:underline cursor-pointer"
-                      >
-                        重新拍攝／更換正面
-                      </button>
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        {frontWarped.rawDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCroppingSide('front');
+                              setPendingRawSrc(frontWarped.rawDataUrl!);
+                              setStep('crop');
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-indigo-600 cursor-pointer"
+                          >
+                            <Crop className="h-3.5 w-3.5" />
+                            微調四頂點
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openLiveCamera('front')}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:underline cursor-pointer"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          重新即時拍攝
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -410,16 +464,24 @@ export function ScanModal({
                       </div>
                       <p className="text-sm font-bold text-slate-800">名片正面（必填）</p>
                       <p className="mt-1 text-xs text-slate-500">
-                        手機點擊立即開啟相機，桌面支援拖曳單張或多張批次上傳
+                        開啟即時相機自動抓邊＋自動快門，或從相簿／桌面拖曳上傳
                       </p>
                       <div className="mt-4 flex flex-wrap justify-center gap-2">
                         <button
                           type="button"
-                          onClick={() => frontInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
+                          onClick={() => openLiveCamera('front')}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
                         >
-                          <Upload className="h-3.5 w-3.5" />
-                          選擇／拍攝正面
+                          <Camera className="h-3.5 w-3.5" />
+                          即時抓邊拍照
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => frontInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          相簿／檔案
                         </button>
                       </div>
                     </>
@@ -428,7 +490,6 @@ export function ScanModal({
                     ref={frontInputRef}
                     type="file"
                     accept="image/*"
-                    capture="environment"
                     multiple
                     className="hidden"
                     onChange={(e) => handleFilesSelected(e.target.files, 'front')}
@@ -455,13 +516,30 @@ export function ScanModal({
                         <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
                         背面已校正（{backWarped.result.width}×{backWarped.result.height} WebP）
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => backInputRef.current?.click()}
-                        className="text-xs font-medium text-indigo-600 hover:underline cursor-pointer"
-                      >
-                        重新拍攝／更換背面
-                      </button>
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        {backWarped.rawDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCroppingSide('back');
+                              setPendingRawSrc(backWarped.rawDataUrl!);
+                              setStep('crop');
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-indigo-600 cursor-pointer"
+                          >
+                            <Crop className="h-3.5 w-3.5" />
+                            微調四頂點
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openLiveCamera('back')}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:underline cursor-pointer"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          重新即時拍攝
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -472,21 +550,30 @@ export function ScanModal({
                       <p className="mt-1 text-xs text-slate-500">
                         AI 會自動合併中英文正反面資訊為同一筆聯絡人
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => backInputRef.current?.click()}
-                        className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Camera className="h-3.5 w-3.5" />
-                        選擇／拍攝背面
-                      </button>
+                      <div className="mt-4 flex flex-wrap justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openLiveCamera('back')}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          即時抓邊拍照
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => backInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          相簿／檔案
+                        </button>
+                      </div>
                     </>
                   )}
                   <input
                     ref={backInputRef}
                     type="file"
                     accept="image/*"
-                    capture="environment"
                     className="hidden"
                     onChange={(e) => handleFilesSelected(e.target.files, 'back')}
                   />
@@ -776,6 +863,23 @@ export function ScanModal({
           )}
         </div>
       </div>
+
+      {/* 全螢幕即時相機自動抓邊取景器（類蒙恬名片王） */}
+      {step === 'camera' && (
+        <LiveCameraScanner
+          sideLabel={croppingSide === 'front' ? '名片正面' : '名片背面'}
+          onCapture={handleLiveCapture}
+          onFallbackUpload={() => {
+            setStep('upload');
+            if (croppingSide === 'front') {
+              frontInputRef.current?.click();
+            } else {
+              backInputRef.current?.click();
+            }
+          }}
+          onClose={() => setStep('upload')}
+        />
+      )}
     </div>
   );
 }
