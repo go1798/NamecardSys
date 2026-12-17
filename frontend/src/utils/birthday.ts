@@ -8,6 +8,74 @@ export interface UpcomingBirthday {
   turningAge: number | null;
 }
 
+export interface WindowBirthdayItem {
+  card: CardRecord;
+  /** 0 = 今天；正數 = 未來 N 天；負數 = 過去 N 天 */
+  dayOffset: number;
+  monthDayLabel: string;
+  turningAge: number | null;
+}
+
+/**
+ * 計算「當日＋前後 N 日」生日雷達（例如前後 7 天）
+ */
+export function getBirthdayWindow(
+  cards: CardRecord[],
+  pastDays = 7,
+  futureDays = 7
+): {
+  today: WindowBirthdayItem[];
+  upcoming: WindowBirthdayItem[];
+  past: WindowBirthdayItem[];
+} {
+  const now = new Date();
+  const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayList: WindowBirthdayItem[] = [];
+  const upcomingList: WindowBirthdayItem[] = [];
+  const pastList: WindowBirthdayItem[] = [];
+
+  for (const card of cards) {
+    if (!card.birthday) continue;
+    const match = card.birthday.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) continue;
+
+    const birthYear = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+
+    // 檢查去年、今年、明年三個候選日，找與今天差距最小者（正確處理跨年 12/28 ~ 1/4！）
+    const candidates = [todayDate.getFullYear() - 1, todayDate.getFullYear(), todayDate.getFullYear() + 1].map(
+      (yr) => {
+        const dt = new Date(yr, month - 1, day);
+        const diff = Math.round((dt.getTime() - todayDate.getTime()) / (1000 * 60 * 60 * 24));
+        return { yr, diff };
+      }
+    );
+
+    const closest = candidates.reduce((best, cur) =>
+      Math.abs(cur.diff) < Math.abs(best.diff) ? cur : best
+    );
+
+    if (closest.diff < -pastDays || closest.diff > futureDays) continue;
+
+    const item: WindowBirthdayItem = {
+      card,
+      dayOffset: closest.diff,
+      monthDayLabel: `${month}/${day}`,
+      turningAge: card.birthday_year_known ? closest.yr - birthYear : null,
+    };
+
+    if (closest.diff === 0) todayList.push(item);
+    else if (closest.diff > 0) upcomingList.push(item);
+    else pastList.push(item);
+  }
+
+  upcomingList.sort((a, b) => a.dayOffset - b.dayOffset);
+  pastList.sort((a, b) => b.dayOffset - a.dayOffset); // 最近剛過的排前面（-1, -2...）
+
+  return { today: todayList, upcoming: upcomingList, past: pastList };
+}
+
 /**
  * 計算距離下一次生日的天數（支援「已知出生年」與「僅記錄月/日」）
  */

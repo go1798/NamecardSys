@@ -695,6 +695,44 @@ export function ScanModal({
           {/* 步驟 3：核對 AI 辨識結果、去重警告與商工資訊 */}
           {step === 'review' && (
             <form onSubmit={handleSave} className="space-y-4">
+              {/* 已拉平名片縮圖預覽＋一鍵旋轉 90°（存檔前最後確認方向） */}
+              {frontImageUrl && (
+                <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/[0.03]">
+                  <img
+                    src={frontImageUrl}
+                    alt="正面名片預覽"
+                    className="h-24 w-40 rounded-xl border border-black/10 bg-zinc-900 object-contain dark:border-white/10"
+                  />
+                  {backImageUrl && (
+                    <img
+                      src={backImageUrl}
+                      alt="背面名片預覽"
+                      className="h-24 w-40 rounded-xl border border-black/10 bg-zinc-900 object-contain dark:border-white/10"
+                    />
+                  )}
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleRotateSide90('front')}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                      正面旋轉 90°
+                    </button>
+                    {backImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRotateSide90('back')}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-white/10 dark:text-zinc-200 cursor-pointer"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                        背面旋轉 90°
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {autoRotateNotice && (
                 <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                   <RotateCw className="h-3.5 w-3.5 shrink-0" />

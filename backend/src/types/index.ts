@@ -125,6 +125,8 @@ export interface MyProfile {
   identity_label: string;
   theme_preset: ProfileThemePreset;
   avatar_url: string | null;
+  card_front_image_url: string | null;
+  card_back_image_url: string | null;
   full_name: string;
   english_name: string | null;
   title: string | null;

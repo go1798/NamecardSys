@@ -10,11 +10,13 @@ import {
   Expand,
   FlipHorizontal2,
   Globe,
+  Loader2,
   Mail,
   MapPin,
   Mic,
   Pencil,
   Phone,
+  RotateCw,
   Share2,
   Sparkles,
   Star,
@@ -27,6 +29,7 @@ import type { CandidateCompany, CardRecord, NoteType, TagRecord } from '../types
 import type { CreateGiftPayload } from '../services/api';
 import { getGoogleMapsUrl, normalizeWebsiteUrl, PHONE_TYPE_LABEL } from '../utils/format';
 import { formatBirthdayDisplay } from '../utils/birthday';
+import { rotateWarpedImage } from '../utils/opencvScanner';
 import { ImageLightbox } from './ImageLightbox';
 import { MoeaCompanyCard } from './MoeaCompanyCard';
 import { NotesTimeline } from './NotesTimeline';
@@ -81,6 +84,7 @@ export function CardDetail({
   const [editing, setEditing] = useState(false);
   const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [rotatingImage, setRotatingImage] = useState(false);
 
   const [editDraft, setEditDraft] = useState({
     full_name: card.full_name ?? '',
@@ -175,6 +179,21 @@ export function CardDetail({
     }
   };
 
+  const handleRotateSavedImage90 = async () => {
+    if (!activeImageUrl || rotatingImage) return;
+    setRotatingImage(true);
+    try {
+      const rotated = await rotateWarpedImage(activeImageUrl, 90);
+      if (previewSide === 'back' && card.back_image_url) {
+        await onUpdateCard(card.id, { back_image_url: rotated.dataUrl });
+      } else {
+        await onUpdateCard(card.id, { front_image_url: rotated.dataUrl });
+      }
+    } finally {
+      setRotatingImage(false);
+    }
+  };
+
   const handleToggleTag = async (tagId: string) => {
     const currentIds = card.tags.map((t) => t.id);
     const nextIds = currentIds.includes(tagId)
@@ -205,6 +224,20 @@ export function CardDetail({
               />
             </button>
             <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={rotatingImage}
+                onClick={() => void handleRotateSavedImage90()}
+                className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 disabled:opacity-50 cursor-pointer"
+                title="順時針旋轉 90° 並自動儲存"
+              >
+                {rotatingImage ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RotateCw className="h-3.5 w-3.5" />
+                )}
+                轉 90°
+              </button>
               {card.back_image_url && (
                 <button
                   type="button"

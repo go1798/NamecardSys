@@ -198,6 +198,8 @@ export const createProfileSchema = z.object({
     .enum(['violet', 'obsidian', 'emerald', 'ocean', 'gold', 'crimson'])
     .default('violet'),
   avatar_url: z.string().nullable().optional().transform((v) => v || null),
+  card_front_image_url: z.string().nullable().optional().transform((v) => v || null),
+  card_back_image_url: z.string().nullable().optional().transform((v) => v || null),
   full_name: z.string().trim().min(1, '姓名不得為空').max(120),
   english_name: z.string().trim().max(120).nullable().optional().transform((v) => v || null),
   title: z.string().trim().max(160).nullable().optional().transform((v) => v || null),

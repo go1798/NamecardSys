@@ -176,6 +176,8 @@ CREATE TABLE IF NOT EXISTS my_profiles (
   identity_label  VARCHAR(80) NOT NULL DEFAULT '主要身份',
   theme_preset    VARCHAR(32) NOT NULL DEFAULT 'violet',
   avatar_url      TEXT,
+  card_front_image_url TEXT,
+  card_back_image_url  TEXT,
   full_name       VARCHAR(120) NOT NULL,
   english_name    VARCHAR(120),
   title           VARCHAR(160),
@@ -201,6 +203,10 @@ CREATE TRIGGER trg_my_profiles_updated_at
   EXECUTE FUNCTION set_updated_at();
 
 CREATE INDEX IF NOT EXISTS idx_my_profiles_slug ON my_profiles(slug);
+
+-- 既有資料庫無痛升級個人紙本名片欄位（冪等）
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_front_image_url TEXT;
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_back_image_url TEXT;
 
 -- =============================================================================
 -- 7. webauthn_credentials（Apple Face ID / Touch ID 生物辨識憑證）

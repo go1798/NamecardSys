@@ -4,6 +4,8 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Coins,
   MapPin,
   RefreshCw,
@@ -31,6 +33,7 @@ export function MoeaCompanyCard({
 }: MoeaCompanyCardProps) {
   const [syncing, setSyncing] = useState(false);
   const [selectingTaxId, setSelectingTaxId] = useState<string | null>(null);
+  const [itemsExpanded, setItemsExpanded] = useState(false);
 
   const company = card.company;
   const matchMeta = company
@@ -191,19 +194,45 @@ export function MoeaCompanyCard({
 
           {company.business_items.length > 0 && (
             <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-300">
-                <Briefcase className="h-3.5 w-3.5 text-slate-400 dark:text-zinc-500" />
-                所營事業項目
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {company.business_items.map((item, idx) => (
-                  <span
-                    key={idx}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                  <Briefcase className="h-3.5 w-3.5 text-slate-400 dark:text-zinc-500" />
+                  營業項目
+                </div>
+                {company.business_items.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setItemsExpanded((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-600 hover:bg-slate-200 dark:bg-white/10 dark:text-indigo-300 cursor-pointer"
                   >
-                    {item}
-                  </span>
-                ))}
+                    {itemsExpanded ? (
+                      <>
+                        收合
+                        <ChevronUp className="h-3 w-3" />
+                      </>
+                    ) : (
+                      <>
+                        展開全部 ({company.business_items.length})
+                        <ChevronDown className="h-3 w-3" />
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className={itemsExpanded ? 'flex flex-wrap gap-1.5' : 'flex items-center gap-1.5 overflow-hidden'}>
+                {(itemsExpanded ? company.business_items : company.business_items.slice(0, 2)).map(
+                  (item, idx) => (
+                    <span
+                      key={idx}
+                      className={`rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 ${
+                        itemsExpanded ? '' : 'truncate max-w-[48%]'
+                      }`}
+                    >
+                      {item}
+                    </span>
+                  )
+                )}
               </div>
             </div>
           )}

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Cake,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -18,16 +19,18 @@ import {
   LogOut,
   Mic,
   Moon,
+  Plus,
   RefreshCw,
   ScanFace,
   ScanLine,
   Shield,
   Smartphone,
   Sun,
+  Tag,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { MyProfile } from '../types';
+import type { MyProfile, TagRecord } from '../types';
 import { apiClient, type HealthStatus } from '../services/api';
 import type { ThemePreference } from '../hooks/useTheme';
 import {
@@ -37,6 +40,7 @@ import {
 
 interface SettingsViewProps {
   defaultProfile: MyProfile | null;
+  tags: TagRecord[];
   themePreference: ThemePreference;
   onThemeChange: (pref: ThemePreference) => void;
   privacyMasked: boolean;
@@ -52,15 +56,28 @@ interface SettingsViewProps {
   onExportXlsx: () => void;
   onExportVcf: () => void;
   onExportBirthdaysIcs: () => void;
-  onGoToToolboxImport: () => void;
+  onImportVcfFile: (vcfContent: string) => Promise<void>;
+  onCreateTag: (name: string, color: string) => Promise<void>;
+  onDeleteTag: (id: string) => Promise<void>;
   onLockNow: () => void;
   onToast: (msg: string) => void;
 }
 
-type SectionKey = 'sync' | 'general' | 'notify' | 'privacy' | 'permissions' | null;
+type SectionKey =
+  | 'sync'
+  | 'general'
+  | 'tags'
+  | 'data'
+  | 'notify'
+  | 'privacy'
+  | 'permissions'
+  | null;
+
+const TAG_PALETTE = ['#E11D48', '#2563EB', '#059669', '#D97706', '#7C3AED', '#0891B2', '#64748B'];
 
 export function SettingsView({
   defaultProfile,
+  tags,
   themePreference,
   onThemeChange,
   privacyMasked,
@@ -76,12 +93,18 @@ export function SettingsView({
   onExportXlsx,
   onExportVcf,
   onExportBirthdaysIcs,
-  onGoToToolboxImport,
+  onImportVcfFile,
+  onCreateTag,
+  onDeleteTag,
   onLockNow,
   onToast,
 }: SettingsViewProps) {
+  const vcfInputRef = useRef<HTMLInputElement | null>(null);
   const [expanded, setExpanded] = useState<SectionKey>('general');
   const [reconnecting, setReconnecting] = useState(false);
+  const [importingVcf, setImportingVcf] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [newTagColor, setNewTagColor] = useState(TAG_PALETTE[1]);
   const [permStatus, setPermStatus] = useState<{ camera: string; mic: string }>({
     camera: '未檢測',
     mic: '未檢測',
@@ -133,6 +156,25 @@ export function SettingsView({
     await apiClient.deleteWebAuthnCredential(id);
     setBiometricDevices((prev) => prev.filter((d) => d.id !== id));
     onToast('已移除該裝置的生物辨識憑證');
+  };
+
+  const handleTagAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTagName.trim()) return;
+    await onCreateTag(newTagName.trim(), newTagColor);
+    setNewTagName('');
+  };
+
+  const handleVcfSelected = async (file: File | undefined) => {
+    if (!file) return;
+    setImportingVcf(true);
+    try {
+      const content = await file.text();
+      await onImportVcfFile(content);
+    } finally {
+      setImportingVcf(false);
+      if (vcfInputRef.current) vcfInputRef.current.value = '';
+    }
   };
 
   useEffect(() => {
@@ -371,7 +413,161 @@ export function SettingsView({
             )}
           </div>
 
-          {/* 3. 新消息通知（生日與跟進） */}
+          {/* 3. 分組與標籤管理 */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggle('tags')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Tag className="h-4 w-4 text-indigo-500" />
+                分組與標籤管理
+              </span>
+              <span className="flex items-center gap-2 text-xs text-slate-400">
+                {tags.length} 個標籤
+                {expanded === 'tags' ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {expanded === 'tags' && (
+              <div className="bg-slate-50/70 px-4 pb-4 pt-2 space-y-3 dark:bg-white/[0.03]">
+                <form onSubmit={handleTagAdd} className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={newTagName}
+                    onChange={(e) => setNewTagName(e.target.value)}
+                    placeholder="輸入新標籤（例：VIP客戶、供應商）"
+                    className="flex-1 min-w-[150px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    {TAG_PALETTE.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNewTagColor(c)}
+                        className={`h-4 w-4 rounded-full cursor-pointer ${
+                          newTagColor === c ? 'ring-2 ring-offset-1 ring-indigo-500' : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!newTagName.trim()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    新增
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {tags.map((tag) => (
+                    <div
+                      key={tag.id}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white py-1 pl-2.5 pr-1.5 text-xs font-medium text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: tag.color }}
+                      />
+                      <span>{tag.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`確定要刪除標籤「${tag.name}」嗎？`)) {
+                            void onDeleteTag(tag.id);
+                          }
+                        }}
+                        className="rounded-full p-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 4. 資料匯入與匯出（.vcf / .xlsx / 生日 .ics） */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggle('data')}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Download className="h-4 w-4 text-emerald-500" />
+                資料匯入與匯出備份
+              </span>
+              {expanded === 'data' ? (
+                <ChevronDown className="h-4 w-4 text-slate-400" />
+              ) : (
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              )}
+            </button>
+
+            {expanded === 'data' && (
+              <div className="grid grid-cols-1 gap-2 bg-slate-50/70 px-4 pb-4 pt-2 sm:grid-cols-2 dark:bg-white/[0.03]">
+                <button
+                  type="button"
+                  disabled={importingVcf}
+                  onClick={() => vcfInputRef.current?.click()}
+                  className="flex items-center gap-2.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2.5 text-left text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                >
+                  {importingVcf ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4 shrink-0" />
+                  )}
+                  <span>批次匯入舊名片 (.vcf)</span>
+                </button>
+                <input
+                  ref={vcfInputRef}
+                  type="file"
+                  accept=".vcf,text/vcard,text/x-vcard"
+                  className="hidden"
+                  onChange={(e) => void handleVcfSelected(e.target.files?.[0])}
+                />
+
+                <button
+                  type="button"
+                  onClick={onExportXlsx}
+                  className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-500" />
+                  <span>匯出三工作表 Excel (.xlsx)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExportVcf}
+                  className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer"
+                >
+                  <Download className="h-4 w-4 shrink-0 text-indigo-500" />
+                  <span>匯出通訊錄 vCard (.vcf)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExportBirthdaysIcs}
+                  className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer"
+                >
+                  <Cake className="h-4 w-4 shrink-0 text-rose-500" />
+                  <span>匯出壽星行事曆 (.ics)</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 5. 生日與跟進通知 */}
           <div>
             <button
               type="button"
@@ -560,19 +756,6 @@ export function SettingsView({
           </div>
         </div>
       </div>
-
-      {/* 舊名片搬家入口（取代原圖恢復已購商品位置） */}
-      <button
-        type="button"
-        onClick={onGoToToolboxImport}
-        className="flex w-full items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 hover:border-indigo-400/50 dark:border-white/10 dark:bg-[#18181b] dark:text-white cursor-pointer"
-      >
-        <span className="flex items-center gap-2.5">
-          <Upload className="h-4 w-4 text-indigo-500" />
-          舊名片批次匯入搬家 (.vcf)
-        </span>
-        <ChevronRight className="h-4 w-4 text-slate-400" />
-      </button>
 
       {/* 幫助與安裝說明 */}
       <div className="rounded-2xl border border-slate-200/80 bg-white p-4 text-xs text-slate-600 space-y-2 dark:border-white/10 dark:bg-[#18181b] dark:text-zinc-400">

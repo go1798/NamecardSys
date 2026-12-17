@@ -1,6 +1,6 @@
-import { Camera, FolderOpen, Home, Settings, Sparkles, Wrench } from 'lucide-react';
+import { Camera, FolderOpen, Gem, Home, Settings, Sparkles } from 'lucide-react';
 
-export type AppTab = 'home' | 'cards' | 'toolbox' | 'settings';
+export type AppTab = 'home' | 'cards' | 'wealth' | 'settings';
 
 interface FloatingDockProps {
   activeTab: AppTab;
@@ -61,7 +61,7 @@ export function FloatingDock({
           <Sparkles className="absolute right-2 top-2 h-2.5 w-2.5 text-white/95" />
         </button>
 
-        {navBtn('toolbox', '工具箱', Wrench)}
+        {navBtn('wealth', '人財網', Gem)}
         {navBtn('settings', '設定', Settings)}
       </div>
     </nav>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Building2,
   Download,
+  FlipHorizontal2,
   Globe,
   Loader2,
   Mail,
@@ -23,6 +24,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showPaper, setShowPaper] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,6 +135,27 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
             <p className="mt-3 rounded-2xl bg-white/5 px-4 py-3 text-xs leading-relaxed text-zinc-300">
               {profile.bio}
             </p>
+          )}
+
+          {/* 若擁有者有保留紙本原圖，讓客戶也能一鍵檢視原紙本名片 */}
+          {profile.card_front_image_url && (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => setShowPaper((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 cursor-pointer"
+              >
+                <FlipHorizontal2 className="h-3.5 w-3.5 text-indigo-400" />
+                {showPaper ? '隱藏原紙本名片' : '檢視原紙本名片'}
+              </button>
+              {showPaper && (
+                <img
+                  src={profile.card_front_image_url}
+                  alt="紙本名片原圖"
+                  className="mt-3 w-full rounded-xl border border-white/10 bg-black object-contain"
+                />
+              )}
+            </div>
           )}
 
           {/* 一鍵存入手機通訊錄 */}

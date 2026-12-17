@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  FlipHorizontal2,
   Mic,
   Pencil,
   Plus,
@@ -44,6 +45,7 @@ export function HomeView({
   const [activeIdx, setActiveIdx] = useState(0);
   const [searchDraft, setSearchDraft] = useState('');
   const [showStats, setShowStats] = useState(false);
+  const [cardDisplayMode, setCardDisplayMode] = useState<'digital' | 'paper'>('digital');
 
   const safeIdx = profiles.length > 0 ? Math.min(activeIdx, profiles.length - 1) : 0;
   const activeProfile = profiles[safeIdx] ?? null;
@@ -213,7 +215,34 @@ export function HomeView({
 
         {activeProfile ? (
           <div className="relative rounded-3xl border border-slate-200/80 bg-white p-3.5 shadow-sm dark:border-white/10 dark:bg-[#18181b]">
-            {/* 數位名片視覺本體（參考圖紫斜紋＋置中圓形頭像＋潔白名片區） */}
+            {/* 數位版 ⇄ 紙本原圖切換器（當此身份有掃描保留原紙本名片時顯示） */}
+            {activeProfile.card_front_image_url && (
+              <div className="mb-2.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                  {cardDisplayMode === 'digital' ? '數位名片檢視' : '原紙本名片檢視'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCardDisplayMode((m) => (m === 'digital' ? 'paper' : 'digital'))
+                  }
+                  className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+                >
+                  <FlipHorizontal2 className="h-3 w-3" />
+                  切換{cardDisplayMode === 'digital' ? '紙本原圖' : '數位版'}
+                </button>
+              </div>
+            )}
+
+            {cardDisplayMode === 'paper' && activeProfile.card_front_image_url ? (
+              <div className="overflow-hidden rounded-2xl bg-zinc-950 p-2">
+                <img
+                  src={activeProfile.card_front_image_url}
+                  alt={activeProfile.full_name}
+                  className="mx-auto aspect-[5/3] w-full rounded-xl object-contain"
+                />
+              </div>
+            ) : (
             <div className="overflow-hidden rounded-2xl bg-[#f1f2f6] text-slate-900 shadow-inner">
               <div
                 className="relative h-36"
@@ -291,6 +320,7 @@ export function HomeView({
                 )}
               </div>
             </div>
+            )}
 
             {/* 底部三顆極速動作鍵：QR / 編輯 / 分享（對齊參考圖） */}
             <div className="mt-3.5 flex items-center gap-2.5">

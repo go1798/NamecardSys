@@ -27,7 +27,7 @@ import { FloatingDock, type AppTab } from './components/FloatingDock';
 import { CardFolderList } from './components/CardFolderList';
 import { CardDetail } from './components/CardDetail';
 import { HomeView } from './components/HomeView';
-import { ToolboxView } from './components/ToolboxView';
+import { WealthNetworkView } from './components/WealthNetworkView';
 import { SettingsView } from './components/SettingsView';
 import { GroupFilterSheet } from './components/GroupFilterSheet';
 import { NotificationSheet } from './components/NotificationSheet';
@@ -533,6 +533,8 @@ export function App() {
           identity_label: payload.identity_label,
           theme_preset: payload.theme_preset,
           avatar_url: payload.avatar_url ?? null,
+          card_front_image_url: payload.card_front_image_url ?? null,
+          card_back_image_url: payload.card_back_image_url ?? null,
           full_name: payload.full_name,
           english_name: payload.english_name ?? null,
           title: payload.title ?? null,
@@ -844,29 +846,24 @@ export function App() {
         </div>
       )}
 
-      {/* 分頁 3：工具箱 */}
-      {activeTab === 'toolbox' && (
+      {/* 分頁 3：人財網（生日雷達前後 7 日 / 禮尚往來 / 商工登記快查） */}
+      {activeTab === 'wealth' && (
         <div className="flex-1 overflow-y-auto">
-          <ToolboxView
+          <WealthNetworkView
             cards={statsSource}
-            tags={tags}
             isDemoMode={isDemoMode}
-            onExportVcf={handleExportBatchVcf}
-            onExportXlsx={handleExportXlsx}
-            onImportVcfFile={handleImportVcfFile}
-            onCreateTag={handleCreateTag}
-            onDeleteTag={handleDeleteTag}
-            onSelectCard={(id) => handleSelectCard(id, false)}
-            onToast={showToast}
+            onAddGift={handleAddGift}
+            onSelectCard={handleSelectCard}
           />
         </div>
       )}
 
-      {/* 分頁 4：設定 */}
+      {/* 分頁 4：設定（含分組標籤管理與所有匯出／匯入工具） */}
       {activeTab === 'settings' && (
         <div className="flex-1 overflow-y-auto">
           <SettingsView
             defaultProfile={defaultProfile}
+            tags={tags}
             themePreference={themePreference}
             onThemeChange={setThemePreference}
             privacyMasked={privacyMasked}
@@ -888,7 +885,9 @@ export function App() {
               const cnt = exportBirthdaysIcs(statsSource);
               showToast(cnt > 0 ? `已匯出 ${cnt} 位壽星行事曆 (.ics)` : '尚無名片填寫生日');
             }}
-            onGoToToolboxImport={() => setActiveTab('toolbox')}
+            onImportVcfFile={handleImportVcfFile}
+            onCreateTag={handleCreateTag}
+            onDeleteTag={handleDeleteTag}
             onLockNow={() => {
               setStoredAuthToken('');
               setAuthRequired(true);
@@ -945,6 +944,7 @@ export function App() {
 
       <ProfileEditorModal
         isOpen={profileEditorOpen}
+        isDemoMode={isDemoMode}
         profiles={profiles}
         initialProfile={editingProfile}
         onSave={handleSaveProfile}

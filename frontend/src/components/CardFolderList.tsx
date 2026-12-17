@@ -368,14 +368,14 @@ export function CardFolderList({
                         </span>
                       )}
 
-                      {/* 左側 5:3 名片真實縮圖 */}
-                      <div className="relative h-[58px] w-[96px] shrink-0 overflow-hidden rounded-lg border border-black/10 bg-slate-900 shadow-xs dark:border-white/10">
+                      {/* 左側 5:3 名片真實縮圖（完整顯示不裁切） */}
+                      <div className="relative h-[58px] w-[96px] shrink-0 overflow-hidden rounded-lg border border-black/10 bg-zinc-900 shadow-xs dark:border-white/10">
                         {card.front_image_url ? (
                           <img
                             src={card.front_image_url}
                             alt={displayName}
                             loading="lazy"
-                            className="h-full w-full object-cover"
+                            className="h-full w-full object-contain"
                           />
                         ) : (
                           <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-slate-800 to-slate-900 p-2 text-white">

@@ -10,6 +10,8 @@ interface RawProfileRow {
   identity_label: string;
   theme_preset: ProfileThemePreset;
   avatar_url: string | null;
+  card_front_image_url: string | null;
+  card_back_image_url: string | null;
   full_name: string;
   english_name: string | null;
   title: string | null;
@@ -35,6 +37,8 @@ function mapProfileRow(row: RawProfileRow): MyProfile {
     identity_label: row.identity_label,
     theme_preset: row.theme_preset,
     avatar_url: row.avatar_url,
+    card_front_image_url: row.card_front_image_url ?? null,
+    card_back_image_url: row.card_back_image_url ?? null,
     full_name: row.full_name,
     english_name: row.english_name,
     title: row.title,
@@ -139,14 +143,16 @@ export class ProfileService {
         `
         INSERT INTO my_profiles (
           slug, identity_label, theme_preset, avatar_url,
+          card_front_image_url, card_back_image_url,
           full_name, english_name, title, company_name, company_tax_id,
           phones, emails, website, address, social_links, bio,
           is_default, is_public, sort_order
         ) VALUES (
           $1, $2, $3, $4,
-          $5, $6, $7, $8, $9,
-          $10::jsonb, $11::jsonb, $12, $13, $14::jsonb, $15,
-          $16, $17, $18
+          $5, $6,
+          $7, $8, $9, $10, $11,
+          $12::jsonb, $13::jsonb, $14, $15, $16::jsonb, $17,
+          $18, $19, $20
         )
         RETURNING *
         `,
@@ -155,6 +161,8 @@ export class ProfileService {
           input.identity_label,
           input.theme_preset,
           input.avatar_url ?? null,
+          input.card_front_image_url ?? null,
+          input.card_back_image_url ?? null,
           input.full_name,
           input.english_name ?? null,
           input.title ?? null,
@@ -192,6 +200,12 @@ export class ProfileService {
       if (input.identity_label !== undefined) push('identity_label', input.identity_label);
       if (input.theme_preset !== undefined) push('theme_preset', input.theme_preset);
       if (input.avatar_url !== undefined) push('avatar_url', input.avatar_url);
+      if (input.card_front_image_url !== undefined) {
+        push('card_front_image_url', input.card_front_image_url);
+      }
+      if (input.card_back_image_url !== undefined) {
+        push('card_back_image_url', input.card_back_image_url);
+      }
       if (input.full_name !== undefined) push('full_name', input.full_name);
       if (input.english_name !== undefined) push('english_name', input.english_name);
       if (input.title !== undefined) push('title', input.title);
