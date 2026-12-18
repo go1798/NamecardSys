@@ -7,6 +7,7 @@ import type {
   CardRecord,
   DuplicateMatch,
   GiftDirection,
+  GiftPhotoAnalysisResult,
   MoeaEnrichmentResult,
   MyProfile,
   NoteType,
@@ -449,6 +450,13 @@ export const apiClient = {
     if (filters?.direction) params.set('direction', filters.direction);
     const qs = params.toString();
     return apiFetch(`/gifts${qs ? `?${qs}` : ''}`);
+  },
+
+  async analyzeGiftPhoto(photoDataUrl: string): Promise<GiftPhotoAnalysisResult> {
+    return apiFetch('/gifts/analyze-photo', {
+      method: 'POST',
+      body: JSON.stringify({ photo_data_url: photoDataUrl }),
+    });
   },
 
   async listProfiles(): Promise<{ items: MyProfile[] }> {

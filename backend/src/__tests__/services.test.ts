@@ -16,6 +16,10 @@ import { parseVcfToCards } from '../services/vcfImport.service.js';
 import { hashPassword, verifyPasswordHash } from '../services/user.service.js';
 import { issueUserToken, parseUserToken } from '../middleware/auth.js';
 import { generateCsvByFormat } from '../services/syncExport.service.js';
+import {
+  extractJsonObjectFromText,
+  normalizeGiftAnalysis,
+} from '../services/giftVision.service.js';
 import type { CandidateCompany, CardRecord } from '../types/index.js';
 
 describe('Gemini Vision Normalization & Anti-Hallucination', () => {
@@ -323,5 +327,22 @@ describe('Multi-User Auth (scrypt & HMAC-SHA256 tokens)', () => {
 
     const tampered = token.slice(0, -2) + (token.endsWith('aa') ? 'bb' : 'aa');
     assert.equal(parseUserToken(tampered), null);
+  });
+});
+
+describe('Gift Vision Price Lookup Normalization', () => {
+  it('extracts JSON wrapped in markdown fences and normalizes Taiwan gift estimate', () => {
+    const raw = extractJsonObjectFromText(
+      '```json\n{"gift_name":"微熱山丘 鳳梨酥 10入裝","brand":"微熱山丘","estimated_value":"NT$ 500","price_range":"NT$ 480 ~ 520","price_source":"台灣官網參考價","suggested_occasion":"中秋","google_shopping_query":"微熱山丘 鳳梨酥 10入"}\n```'
+    );
+    assert.ok(raw);
+    const normalized = normalizeGiftAnalysis(raw!, true, [
+      { title: '微熱山丘官網', url: 'https://www.sunnyhills.com.tw' },
+    ]);
+    assert.equal(normalized.gift_name, '微熱山丘 鳳梨酥 10入裝');
+    assert.equal(normalized.estimated_value, 500);
+    assert.equal(normalized.used_web_search, true);
+    assert.equal(normalized.suggested_occasion, '中秋');
+    assert.equal(normalized.sources.length, 1);
   });
 });

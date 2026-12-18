@@ -26,6 +26,7 @@ import { exportBirthdaysIcs, getUpcomingBirthdays } from './utils/birthday';
 import { useTheme } from './hooks/useTheme';
 import { usePreferences } from './hooks/usePreferences';
 import { FloatingDock, type AppTab } from './components/FloatingDock';
+import { DesktopTopNav } from './components/DesktopTopNav';
 import { CardFolderList } from './components/CardFolderList';
 import { CardDetail } from './components/CardDetail';
 import { HomeView } from './components/HomeView';
@@ -766,6 +767,21 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#f5f5f7] text-slate-900 dark:bg-[#0b0b0d] dark:text-[#f5f5f7]">
+      {/* 電腦版頂部橫向導覽列（>= 1024px 顯示，手機版改顯示底部懸浮導覽列） */}
+      <DesktopTopNav
+        activeTab={activeTab}
+        onTabChange={(tab) => {
+          setActiveTab(tab);
+          setMobileShowDetail(false);
+        }}
+        onQuickScan={handleOpenAddModal}
+        onOpenNotifications={() => setNotificationSheetOpen(true)}
+        alertCount={alertCount}
+        currentUser={currentUser}
+        defaultProfile={defaultProfile}
+        isDemoMode={isDemoMode}
+      />
+
       {/* 分頁 1：首頁（我的多重身份數位名片 + 語音 AI 摘要 + 掃描） */}
       {activeTab === 'home' && (
         <div className="flex-1 overflow-y-auto">
@@ -863,6 +879,7 @@ export function App() {
                 allCards={statsSource}
                 allTags={tags}
                 privacyMasked={privacyMasked}
+                isDemoMode={isDemoMode}
                 openGiftFormHint={openGiftFormHint}
                 onUpdateCard={handleUpdateCard}
                 onDeleteCard={handleDeleteCard}

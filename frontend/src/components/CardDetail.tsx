@@ -59,6 +59,7 @@ interface CardDetailProps {
   onExportSingleVcf: (card: CardRecord) => void;
   onSelectReferrerCard: (cardId: string) => void;
   privacyMasked?: boolean;
+  isDemoMode?: boolean;
   openGiftFormHint?: boolean;
 }
 
@@ -78,6 +79,7 @@ export function CardDetail({
   onExportSingleVcf,
   onSelectReferrerCard,
   privacyMasked = false,
+  isDemoMode = false,
   openGiftFormHint = false,
 }: CardDetailProps) {
   const [copiedTaxId, setCopiedTaxId] = useState(false);
@@ -728,6 +730,7 @@ export function CardDetail({
           key={`${card.id}-${openGiftFormHint ? 'open' : 'std'}`}
           gifts={card.gifts ?? []}
           preferences={card.personal_preferences}
+          isDemoMode={isDemoMode}
           defaultOpenForm={openGiftFormHint}
           defaultOccasion={openGiftFormHint ? '生日' : '中秋'}
           onAddGift={(payload) => onAddGift(card.id, payload)}

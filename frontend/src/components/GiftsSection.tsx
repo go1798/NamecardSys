@@ -1,12 +1,13 @@
-import { useRef, useState } from 'react';
-import { Camera, Gift, Heart, Plus, Trash2, X } from 'lucide-react';
-import type { CardGift, GiftDirection } from '../types';
+import { useState } from 'react';
+import { Gift, Heart, Plus, Trash2, X } from 'lucide-react';
+import type { CardGift, GiftDirection, GiftPhotoAnalysisResult } from '../types';
 import type { CreateGiftPayload } from '../services/api';
-import { compressImageFileToWebP } from '../utils/imageCompress';
+import { GiftPhotoValuator } from './GiftPhotoValuator';
 
 interface GiftsSectionProps {
   gifts: CardGift[];
   preferences: string | null;
+  isDemoMode?: boolean;
   defaultOpenForm?: boolean;
   defaultOccasion?: string;
   onAddGift: (payload: CreateGiftPayload) => Promise<void>;
@@ -18,12 +19,12 @@ const OCCASIONS = ['春節', '端午', '中秋', '生日', '開幕／升遷', '�
 export function GiftsSection({
   gifts,
   preferences,
+  isDemoMode = false,
   defaultOpenForm = false,
   defaultOccasion = '中秋',
   onAddGift,
   onDeleteGift,
 }: GiftsSectionProps) {
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const today = new Date().toISOString().slice(0, 10);
 
   const [showForm, setShowForm] = useState(defaultOpenForm);
@@ -42,10 +43,12 @@ export function GiftsSection({
   const sentTotal = sentGifts.reduce((s, g) => s + (g.estimated_value ?? 0), 0);
   const receivedTotal = receivedGifts.reduce((s, g) => s + (g.estimated_value ?? 0), 0);
 
-  const handlePhotoChange = async (file: File | undefined) => {
-    if (!file) return;
-    const compressed = await compressImageFileToWebP(file, 720, 0.8);
-    setPhotoUrl(compressed);
+  const handleAnalysisApplied = (res: GiftPhotoAnalysisResult) => {
+    if (res.gift_name) setGiftName(res.gift_name);
+    if (res.estimated_value !== null) setEstimatedValue(String(res.estimated_value));
+    if (res.suggested_occasion && OCCASIONS.includes(res.suggested_occasion)) {
+      setOccasion(res.suggested_occasion);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -192,40 +195,14 @@ export function GiftsSection({
               placeholder="備註（選填）"
               className="flex-1 min-w-[140px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
             />
-            <button
-              type="button"
-              onClick={() => photoInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 cursor-pointer"
-            >
-              <Camera className="h-3.5 w-3.5 text-rose-500" />
-              {photoUrl ? '已附照' : '拍禮盒照'}
-            </button>
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="hidden"
-              onChange={(e) => void handlePhotoChange(e.target.files?.[0])}
-            />
           </div>
 
-          {photoUrl && (
-            <div className="relative inline-block">
-              <img
-                src={photoUrl}
-                alt="禮品預覽"
-                className="h-20 w-20 rounded-xl object-cover border border-slate-200 dark:border-white/15"
-              />
-              <button
-                type="button"
-                onClick={() => setPhotoUrl(null)}
-                className="absolute -right-1.5 -top-1.5 rounded-full bg-black/80 p-0.5 text-white cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          )}
+          <GiftPhotoValuator
+            photoUrl={photoUrl}
+            isDemoMode={isDemoMode}
+            onPhotoChange={setPhotoUrl}
+            onAnalysisApplied={handleAnalysisApplied}
+          />
 
           <div className="flex justify-end">
             <button

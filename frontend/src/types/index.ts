@@ -127,6 +127,23 @@ export interface CardGift {
   card_company_name?: string | null;
 }
 
+export interface GiftPriceSourceLink {
+  title: string;
+  url: string;
+}
+
+export interface GiftPhotoAnalysisResult {
+  gift_name: string;
+  brand: string | null;
+  estimated_value: number | null;
+  price_range: string | null;
+  price_source: string;
+  suggested_occasion: string | null;
+  google_shopping_query: string;
+  used_web_search: boolean;
+  sources: GiftPriceSourceLink[];
+}
+
 export type ProfileThemePreset = 'violet' | 'obsidian' | 'emerald' | 'ocean' | 'gold' | 'crimson';
 
 export interface MyProfile {
