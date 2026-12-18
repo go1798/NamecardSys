@@ -202,31 +202,25 @@ export class UserService {
   }
 
   /**
-   * 檢查並累計當月 AI 掃描配額（管理員無上限）
+   * 僅預先檢查當月 AI 掃描配額是否仍有餘額（不扣次；管理員無上限）
    */
-  public async consumeAiScanQuota(userId: string): Promise<void> {
+  public async assertAiScanQuotaAvailable(userId: string): Promise<void> {
     const month = new Date().toISOString().slice(0, 7);
     const res = await query<RawUserRow>(`SELECT * FROM users WHERE id = $1::uuid LIMIT 1`, [userId]);
     const user = res.rows[0];
-    if (!user) return;
-    if (user.role === 'admin') {
-      await query(
-        `
-        UPDATE users
-        SET ai_scan_count = CASE WHEN ai_scan_month = $1 THEN ai_scan_count + 1 ELSE 1 END,
-            ai_scan_month = $1
-        WHERE id = $2::uuid
-        `,
-        [month, userId]
-      );
-      return;
-    }
+    if (!user || user.role === 'admin') return;
 
     const currentCount = user.ai_scan_month === month ? user.ai_scan_count : 0;
     if (currentCount >= user.monthly_scan_quota) {
       throw new Error(`本月 AI 掃描次數已達上限 (${user.monthly_scan_quota} 次)，請聯繫管理員調整配額`);
     }
+  }
 
+  /**
+   * 於 AI 辨識實際成功後，累計當月掃描次數（避免 503 暫時故障誤扣配額）
+   */
+  public async recordAiScanUsage(userId: string): Promise<void> {
+    const month = new Date().toISOString().slice(0, 7);
     await query(
       `
       UPDATE users
@@ -236,6 +230,14 @@ export class UserService {
       `,
       [month, userId]
     );
+  }
+
+  /**
+   * 檢查並累計當月 AI 掃描配額（管理員無上限）
+   */
+  public async consumeAiScanQuota(userId: string): Promise<void> {
+    await this.assertAiScanQuotaAvailable(userId);
+    await this.recordAiScanUsage(userId);
   }
 
   // --- 管理員功能 ---

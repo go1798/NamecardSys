@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import { env } from '../config/env.js';
 import type { NoteType, VoiceSummaryResult } from '../types/index.js';
+import { callGeminiWithRetry } from './geminiRetry.js';
 
 const VOICE_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
@@ -67,28 +68,32 @@ ${contactContext ? `對象背景：${contactContext}` : ''}
 
     const normalizedMime = mimeType.split(';')[0] || 'audio/webm';
 
-    const response = await ai.models.generateContent({
-      model: env.GEMINI_MODEL,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
+    const response = await callGeminiWithRetry(
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
             {
-              inlineData: {
-                mimeType: normalizedMime,
-                data: buffer.toString('base64'),
-              },
+              role: 'user',
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType: normalizedMime,
+                    data: buffer.toString('base64'),
+                  },
+                },
+              ],
             },
           ],
-        },
-      ],
-      config: {
-        temperature: 0.15,
-        responseMimeType: 'application/json',
-        responseSchema: VOICE_RESPONSE_SCHEMA,
-      },
-    });
+          config: {
+            temperature: 0.15,
+            responseMimeType: 'application/json',
+            responseSchema: VOICE_RESPONSE_SCHEMA,
+          },
+        }),
+      { contextLabel: '語音 AI 摘要' }
+    );
 
     const text = response.text;
     if (!text) {

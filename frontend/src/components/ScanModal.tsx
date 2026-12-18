@@ -46,6 +46,30 @@ interface WarpedSide {
   rawDataUrl?: string;
 }
 
+function formatFriendlyScanError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : '';
+  const lower = raw.toLowerCase();
+
+  if (
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return 'Google AI 伺服器目前尖峰忙碌中，請稍候幾秒後點擊「重新 AI 辨識」再試一次，或先手動填寫建檔。';
+  }
+  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('rate limit')) {
+    return 'Google AI 請求過於頻繁，請稍候幾秒後再點「重新 AI 辨識」。';
+  }
+  if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('timeout')) {
+    return '網路連線暫時不穩或伺服器喚醒中，請稍候幾秒後點擊「重新 AI 辨識」重試。';
+  }
+  if (raw && !raw.includes('{"error"') && !raw.startsWith('got status:')) {
+    return raw.includes('手動填寫') ? raw : `${raw}（您仍可點擊重新 AI 辨識或手動填寫建檔）`;
+  }
+  return 'AI 辨識服務暫時無法回應，請稍候幾秒後點擊「重新 AI 辨識」或改為手動填寫。';
+}
+
 export function ScanModal({
   isOpen,
   initialStep = 'upload',
@@ -334,11 +358,7 @@ export function ScanModal({
       setDuplicates(res.duplicates);
       setStep('review');
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? `${err.message}（您仍可繼續手動填寫並建檔）`
-          : 'AI 辨識失敗，請改為手動填寫'
-      );
+      setErrorMsg(formatFriendlyScanError(err));
       setFrontImageUrl(frontWarped.result.dataUrl);
       setBackImageUrl(backWarped?.result.dataUrl ?? null);
       setStep('review');
@@ -457,9 +477,31 @@ export function ScanModal({
         {/* Modal 內容 */}
         <div className="flex-1 overflow-y-auto p-5">
           {errorMsg && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-              <span>{errorMsg}</span>
+            <div className="mb-4 flex flex-col gap-2.5 rounded-xl border border-amber-300/80 bg-amber-50 px-3.5 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-100">
+              <div className="flex items-start gap-2 leading-relaxed">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                <span>{errorMsg}</span>
+              </div>
+              {step === 'review' && frontWarped && (
+                <button
+                  type="button"
+                  onClick={() => void handleAnalyzeWithAi()}
+                  disabled={analyzing}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {analyzing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      重新辨識中...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      重新 AI 辨識
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           )}
 
@@ -730,6 +772,26 @@ export function ScanModal({
                       >
                         <RotateCw className="h-3.5 w-3.5" />
                         背面旋轉 90°
+                      </button>
+                    )}
+                    {frontWarped && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAnalyzeWithAi()}
+                        disabled={analyzing}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-60 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200 cursor-pointer"
+                      >
+                        {analyzing ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            AI 辨識中...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="h-3.5 w-3.5" />
+                            重新 AI 辨識
+                          </>
+                        )}
                       </button>
                     )}
                   </div>

@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import { env } from '../config/env.js';
 import type { ExtractedCardData, PhoneEntry } from '../types/index.js';
+import { callGeminiWithRetry } from './geminiRetry.js';
 
 export interface VisionImageInput {
   buffer: Buffer;
@@ -308,16 +309,20 @@ export class GeminiVisionService {
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: env.GEMINI_MODEL,
-      contents: [{ role: 'user', parts }],
-      config: {
-        systemInstruction: SYSTEM_PROMPT,
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-        responseSchema: NAMECARD_RESPONSE_SCHEMA,
-      },
-    });
+    const response = await callGeminiWithRetry(
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts }],
+          config: {
+            systemInstruction: SYSTEM_PROMPT,
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            responseSchema: NAMECARD_RESPONSE_SCHEMA,
+          },
+        }),
+      { contextLabel: '名片 AI 辨識' }
+    );
 
     const rawText = response.text;
     if (!rawText) {

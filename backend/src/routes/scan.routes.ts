@@ -55,9 +55,9 @@ scanRouter.post(
       );
     }
 
-    // 檢查當月配額
+    // 先預檢當月配額（不先扣次，待 AI 辨識實際成功後才累計）
     try {
-      await userService.consumeAiScanQuota(userId);
+      await userService.assertAiScanQuotaAvailable(userId);
     } catch (err) {
       throw new HttpError(429, err instanceof Error ? err.message : '本月 AI 掃描配額已用完', {
         front_image_url: frontStored.url,
@@ -72,6 +72,9 @@ scanRouter.post(
       backFile ? { buffer: backFile.buffer, mimeType: backFile.mimetype } : null,
       langHint
     );
+
+    // AI 辨識成功後才累計當月掃描配額（失敗或 503 不誤扣次數）
+    await userService.recordAiScanUsage(userId);
 
     // 3. 平行執行：台灣經濟部商工雙軌補齊 + 入庫前去重偵測
     const [moea, duplicates] = await Promise.all([

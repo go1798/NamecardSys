@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import { env } from '../config/env.js';
+import { callGeminiWithRetry } from './geminiRetry.js';
 
 export interface GiftPriceSourceLink {
   title: string;
@@ -210,16 +211,20 @@ class GiftVisionService {
       },
     };
 
-    // 軌道一：優先啟用 Google Search Grounding 聯網查台灣最新市價
+    // 軌道一：優先啟用 Google Search Grounding 聯網查台灣最新市價（遇暫時過載自動重試 2 次，失敗再落入純視覺）
     try {
-      const groundedResp = await ai.models.generateContent({
-        model: env.GEMINI_MODEL,
-        contents: [imagePart, { text: GIFT_GROUNDED_PROMPT }],
-        config: {
-          temperature: 0.1,
-          tools: [{ googleSearch: {} }],
-        },
-      });
+      const groundedResp = await callGeminiWithRetry(
+        (model) =>
+          ai.models.generateContent({
+            model,
+            contents: [imagePart, { text: GIFT_GROUNDED_PROMPT }],
+            config: {
+              temperature: 0.1,
+              tools: [{ googleSearch: {} }],
+            },
+          }),
+        { maxAttemptsPerModel: 2, retryDelaysMs: [1000], contextLabel: '禮品聯網查價' }
+      );
 
       const rawText = groundedResp.text ?? '';
       const jsonObj = extractJsonObjectFromText(rawText);
@@ -256,20 +261,24 @@ class GiftVisionService {
     }
 
     // 軌道二：純 Gemini Vision Structured Outputs 備援估價（保證穩定可用）
-    const fallbackResp = await ai.models.generateContent({
-      model: env.GEMINI_MODEL,
-      contents: [
-        imagePart,
-        {
-          text: '請辨識這張禮品／伴手禮／酒類／茶葉照片的品牌、完整品名與規格，並估算台灣市場常見新台幣售價（NT$）。',
-        },
-      ],
-      config: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-        responseSchema: GIFT_VISION_SCHEMA,
-      },
-    });
+    const fallbackResp = await callGeminiWithRetry(
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            imagePart,
+            {
+              text: '請辨識這張禮品／伴手禮／酒類／茶葉照片的品牌、完整品名與規格，並估算台灣市場常見新台幣售價（NT$）。',
+            },
+          ],
+          config: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            responseSchema: GIFT_VISION_SCHEMA,
+          },
+        }),
+      { contextLabel: '禮品 AI 查價' }
+    );
 
     const fallbackText = fallbackResp.text ?? '{}';
     const parsedFallback = extractJsonObjectFromText(fallbackText) ?? {};
