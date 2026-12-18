@@ -1,7 +1,13 @@
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import { env } from '../config/env.js';
 import type { ExtractedCardData, PhoneEntry } from '../types/index.js';
-import { callGeminiWithRetry } from './geminiRetry.js';
+import {
+  callGeminiWithRetry,
+  clearGeminiModelCooldown,
+  extractGeminiHttpStatus,
+  markGeminiModelCooldown,
+  resolveGeminiModelChain,
+} from './geminiRetry.js';
 
 export interface VisionImageInput {
   buffer: Buffer;
@@ -268,7 +274,8 @@ export class GeminiVisionService {
 
   /**
    * 極微量即時探測 Gemini 引擎狀態（約 5~10 tokens）：
-   * 明確區分「正常可用」、「503 Google 尖峰塞車」、「429 免費額度已滿」與設定異常。
+   * 先測試主模型；若主模型 503/429/404，會自動接續測試內建備援模型鏈，
+   * 只要找到可用的備援模型即立刻標記主模型冷卻並回報可用！
    */
   public async probeConnectivity(): Promise<{
     ok: boolean;
@@ -278,106 +285,130 @@ export class GeminiVisionService {
     message: string;
     resetHint?: string;
   }> {
-    const model = env.GEMINI_MODEL;
+    const primaryModel = env.GEMINI_MODEL;
     if (!this.isConfigured()) {
       return {
         ok: false,
         status: 'unconfigured',
-        model,
+        model: primaryModel,
         latencyMs: 0,
         message: '後端尚未設定 GEMINI_API_KEY 環境變數',
       };
     }
 
     const ai = this.getClient();
-    const startedAt = Date.now();
-    try {
-      await ai.models.generateContent({
-        model,
-        contents: 'OK',
-        config: {
-          maxOutputTokens: 8,
-          temperature: 0,
-        },
-      });
-      return {
-        ok: true,
-        status: 'ok',
-        model,
-        latencyMs: Date.now() - startedAt,
-        message: 'Google AI 引擎連線正常，可立即進行高精度辨識',
-      };
-    } catch (err) {
-      const latencyMs = Date.now() - startedAt;
-      const raw = err instanceof Error ? err.message : String(err);
-      const lower = raw.toLowerCase();
+    const candidates = resolveGeminiModelChain(primaryModel, undefined, true);
+    let primaryErrText = '';
+    let primaryStatus: number | null = null;
 
-      if (
-        lower.includes('429') ||
-        lower.includes('resource_exhausted') ||
-        lower.includes('quota') ||
-        lower.includes('rate limit')
-      ) {
+    for (const candidateModel of candidates) {
+      const startedAt = Date.now();
+      try {
+        await ai.models.generateContent({
+          model: candidateModel,
+          contents: 'OK',
+          config: {
+            maxOutputTokens: 8,
+            temperature: 0,
+          },
+        });
+        clearGeminiModelCooldown(candidateModel);
+        const latencyMs = Date.now() - startedAt;
+        if (candidateModel === primaryModel) {
+          return {
+            ok: true,
+            status: 'ok',
+            model: candidateModel,
+            latencyMs,
+            message: 'Google AI 引擎連線正常，可立即進行高精度辨識',
+          };
+        }
         return {
-          ok: false,
-          status: 'quota_exceeded',
-          model,
+          ok: true,
+          status: 'ok',
+          model: candidateModel,
           latencyMs,
-          message: 'Google AI 免費調用額度目前暫時達上限（429）',
-          resetHint:
-            '每分鐘上限約 60 秒後恢復；若為每日上限則於台灣時間下午 15:00～16:00 重置。期間掃描名片可直接改用「本機免額度辨識」。',
+          message: `主模型 ${primaryModel} 目前忙碌（${primaryStatus ?? 'ERR'}），已自動啟用備援模型 ${candidateModel}，現在可正常進行 AI 辨識！`,
         };
-      }
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const status = extractGeminiHttpStatus(err);
+        if (candidateModel === primaryModel) {
+          primaryErrText = raw;
+          primaryStatus = status;
+        }
 
-      if (
-        lower.includes('503') ||
-        lower.includes('unavailable') ||
-        lower.includes('high demand') ||
-        lower.includes('overloaded')
-      ) {
-        return {
-          ok: false,
-          status: 'overloaded',
-          model,
-          latencyMs,
-          message: '目前不是額度用滿，而是 Google 伺服器瞬間尖峰忙碌中（503）',
-          resetHint: '通常等候幾秒～1 分鐘即可恢復，或先點擊「本機免額度辨識」立即建檔。',
-        };
-      }
+        if (status === 401 || status === 403) {
+          return {
+            ok: false,
+            status: 'auth_error',
+            model: candidateModel,
+            latencyMs: Date.now() - startedAt,
+            message: 'Google AI 金鑰驗證失敗（401/403），請檢查 Render 上的 GEMINI_API_KEY',
+          };
+        }
 
-      if (
-        lower.includes('401') ||
-        lower.includes('403') ||
-        lower.includes('api_key_invalid') ||
-        lower.includes('permission_denied')
-      ) {
-        return {
-          ok: false,
-          status: 'auth_error',
-          model,
-          latencyMs,
-          message: 'Google AI 金鑰驗證失敗（401/403），請檢查 Render 上的 GEMINI_API_KEY',
-        };
+        if (status === 404) {
+          markGeminiModelCooldown(candidateModel, 30 * 60 * 1000);
+        } else {
+          markGeminiModelCooldown(candidateModel, 3 * 60 * 1000);
+        }
       }
+    }
 
-      if (lower.includes('404') || lower.includes('not_found') || lower.includes('no longer available')) {
-        return {
-          ok: false,
-          status: 'model_error',
-          model,
-          latencyMs,
-          message: `模型 ${model} 目前無法存取（404），請更新 GEMINI_MODEL 設定`,
-        };
-      }
-
+    const lower = primaryErrText.toLowerCase();
+    if (
+      primaryStatus === 429 ||
+      lower.includes('429') ||
+      lower.includes('resource_exhausted') ||
+      lower.includes('quota') ||
+      lower.includes('rate limit')
+    ) {
       return {
         ok: false,
-        status: 'error',
-        model,
-        latencyMs,
-        message: 'Google AI 暫時無回應，請稍候幾秒後再測試',
+        status: 'quota_exceeded',
+        model: primaryModel,
+        latencyMs: 0,
+        message: `所有模型免費額度目前暫時達上限（429 · 已測試 ${candidates.length} 個模型）`,
+        resetHint:
+          '每分鐘上限約 60 秒後恢復；若為每日上限則於台灣時間下午 15:00～16:00 重置。期間掃描名片可直接改用「本機免額度辨識」。',
       };
     }
+
+    if (
+      primaryStatus === 503 ||
+      lower.includes('503') ||
+      lower.includes('unavailable') ||
+      lower.includes('high demand') ||
+      lower.includes('overloaded')
+    ) {
+      return {
+        ok: false,
+        status: 'overloaded',
+        model: primaryModel,
+        latencyMs: 0,
+        message: `Google 伺服器目前全線尖峰忙碌中（503 · 已測試 ${candidates.length} 個模型，非額度用滿）`,
+        resetHint: '建議先點擊「本機免額度辨識」立即建檔，待幾分鐘後再試 AI 辨識。',
+      };
+    }
+
+    if (primaryStatus === 404 || lower.includes('not_found') || lower.includes('no longer available')) {
+      return {
+        ok: false,
+        status: 'model_error',
+        model: primaryModel,
+        latencyMs: 0,
+        message: `模型 ${primaryModel} 與備援清單目前皆無法存取（404），請更新 GEMINI_MODEL 設定`,
+      };
+    }
+
+    return {
+      ok: false,
+      status: 'error',
+      model: primaryModel,
+      latencyMs: 0,
+      message: `Google AI 暫時無回應（${primaryStatus ?? 'ERR'}），請稍候幾秒後再測試`,
+    };
   }
 
   /**

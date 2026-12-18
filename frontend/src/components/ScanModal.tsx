@@ -515,6 +515,7 @@ export function ScanModal({
         ai_confidence: aiConfidence,
         needs_review: needsReview,
         tag_ids: selectedTagIds,
+        skip_moea_lookup: true,
       });
 
       // 若還有批次佇列中的下一張名片，自動接續校正

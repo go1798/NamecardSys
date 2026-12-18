@@ -1,8 +1,10 @@
-import { describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   callGeminiWithRetry,
+  DEFAULT_GEMINI_FALLBACK_MODELS,
   isTransientGeminiError,
+  resetGeminiModelCooldowns,
   toFriendlyGeminiError,
 } from '../services/geminiRetry.js';
 import { HttpError } from '../middleware/errorHandler.js';
@@ -10,16 +12,21 @@ import { HttpError } from '../middleware/errorHandler.js';
 const noopSleep = async () => {};
 
 describe('geminiRetry', () => {
+  beforeEach(() => {
+    resetGeminiModelCooldowns();
+  });
+
   it('能準確辨識 Google 503 UNAVAILABLE / high demand 暫時性錯誤', () => {
     const err = new Error(
       'got status: 503 Service Unavailable. {"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
     );
     assert.equal(isTransientGeminiError(err), true);
 
-    const friendly = toFriendlyGeminiError(err, '名片 AI 辨識');
+    const friendly = toFriendlyGeminiError(err, '名片 AI 辨識', 'gemini-3.5-flash-lite');
     assert.ok(friendly instanceof HttpError);
     assert.equal(friendly.statusCode, 503);
     assert.match(friendly.message, /尖峰忙碌中/);
+    assert.match(friendly.message, /\[503 · gemini-3\.5-flash-lite\]/);
     assert.equal(friendly.message.includes('{"error"'), false);
   });
 
@@ -38,8 +45,9 @@ describe('geminiRetry', () => {
       {
         primaryModel: 'gemini-3.5-flash-lite',
         fallbackModels: [],
+        includeDefaultFallbacks: false,
         maxAttemptsPerModel: 3,
-        retryDelaysMs: [1200, 2500],
+        retryDelaysMs: [800, 1600],
         sleep: async (ms) => {
           waited.push(ms);
         },
@@ -48,7 +56,7 @@ describe('geminiRetry', () => {
 
     assert.deepEqual(result, { ok: true, model: 'gemini-3.5-flash-lite' });
     assert.equal(calls, 3);
-    assert.deepEqual(waited, [1200, 2500]);
+    assert.deepEqual(waited, [800, 1600]);
   });
 
   it('主模型連續 503 後會自動切換至備援模型並成功', async () => {
@@ -65,6 +73,7 @@ describe('geminiRetry', () => {
       {
         primaryModel: 'gemini-3.5-flash-lite',
         fallbackModels: ['gemini-2.5-flash-lite'],
+        includeDefaultFallbacks: false,
         maxAttemptsPerModel: 2,
         sleep: noopSleep,
       }
@@ -76,6 +85,47 @@ describe('geminiRetry', () => {
       'gemini-3.5-flash-lite',
       'gemini-2.5-flash-lite',
     ]);
+  });
+
+  it('免設定環境變數：內建多模型逃生梯與 3 分鐘熔斷快取生效（第二次直接走健康模型）', async () => {
+    const firstCallModels: string[] = [];
+    const first = await callGeminiWithRetry(
+      async (model) => {
+        firstCallModels.push(model);
+        if (model === 'gemini-3.5-flash-lite') {
+          throw new Error('503 UNAVAILABLE high demand');
+        }
+        return `ok:${model}`;
+      },
+      {
+        primaryModel: 'gemini-3.5-flash-lite',
+        maxAttemptsPerModel: 1,
+        sleep: noopSleep,
+      }
+    );
+
+    assert.equal(first, `ok:${DEFAULT_GEMINI_FALLBACK_MODELS[0]}`);
+    assert.deepEqual(firstCallModels, [
+      'gemini-3.5-flash-lite',
+      DEFAULT_GEMINI_FALLBACK_MODELS[0],
+    ]);
+
+    // 第二次掃描：因主模型已在冷卻期內，應直接呼叫健康備援模型，零浪費！
+    const secondCallModels: string[] = [];
+    const second = await callGeminiWithRetry(
+      async (model) => {
+        secondCallModels.push(model);
+        return `ok:${model}`;
+      },
+      {
+        primaryModel: 'gemini-3.5-flash-lite',
+        maxAttemptsPerModel: 1,
+        sleep: noopSleep,
+      }
+    );
+
+    assert.equal(second, `ok:${DEFAULT_GEMINI_FALLBACK_MODELS[0]}`);
+    assert.deepEqual(secondCallModels, [DEFAULT_GEMINI_FALLBACK_MODELS[0]]);
   });
 
   it('主模型 404 不可用時會立刻切換至備援模型，不浪費重試時間', async () => {
@@ -92,6 +142,7 @@ describe('geminiRetry', () => {
       {
         primaryModel: 'old-model',
         fallbackModels: ['backup-model'],
+        includeDefaultFallbacks: false,
         maxAttemptsPerModel: 3,
         sleep: noopSleep,
       }
@@ -101,7 +152,7 @@ describe('geminiRetry', () => {
     assert.deepEqual(calledModels, ['old-model', 'backup-model']);
   });
 
-  it('所有重試皆 503 時拋出乾淨繁中 HttpError(503)，不外洩原始 JSON', async () => {
+  it('所有重試皆 503 時拋出乾淨繁中 HttpError(503)，附精簡錯誤碼且不外洩原始 JSON', async () => {
     await assert.rejects(
       () =>
         callGeminiWithRetry(
@@ -113,6 +164,7 @@ describe('geminiRetry', () => {
           {
             primaryModel: 'gemini-3.5-flash-lite',
             fallbackModels: [],
+            includeDefaultFallbacks: false,
             maxAttemptsPerModel: 2,
             sleep: noopSleep,
           }
@@ -121,6 +173,7 @@ describe('geminiRetry', () => {
         assert.ok(err instanceof HttpError);
         assert.equal(err.statusCode, 503);
         assert.match(err.message, /Google AI 伺服器目前尖峰忙碌中/);
+        assert.match(err.message, /\[503 · gemini-3\.5-flash-lite\]/);
         assert.equal(err.message.includes('UNAVAILABLE'), false);
         return true;
       }
@@ -140,6 +193,7 @@ describe('geminiRetry', () => {
           {
             primaryModel: 'gemini-3.5-flash-lite',
             fallbackModels: [],
+            includeDefaultFallbacks: false,
             maxAttemptsPerModel: 3,
             sleep: noopSleep,
           }

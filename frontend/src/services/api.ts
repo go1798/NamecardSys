@@ -84,6 +84,7 @@ export interface CreateCardPayload {
   personal_preferences?: string | null;
   memo?: string | null;
   tag_ids?: string[];
+  skip_moea_lookup?: boolean;
 }
 
 export interface ProfileUpsertPayload {

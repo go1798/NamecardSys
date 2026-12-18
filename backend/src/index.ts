@@ -8,7 +8,6 @@ import { applySchema } from './db/migrate.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/security.js';
-import { gzipCompression } from './middleware/compression.js';
 import { healthRouter } from './routes/health.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { scanRouter } from './routes/scan.routes.js';
@@ -59,7 +58,7 @@ export function createApp(): express.Express {
     })
   );
 
-  app.use(gzipCompression());
+  // Render 前端已有 Cloudflare 自動邊緣壓縮，停用主執行緒同步 Gzip 以釋放免費版 CPU 並避免寫入卡頓
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 

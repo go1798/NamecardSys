@@ -23,7 +23,7 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: z.string().optional().default(''),
   S3_SECRET_ACCESS_KEY: z.string().optional().default(''),
   S3_PUBLIC_BASE_URL: z.string().optional().default(''),
-  MOEA_API_TIMEOUT_MS: z.coerce.number().int().positive().default(8000),
+  MOEA_API_TIMEOUT_MS: z.coerce.number().int().positive().default(3500),
   AUTO_MIGRATE: z
     .enum(['true', 'false'])
     .optional()

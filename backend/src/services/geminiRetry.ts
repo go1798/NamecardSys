@@ -4,13 +4,54 @@ import { HttpError } from '../middleware/errorHandler.js';
 export interface GeminiRetryOptions {
   primaryModel?: string;
   fallbackModels?: string[];
+  /** 是否自動附加內建免費多模型備援逃生梯（預設 true） */
+  includeDefaultFallbacks?: boolean;
   maxAttemptsPerModel?: number;
   retryDelaysMs?: number[];
   sleep?: (ms: number) => Promise<void>;
   contextLabel?: string;
 }
 
-const DEFAULT_RETRY_DELAYS_MS = [1200, 2500];
+/**
+ * 內建多模型自動逃生梯：
+ * 當主模型（如 gemini-3.5-flash-lite）遇 Google 持續 503 塞車、429 額度滿或 404 時，
+ * 免手動改環境變數即可自動依序切換至其他可用 Vision 模型，大幅提升成功率。
+ */
+export const DEFAULT_GEMINI_FALLBACK_MODELS = [
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+];
+
+const DEFAULT_RETRY_DELAYS_MS = [800];
+const COOLDOWN_503_MS = 3 * 60 * 1000; // 503 / 429 冷卻 3 分鐘，期間直連健康模型不卡頓
+const COOLDOWN_404_MS = 30 * 60 * 1000; // 404 模型不可用冷卻 30 分鐘
+
+const modelCooldownUntil = new Map<string, number>();
+
+export function resetGeminiModelCooldowns(): void {
+  modelCooldownUntil.clear();
+}
+
+export function markGeminiModelCooldown(model: string, durationMs = COOLDOWN_503_MS): void {
+  modelCooldownUntil.set(model, Date.now() + durationMs);
+}
+
+export function clearGeminiModelCooldown(model: string): void {
+  modelCooldownUntil.delete(model);
+}
+
+function isModelInCooldown(model: string, now = Date.now()): boolean {
+  const until = modelCooldownUntil.get(model);
+  if (!until) return false;
+  if (until <= now) {
+    modelCooldownUntil.delete(model);
+    return false;
+  }
+  return true;
+}
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -31,7 +72,7 @@ function extractErrorText(err: unknown): string {
   }
 }
 
-function extractHttpStatus(err: unknown): number | null {
+export function extractGeminiHttpStatus(err: unknown): number | null {
   if (err && typeof err === 'object') {
     const obj = err as Record<string, unknown>;
     for (const key of ['status', 'statusCode', 'code']) {
@@ -48,8 +89,15 @@ function extractHttpStatus(err: unknown): number | null {
  * 判斷是否為 Google Gemini 暫時性過載／網路瞬斷錯誤（適合自動重試）
  */
 export function isTransientGeminiError(err: unknown): boolean {
-  const status = extractHttpStatus(err);
-  if (status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+  const status = extractGeminiHttpStatus(err);
+  if (
+    status === 408 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  ) {
     return true;
   }
   const text = extractErrorText(err).toLowerCase();
@@ -67,13 +115,18 @@ export function isTransientGeminiError(err: unknown): boolean {
 }
 
 /**
- * 將生硬的 Google Gemini 原始錯誤轉換為乾淨易懂的繁體中文 HttpError
+ * 將生硬的 Google Gemini 原始錯誤轉換為乾淨易懂的繁體中文 HttpError（附精簡診斷碼）
  */
-export function toFriendlyGeminiError(err: unknown, contextLabel = 'AI 辨識服務'): HttpError {
+export function toFriendlyGeminiError(
+  err: unknown,
+  contextLabel = 'AI 辨識服務',
+  modelTag?: string
+): HttpError {
   if (err instanceof HttpError) return err;
 
-  const status = extractHttpStatus(err);
+  const status = extractGeminiHttpStatus(err);
   const text = extractErrorText(err).toLowerCase();
+  const suffix = modelTag ? ` [${status ?? 'ERR'} · ${modelTag}]` : status ? ` [${status}]` : '';
 
   if (
     status === 503 ||
@@ -83,12 +136,15 @@ export function toFriendlyGeminiError(err: unknown, contextLabel = 'AI 辨識服
   ) {
     return new HttpError(
       503,
-      'Google AI 伺服器目前尖峰忙碌中，請稍候幾秒後點擊「重新 AI 辨識」再試一次'
+      `Google AI 伺服器目前尖峰忙碌中，請稍候幾秒後點擊「重新 AI 辨識」或先改用「本機免額度辨識」${suffix}`
     );
   }
 
   if (status === 429 || text.includes('resource_exhausted') || text.includes('rate limit')) {
-    return new HttpError(429, 'Google AI 請求過於頻繁或暫時達流量上限，請稍候片刻再試');
+    return new HttpError(
+      429,
+      `Google AI 免費請求頻率或額度暫時達上限，請稍候片刻再試或先改用「本機免額度辨識」${suffix}`
+    );
   }
 
   if (
@@ -97,23 +153,33 @@ export function toFriendlyGeminiError(err: unknown, contextLabel = 'AI 辨識服
     text.includes('api_key_invalid') ||
     text.includes('permission_denied')
   ) {
-    return new HttpError(502, 'Google AI 金鑰驗證異常，請聯絡系統管理員檢查後端設定');
+    return new HttpError(502, `Google AI 金鑰驗證異常，請聯絡系統管理員檢查後端設定${suffix}`);
   }
 
   if (status === 404 || text.includes('not_found') || text.includes('no longer available')) {
-    return new HttpError(502, '目前設定的 AI 模型暫時無法存取，請聯絡系統管理員確認模型設定');
+    return new HttpError(502, `目前設定的 AI 模型暫時無法存取，請聯絡系統管理員確認模型設定${suffix}`);
   }
 
-  return new HttpError(502, `${contextLabel}暫時無法回應，請稍候幾秒再試一次`);
+  return new HttpError(502, `${contextLabel}暫時無法回應，請稍候幾秒再試一次${suffix}`);
 }
 
-export function resolveGeminiModelChain(primary?: string, fallbacks?: string[]): string[] {
+export function resolveGeminiModelChain(
+  primary?: string,
+  fallbacks?: string[],
+  includeDefaultFallbacks = true
+): string[] {
   const configuredFallbacks = (env.GEMINI_FALLBACK_MODEL || '')
     .split(',')
     .map((m) => m.trim())
     .filter(Boolean);
 
-  const rawList = [primary || env.GEMINI_MODEL, ...(fallbacks ?? configuredFallbacks)];
+  const explicitFallbacks = fallbacks ?? configuredFallbacks;
+  const rawList = [
+    primary || env.GEMINI_MODEL,
+    ...explicitFallbacks,
+    ...(includeDefaultFallbacks ? DEFAULT_GEMINI_FALLBACK_MODELS : []),
+  ];
+
   const unique: string[] = [];
   for (const m of rawList) {
     const trimmed = m.trim();
@@ -121,65 +187,104 @@ export function resolveGeminiModelChain(primary?: string, fallbacks?: string[]):
       unique.push(trimmed);
     }
   }
-  return unique;
+
+  // 將未在冷卻期內的健康模型排在前面，處於 503/404 冷卻期的模型往後移，避免每次掃描都白等故障模型
+  const now = Date.now();
+  const healthy = unique.filter((m) => !isModelInCooldown(m, now));
+  const cooling = unique.filter((m) => isModelInCooldown(m, now));
+  return [...healthy, ...cooling];
 }
 
 /**
  * 統一包裝 Google Gemini API 呼叫：
- * 1. 遭遇 503 / 429 / 網路瞬斷時自動進行指數退避重試（預設最多 3 次：間隔 1.2s → 2.5s）
- * 2. 若有設定 GEMINI_FALLBACK_MODEL，主模型持續過載或不可用時自動切換備援模型
- * 3. 全數失敗時轉換為乾淨繁體中文 HttpError，避免將原始英文 JSON 錯誤暴露給使用者
+ * 1. 遭遇 503 暫時過載時進行快速重試（預設最多 2 次，間隔 800ms），不再傻等 20+ 秒
+ * 2. 主模型持續 503 / 429 / 404 時自動標記冷卻並切換至內建多模型逃生梯
+ * 3. 成功回應的模型立刻清除冷卻，後續請求直連健康模型秒出結果
+ * 4. 全數失敗時轉換為乾淨繁體中文 HttpError（附精簡診斷碼）
  */
 export async function callGeminiWithRetry<T>(
   runner: (model: string) => Promise<T>,
   options: GeminiRetryOptions = {}
 ): Promise<T> {
-  const models = resolveGeminiModelChain(options.primaryModel, options.fallbackModels);
-  const maxAttempts = Math.max(1, options.maxAttemptsPerModel ?? 3);
+  const includeDefaults =
+    options.includeDefaultFallbacks ?? (options.fallbackModels === undefined);
+  const models = resolveGeminiModelChain(
+    options.primaryModel,
+    options.fallbackModels,
+    includeDefaults
+  );
+  const maxAttempts = Math.max(1, options.maxAttemptsPerModel ?? 2);
   const delays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
   const sleep = options.sleep ?? defaultSleep;
   const contextLabel = options.contextLabel ?? 'AI 辨識服務';
 
   let lastError: unknown;
+  let lastModel: string | undefined;
 
   for (let mIdx = 0; mIdx < models.length; mIdx += 1) {
     const model = models[mIdx];
     const hasNextModel = mIdx < models.length - 1;
+    // 若模型仍在冷卻中且已經輪到它（代表全部都冷卻），只試 1 次避免拖長等待
+    const attemptsForThisModel = isModelInCooldown(model) && hasNextModel ? 1 : maxAttempts;
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    for (let attempt = 1; attempt <= attemptsForThisModel; attempt += 1) {
       try {
-        return await runner(model);
+        const result = await runner(model);
+        clearGeminiModelCooldown(model);
+        return result;
       } catch (err) {
         lastError = err;
+        lastModel = model;
         const transient = isTransientGeminiError(err);
-        const status = extractHttpStatus(err);
+        const status = extractGeminiHttpStatus(err);
 
-        // 若主模型 404 不可用且有備援模型，直接跳下一個備援模型
-        if (status === 404 && hasNextModel) {
+        // 401/403 金鑰權限錯：所有模型都會失敗，立即中止
+        if (status === 401 || status === 403) {
+          throw toFriendlyGeminiError(err, contextLabel, model);
+        }
+
+        // 404 模型不可用：標記 30 分鐘冷卻並立刻跳下一個備援模型
+        if (status === 404) {
+          markGeminiModelCooldown(model, COOLDOWN_404_MS);
+          if (hasNextModel) {
+            console.warn(
+              `[GeminiRetry] 模型 ${model} 回傳 404，切換至備援模型 ${models[mIdx + 1]}`
+            );
+            break;
+          }
+          throw toFriendlyGeminiError(err, contextLabel, model);
+        }
+
+        // 429 額度/頻率滿：標記 3 分鐘冷卻並立刻切換備援模型（不同模型通常有獨立配額）
+        if (status === 429 && hasNextModel) {
+          markGeminiModelCooldown(model, COOLDOWN_503_MS);
           console.warn(
-            `[GeminiRetry] 模型 ${model} 回傳 404，切換至備援模型 ${models[mIdx + 1]}`
+            `[GeminiRetry] 模型 ${model} 回傳 429，立即切換至備援模型 ${models[mIdx + 1]}`
           );
           break;
         }
 
         if (!transient) {
-          throw toFriendlyGeminiError(err, contextLabel);
+          throw toFriendlyGeminiError(err, contextLabel, model);
         }
 
-        if (attempt < maxAttempts) {
-          const waitMs = delays[Math.min(attempt - 1, delays.length - 1)] ?? 1500;
+        if (attempt < attemptsForThisModel) {
+          const waitMs = delays[Math.min(attempt - 1, delays.length - 1)] ?? 800;
           console.warn(
-            `[GeminiRetry] ${contextLabel} 模型 ${model} 第 ${attempt}/${maxAttempts} 次遇暫時性過載，${waitMs}ms 後自動重試...`
+            `[GeminiRetry] ${contextLabel} 模型 ${model} 第 ${attempt}/${attemptsForThisModel} 次遇暫時性過載，${waitMs}ms 後自動重試...`
           );
           await sleep(waitMs);
-        } else if (hasNextModel) {
-          console.warn(
-            `[GeminiRetry] 模型 ${model} 連續 ${maxAttempts} 次失敗，切換至備援模型 ${models[mIdx + 1]}`
-          );
+        } else {
+          markGeminiModelCooldown(model, COOLDOWN_503_MS);
+          if (hasNextModel) {
+            console.warn(
+              `[GeminiRetry] 模型 ${model} 連續 ${attemptsForThisModel} 次失敗，標記冷卻並切換至備援模型 ${models[mIdx + 1]}`
+            );
+          }
         }
       }
     }
   }
 
-  throw toFriendlyGeminiError(lastError, contextLabel);
+  throw toFriendlyGeminiError(lastError, contextLabel, lastModel);
 }

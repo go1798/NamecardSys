@@ -488,41 +488,56 @@ export function App() {
     id: string,
     patch: Partial<CardRecord> & { tag_ids?: string[] }
   ) => {
+    const applyLocal = (list: CardRecord[]) =>
+      list.map((c) => {
+        if (c.id !== id) return c;
+        const nextTags = patch.tag_ids
+          ? tags.filter((t) => patch.tag_ids!.includes(t.id))
+          : c.tags;
+        const nextReferrer =
+          patch.referrer_id !== undefined
+            ? patch.referrer_id
+              ? (() => {
+                  const ref = list.find((r) => r.id === patch.referrer_id);
+                  return ref
+                    ? { id: ref.id, full_name: ref.full_name, company_name: ref.company_name }
+                    : null;
+                })()
+              : null
+            : c.referrer;
+        return {
+          ...c,
+          ...patch,
+          tags: nextTags,
+          referrer: nextReferrer,
+          updated_at: new Date().toISOString(),
+        };
+      });
+
     if (isDemoMode) {
-      const applyLocal = (list: CardRecord[]) =>
-        list.map((c) => {
-          if (c.id !== id) return c;
-          const nextTags = patch.tag_ids
-            ? tags.filter((t) => patch.tag_ids!.includes(t.id))
-            : c.tags;
-          const nextReferrer =
-            patch.referrer_id !== undefined
-              ? patch.referrer_id
-                ? (() => {
-                    const ref = list.find((r) => r.id === patch.referrer_id);
-                    return ref
-                      ? { id: ref.id, full_name: ref.full_name, company_name: ref.company_name }
-                      : null;
-                  })()
-                : null
-              : c.referrer;
-          return {
-            ...c,
-            ...patch,
-            tags: nextTags,
-            referrer: nextReferrer,
-            updated_at: new Date().toISOString(),
-          };
-        });
       setCards(applyLocal);
       setAllUnfilteredCards(applyLocal);
       showToast('已更新名片資料');
       return;
     }
 
-    const updated = await apiClient.updateCard(id, patch);
-    syncCardPatchInState(updated);
-    showToast('已更新名片資料');
+    // 樂觀更新（0ms 即時反映變更，若雲端儲存失敗則自動還原並清楚提示原因）
+    const previousCard = allUnfilteredCards.find((c) => c.id === id) ?? null;
+    setCards(applyLocal);
+    setAllUnfilteredCards(applyLocal);
+
+    try {
+      const updated = await apiClient.updateCard(id, patch);
+      syncCardPatchInState(updated);
+      showToast('已更新名片資料');
+    } catch (err) {
+      if (previousCard) {
+        syncCardPatchInState(previousCard);
+      }
+      const msg = err instanceof Error ? err.message : '儲存名片資料失敗，請重試';
+      showToast(msg);
+      throw err;
+    }
   };
 
   const handleDeleteCard = async (id: string) => {

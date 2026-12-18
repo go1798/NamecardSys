@@ -55,14 +55,16 @@ scanRouter.post(
       );
     }
 
-    // 先預檢當月配額（不先扣次，待 AI 辨識實際成功後才累計）
-    try {
-      await userService.assertAiScanQuotaAvailable(userId);
-    } catch (err) {
-      throw new HttpError(429, err instanceof Error ? err.message : '本月 AI 掃描配額已用完', {
-        front_image_url: frontStored.url,
-        back_image_url: backStored?.url ?? null,
-      });
+    // 先預檢當月配額（管理員無上限直接跳過 DB 查詢；一般成員待 AI 成功後才累計）
+    if (req.authUser!.role !== 'admin') {
+      try {
+        await userService.assertAiScanQuotaAvailable(userId);
+      } catch (err) {
+        throw new HttpError(429, err instanceof Error ? err.message : '本月 AI 掃描配額已用完', {
+          front_image_url: frontStored.url,
+          back_image_url: backStored?.url ?? null,
+        });
+      }
     }
 
     const langHint = typeof req.body?.lang === 'string' ? req.body.lang : undefined;
@@ -73,8 +75,10 @@ scanRouter.post(
       langHint
     );
 
-    // AI 辨識成功後才累計當月掃描配額（失敗或 503 不誤扣次數）
-    await userService.recordAiScanUsage(userId);
+    // AI 辨識成功後背景非同步累計當月掃描次數（不卡住回傳速度，失敗或 503 不誤扣次數）
+    void userService.recordAiScanUsage(userId).catch((err) => {
+      console.warn('[Scan] Failed to record AI scan usage:', err instanceof Error ? err.message : err);
+    });
 
     // 3. 平行執行：台灣經濟部商工雙軌補齊 + 入庫前去重偵測
     const [moea, duplicates] = await Promise.all([

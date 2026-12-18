@@ -84,6 +84,8 @@ export function CardDetail({
 }: CardDetailProps) {
   const [copiedTaxId, setCopiedTaxId] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rotatingImage, setRotatingImage] = useState(false);
@@ -110,9 +112,11 @@ export function CardDetail({
   useEffect(() => {
     setPreviewSide('front');
     setEditing(false);
+    setEditError(null);
   }, [card.id]);
 
   const startEditing = () => {
+    setEditError(null);
     setEditDraft({
       full_name: card.full_name ?? '',
       english_name: card.english_name ?? '',
@@ -136,29 +140,40 @@ export function CardDetail({
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingEdit) return;
+    setSavingEdit(true);
+    setEditError(null);
     const cleanedTaxId = editDraft.company_tax_id.replace(/\D/g, '');
-    await onUpdateCard(card.id, {
-      full_name: editDraft.full_name.trim() || null,
-      english_name: editDraft.english_name.trim() || null,
-      nickname: editDraft.nickname.trim() || null,
-      titles: editDraft.titles
-        .split(/[,，/]/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-      department: editDraft.department.trim() || null,
-      company_name: editDraft.company_name.trim() || null,
-      company_tax_id: cleanedTaxId.length === 8 ? cleanedTaxId : null,
-      website: editDraft.website.trim() || null,
-      address: editDraft.address.trim() || null,
-      met_at: editDraft.met_at.trim() || null,
-      industry_category: editDraft.industry_category.trim() || null,
-      referrer_id: editDraft.referrer_id || null,
-      birthday: editDraft.birthday || null,
-      birthday_year_known: editDraft.birthday_year_known,
-      personal_preferences: editDraft.personal_preferences.trim() || null,
-      memo: editDraft.memo.trim() || null,
-    });
-    setEditing(false);
+    try {
+      await onUpdateCard(card.id, {
+        full_name: editDraft.full_name.trim() || null,
+        english_name: editDraft.english_name.trim() || null,
+        nickname: editDraft.nickname.trim() || null,
+        titles: editDraft.titles
+          .split(/[,，/]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        department: editDraft.department.trim() || null,
+        company_name: editDraft.company_name.trim() || null,
+        company_tax_id: cleanedTaxId.length === 8 ? cleanedTaxId : null,
+        website: editDraft.website.trim() || null,
+        address: editDraft.address.trim() || null,
+        met_at: editDraft.met_at.trim() || null,
+        industry_category: editDraft.industry_category.trim() || null,
+        referrer_id: editDraft.referrer_id || null,
+        birthday: editDraft.birthday || null,
+        birthday_year_known: editDraft.birthday_year_known,
+        personal_preferences: editDraft.personal_preferences.trim() || null,
+        memo: editDraft.memo.trim() || null,
+      });
+      setEditing(false);
+    } catch (err) {
+      setEditError(
+        err instanceof Error ? err.message : '儲存名片變更失敗，請檢查網路連線後重試'
+      );
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const maskValue = (val: string) => {
@@ -565,19 +580,37 @@ export function CardDetail({
                   className={inputCls}
                 />
               </label>
+              {editError && (
+                <div className="sm:col-span-2 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{editError}</span>
+                </div>
+              )}
               <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEditing(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 dark:border-white/10 dark:text-zinc-300 cursor-pointer"
+                  disabled={savingEdit}
+                  onClick={() => {
+                    setEditError(null);
+                    setEditing(false);
+                  }}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300 cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                  disabled={savingEdit}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
                 >
-                  儲存變更
+                  {savingEdit ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      儲存中...
+                    </>
+                  ) : (
+                    '儲存變更'
+                  )}
                 </button>
               </div>
             </form>

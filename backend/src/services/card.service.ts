@@ -590,13 +590,106 @@ export class CardService {
   }
 
   public async getCardById(userId: string, id: string): Promise<CardRecord | null> {
-    const res = await query<RawCardRow>(
-      `${CARD_SELECT_SQL} WHERE c.id = $1::uuid AND c.user_id = $2::uuid`,
-      [id, userId]
-    );
-    if (res.rows.length === 0) return null;
-    const hydrated = await this.hydrateRelations(res.rows);
-    return hydrated[0] ?? null;
+    // 單筆查詢將名片主檔與關聯（標籤／互動／禮品）全部平行查詢，將 2 次跨區往返壓縮為 1 次
+    const [cardRes, tagsRes, notesRes, giftsRes] = await Promise.all([
+      query<RawCardRow>(
+        `${CARD_SELECT_SQL} WHERE c.id = $1::uuid AND c.user_id = $2::uuid`,
+        [id, userId]
+      ),
+      query<{ card_id: string; id: string; name: string; color: string }>(
+        `
+        SELECT ct.card_id, t.id, t.name, t.color
+        FROM card_tags ct
+        INNER JOIN tags t ON t.id = ct.tag_id
+        WHERE ct.card_id = $1::uuid
+        ORDER BY t.name ASC
+        `,
+        [id]
+      ),
+      query<{
+        id: string;
+        card_id: string;
+        note_type: CardNote['note_type'];
+        content: string;
+        event_date: Date | string;
+        next_followup_date: Date | string | null;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `
+        SELECT *
+        FROM card_notes
+        WHERE card_id = $1::uuid
+        ORDER BY event_date DESC, created_at DESC
+        `,
+        [id]
+      ),
+      query<{
+        id: string;
+        card_id: string;
+        direction: CardGift['direction'];
+        occasion: string;
+        gift_name: string;
+        quantity: number;
+        estimated_value: number | string | null;
+        gift_date: Date | string;
+        photo_url: string | null;
+        notes: string | null;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `
+        SELECT *
+        FROM card_gifts
+        WHERE card_id = $1::uuid
+        ORDER BY gift_date DESC, created_at DESC
+        `,
+        [id]
+      ),
+    ]);
+
+    const row = cardRes.rows[0];
+    if (!row) return null;
+
+    const tagsMap = new Map<string, TagRecord[]>([
+      [row.id, tagsRes.rows.map((r) => ({ id: r.id, name: r.name, color: r.color }))],
+    ]);
+    const notesMap = new Map<string, CardNote[]>([
+      [
+        row.id,
+        notesRes.rows.map((r) => ({
+          id: r.id,
+          card_id: r.card_id,
+          note_type: r.note_type,
+          content: r.content,
+          event_date: toDateOnlyString(r.event_date) ?? new Date().toISOString().slice(0, 10),
+          next_followup_date: toDateOnlyString(r.next_followup_date),
+          created_at: toIsoString(r.created_at),
+          updated_at: toIsoString(r.updated_at),
+        })),
+      ],
+    ]);
+    const giftsMap = new Map<string, CardGift[]>([
+      [
+        row.id,
+        giftsRes.rows.map((r) => ({
+          id: r.id,
+          card_id: r.card_id,
+          direction: r.direction,
+          occasion: r.occasion,
+          gift_name: r.gift_name,
+          quantity: Number(r.quantity ?? 1),
+          estimated_value: toNullableNumber(r.estimated_value),
+          gift_date: toDateOnlyString(r.gift_date) ?? new Date().toISOString().slice(0, 10),
+          photo_url: r.photo_url,
+          notes: r.notes,
+          created_at: toIsoString(r.created_at),
+          updated_at: toIsoString(r.updated_at),
+        })),
+      ],
+    ]);
+
+    return mapCardRow(row, tagsMap, notesMap, giftsMap);
   }
 
   /**
@@ -732,20 +825,7 @@ export class CardService {
     id: string,
     input: UpdateCardInput
   ): Promise<CardRecord | null> {
-    const existing = await this.getCardById(userId, id);
-    if (!existing) return null;
-
-    await withTransaction(async (client) => {
-      let companyId = existing.company_id;
-
-      if (input.selected_company) {
-        companyId = await upsertCompanyInTx(
-          client,
-          input.selected_company,
-          input.company_match_status ?? 'fuzzy_matched'
-        );
-      }
-
+    const buildUpdateColumns = (companyIdOverride?: string | null) => {
       const fields: string[] = [];
       const values: unknown[] = [];
 
@@ -754,7 +834,7 @@ export class CardService {
         fields.push(`${col} = $${values.length}${isJsonb ? '::jsonb' : ''}`);
       };
 
-      if (input.selected_company !== undefined) pushField('company_id', companyId);
+      if (companyIdOverride !== undefined) pushField('company_id', companyIdOverride);
       if (input.referrer_id !== undefined) pushField('referrer_id', input.referrer_id);
       if (input.full_name !== undefined) pushField('full_name', input.full_name);
       if (input.english_name !== undefined) pushField('english_name', input.english_name);
@@ -790,6 +870,47 @@ export class CardService {
       if (input.memo !== undefined) {
         pushField('memo', input.memo);
       }
+      return { fields, values };
+    };
+
+    const needsTx = input.selected_company !== undefined || input.tag_ids !== undefined;
+
+    if (!needsTx) {
+      // 極速單次原子 UPDATE 路徑（略過前置查詢與 BEGIN/COMMIT，將 7 次跨區往返壓縮為 2 次）
+      const { fields, values } = buildUpdateColumns();
+      if (fields.length > 0) {
+        values.push(id, userId);
+        const upd = await query<{ id: string }>(
+          `UPDATE cards SET ${fields.join(', ')} WHERE id = $${values.length - 1}::uuid AND user_id = $${values.length}::uuid RETURNING id`,
+          values
+        );
+        if (upd.rows.length === 0) return null;
+      }
+      return this.getCardById(userId, id);
+    }
+
+    // 涉及商工公司主檔或多對多標籤時，以輕量檢查＋完整交易確保一致性
+    const existingRes = await query<{ id: string; company_id: string | null }>(
+      `SELECT id, company_id FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [id, userId]
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) return null;
+
+    await withTransaction(async (client) => {
+      let companyId = existing.company_id;
+
+      if (input.selected_company) {
+        companyId = await upsertCompanyInTx(
+          client,
+          input.selected_company,
+          input.company_match_status ?? 'fuzzy_matched'
+        );
+      }
+
+      const { fields, values } = buildUpdateColumns(
+        input.selected_company !== undefined ? companyId : undefined
+      );
 
       if (fields.length > 0) {
         values.push(id, userId);
@@ -801,10 +922,14 @@ export class CardService {
 
       if (input.tag_ids !== undefined) {
         await client.query(`DELETE FROM card_tags WHERE card_id = $1::uuid`, [id]);
-        for (const tagId of input.tag_ids) {
+        if (input.tag_ids.length > 0) {
           await client.query(
-            `INSERT INTO card_tags (card_id, tag_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
-            [id, tagId]
+            `
+            INSERT INTO card_tags (card_id, tag_id)
+            SELECT $1::uuid, UNNEST($2::uuid[])
+            ON CONFLICT DO NOTHING
+            `,
+            [id, input.tag_ids]
           );
         }
       }
