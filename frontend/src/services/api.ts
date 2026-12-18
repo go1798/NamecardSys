@@ -1,5 +1,6 @@
 import type {
   AnalyzeScanResponse,
+  AuditLogRecord,
   CandidateCompany,
   CardFilters,
   CardGift,
@@ -13,6 +14,7 @@ import type {
   NoteType,
   PhoneEntry,
   ProfileThemePreset,
+  SecuritySettings,
   SocialLinks,
   TagRecord,
   UserRole,
@@ -135,6 +137,7 @@ export interface AuthStatusResponse {
   needs_initial_setup: boolean;
   authenticated: boolean;
   user: UserSummary | null;
+  security_settings?: SecuritySettings;
   webauthn_registered: boolean;
   webauthn_count: number;
 }
@@ -268,7 +271,11 @@ export const apiClient = {
   },
 
   // --- 管理員專屬 API ---
-  async getAdminOverview(): Promise<{ invite_code: string; users: UserSummary[] }> {
+  async getAdminOverview(): Promise<{
+    invite_code: string;
+    users: UserSummary[];
+    security_settings: SecuritySettings;
+  }> {
     return apiFetch('/auth/admin/overview');
   },
 
@@ -279,9 +286,27 @@ export const apiClient = {
     });
   },
 
+  async updateSecuritySettings(
+    patch: Partial<SecuritySettings>
+  ): Promise<{ ok: boolean; security_settings: SecuritySettings }> {
+    return apiFetch('/auth/admin/security-settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  async getAdminAuditLogs(limit = 40): Promise<{ items: AuditLogRecord[] }> {
+    return apiFetch(`/auth/admin/audit-logs?limit=${limit}`);
+  },
+
   async adminUpdateUser(
     id: string,
-    patch: { is_active?: boolean; monthly_scan_quota?: number; role?: UserRole }
+    patch: {
+      is_active?: boolean;
+      allow_batch_export?: boolean;
+      monthly_scan_quota?: number;
+      role?: UserRole;
+    }
   ): Promise<{ user: UserSummary }> {
     return apiFetch(`/auth/admin/users/${id}`, {
       method: 'PATCH',
@@ -574,14 +599,21 @@ export const apiClient = {
     });
   },
 
+  async createDownloadTicket(scope: 'single' | 'batch' = 'batch'): Promise<string> {
+    const res = await apiFetch<{ ticket: string }>('/export/ticket', {
+      method: 'POST',
+      body: JSON.stringify({ scope }),
+    });
+    return res.ticket;
+  },
+
   getExportVcfUrl(
     filters: CardFilters,
     singleCardId?: string,
-    options?: { unsyncedOnly?: boolean }
+    options?: { unsyncedOnly?: boolean; ticket?: string }
   ): string {
-    const token = getStoredAuthToken();
     const params = new URLSearchParams();
-    if (token) params.set('token', token);
+    if (options?.ticket) params.set('ticket', options.ticket);
     if (singleCardId) {
       const qs = params.toString();
       return `${API_BASE}/export/vcf/${singleCardId}${qs ? `?${qs}` : ''}`;
@@ -595,10 +627,9 @@ export const apiClient = {
     return `${API_BASE}/export/vcf${qs ? `?${qs}` : ''}`;
   },
 
-  getExportXlsxUrl(filters: CardFilters): string {
-    const token = getStoredAuthToken();
+  getExportXlsxUrl(filters: CardFilters, ticket?: string): string {
     const params = new URLSearchParams();
-    if (token) params.set('token', token);
+    if (ticket) params.set('ticket', ticket);
     if (filters.q.trim()) params.set('q', filters.q.trim());
     if (filters.starred) params.set('starred', 'true');
     if (filters.needs_review) params.set('needs_review', 'true');
@@ -607,11 +638,14 @@ export const apiClient = {
     return `${API_BASE}/export/xlsx${qs ? `?${qs}` : ''}`;
   },
 
-  getExportCsvUrl(format: 'google' | 'outlook' | 'crm', filters: CardFilters): string {
-    const token = getStoredAuthToken();
+  getExportCsvUrl(
+    format: 'google' | 'outlook' | 'crm',
+    filters: CardFilters,
+    ticket?: string
+  ): string {
     const params = new URLSearchParams();
     params.set('format', format);
-    if (token) params.set('token', token);
+    if (ticket) params.set('ticket', ticket);
     if (filters.q.trim()) params.set('q', filters.q.trim());
     if (filters.starred) params.set('starred', 'true');
     if (filters.needs_review) params.set('needs_review', 'true');
@@ -619,10 +653,9 @@ export const apiClient = {
     return `${API_BASE}/export/csv?${params.toString()}`;
   },
 
-  getJsonBackupUrl(): string {
-    const token = getStoredAuthToken();
+  getJsonBackupUrl(ticket?: string): string {
     const params = new URLSearchParams();
-    if (token) params.set('token', token);
+    if (ticket) params.set('ticket', ticket);
     const qs = params.toString();
     return `${API_BASE}/export/json-backup${qs ? `?${qs}` : ''}`;
   },

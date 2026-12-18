@@ -277,6 +277,25 @@ CREATE INDEX IF NOT EXISTS idx_webauthn_rp_id ON webauthn_credentials(rp_id);
 CREATE INDEX IF NOT EXISTS idx_webauthn_user_id ON webauthn_credentials(user_id);
 
 -- =============================================================================
+-- 8. 企業級資安擴充：成員匯出權限控管與稽核日誌（冪等）
+-- =============================================================================
+ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_batch_export BOOLEAN NOT NULL DEFAULT TRUE;
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     UUID REFERENCES users(id) ON DELETE SET NULL,
+  user_email  VARCHAR(255),
+  action      VARCHAR(64) NOT NULL,
+  detail      JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ip_address  VARCHAR(64),
+  user_agent  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id);
+
+-- =============================================================================
 -- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）
 -- =============================================================================
 

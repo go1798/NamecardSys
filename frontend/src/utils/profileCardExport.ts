@@ -340,7 +340,7 @@ export async function generateProfileCardPngBlob(profile: MyProfile): Promise<Bl
   ctx.textAlign = 'center';
   ctx.fillStyle = '#94a3b8';
   ctx.font = '500 24px system-ui, -apple-system, sans-serif';
-  ctx.fillText('NamecardSys 數位名片', W / 2, H - 46);
+  ctx.fillText('NCS鑫雲人脈系統 · 數位名片', W / 2, H - 46);
 
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(

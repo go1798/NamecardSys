@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../services/api';
 import { isPlatformBiometricAvailable, unlockWithBiometric } from '../utils/webauthn';
+import { LegalDocsModal, type LegalDocType } from './LegalDocsModal';
 import type { UserSummary } from '../types';
 
 interface PasscodeLockScreenProps {
@@ -35,6 +36,7 @@ export function PasscodeLockScreen({
   const [submitting, setSubmitting] = useState(false);
   const [biometricLoading, setBiometricLoading] = useState(false);
   const [biometricSupported, setBiometricSupported] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
 
   useEffect(() => {
     if (needsInitialSetup) setMode('register');
@@ -123,11 +125,11 @@ export function PasscodeLockScreen({
             )}
           </div>
 
-          <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">NamecardSys</h1>
+          <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">NCS鑫雲人脈系統</h1>
           <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
             {needsInitialSetup
-              ? '首次升級多用戶系統：建立第一位管理員帳號'
-              : '個人專屬雲端名片人脈系統 · 帳號獨立隔離'}
+              ? '首次系統初始化：建立第一位管理員帳號'
+              : '鑫動力整合行銷 · 專屬雲端人脈管理平台'}
           </p>
         </div>
 
@@ -305,7 +307,36 @@ export function PasscodeLockScreen({
             💡 登入後可至「設定 → 應用加鎖與隱私」綁定個人專屬 Apple Face ID / Touch ID
           </p>
         )}
+
+        {/* 台灣法規告知與條款查閱入口 */}
+        <div className="mt-5 border-t border-slate-100 pt-3.5 text-center text-[11px] text-slate-400 dark:border-white/10 dark:text-zinc-500">
+          <p>
+            登入或註冊即代表您同意本系統之
+            <button
+              type="button"
+              onClick={() => setLegalDoc('terms')}
+              className="mx-0.5 font-semibold text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer"
+            >
+              《服務條款》
+            </button>
+            與
+            <button
+              type="button"
+              onClick={() => setLegalDoc('privacy')}
+              className="mx-0.5 font-semibold text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer"
+            >
+              《隱私權條款》
+            </button>
+          </p>
+          <p className="mt-1 text-[10px]">© {new Date().getFullYear()} 鑫動力整合行銷 版權所有</p>
+        </div>
       </div>
+
+      <LegalDocsModal
+        docType={legalDoc}
+        onSwitchDoc={setLegalDoc}
+        onClose={() => setLegalDoc(null)}
+      />
     </div>
   );
 }

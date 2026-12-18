@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env.js';
 import type { UserRole } from '../types/index.js';
 import { userService } from '../services/user.service.js';
+import { consumeDownloadTicket } from './security.js';
 
 export interface AuthTokenPayload {
   userId: string;
@@ -17,6 +18,8 @@ declare global {
       authUser?: {
         id: string;
         role: UserRole;
+        email: string;
+        allowBatchExport: boolean;
       };
     }
   }
@@ -66,7 +69,9 @@ export function parseUserToken(token: string | undefined | null): AuthTokenPaylo
   }
 
   try {
-    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as Partial<AuthTokenPayload>;
+    const decoded = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf-8')
+    ) as Partial<AuthTokenPayload>;
     if (
       decoded.v === 3 &&
       typeof decoded.userId === 'string' &&
@@ -85,13 +90,14 @@ export function parseUserToken(token: string | undefined | null): AuthTokenPaylo
 export function extractTokenFromRequest(req: Request): string | null {
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith('Bearer ')) return authHeader.slice(7).trim();
+  // 相容舊版網址參數（新版前端下載全面改走一次性 60 秒 ?ticket=）
   if (typeof req.query.token === 'string' && req.query.token.trim()) return req.query.token.trim();
   return null;
 }
 
 /**
  * 多用戶存取驗證中介軟體：
- * 驗證 Bearer Token / ?token=，確認帳號存在且未停用，將 req.authUser 注入後續路由
+ * 支援 Authorization Bearer Token 或 60 秒一次性下載憑證（?ticket=），確認帳號存在且未停用
  */
 export async function requireAuth(
   req: Request,
@@ -99,9 +105,27 @@ export async function requireAuth(
   next: NextFunction
 ): Promise<void> {
   try {
-    const token = extractTokenFromRequest(req);
-    const parsed = parseUserToken(token);
-    if (!parsed) {
+    let resolvedUserId: string | null = null;
+
+    // 1. 優先檢驗一次性短效下載憑證（?ticket=）
+    const rawTicket = typeof req.query.ticket === 'string' ? req.query.ticket.trim() : '';
+    if (rawTicket) {
+      const ticketData = consumeDownloadTicket(rawTicket);
+      if (ticketData) {
+        resolvedUserId = ticketData.userId;
+      }
+    }
+
+    // 2. 標準 Bearer Token 驗證
+    if (!resolvedUserId) {
+      const token = extractTokenFromRequest(req);
+      const parsed = parseUserToken(token);
+      if (parsed) {
+        resolvedUserId = parsed.userId;
+      }
+    }
+
+    if (!resolvedUserId) {
       res.status(401).json({
         error: '請先登入帳號後再操作',
         auth_required: true,
@@ -109,7 +133,7 @@ export async function requireAuth(
       return;
     }
 
-    const user = await userService.findById(parsed.userId);
+    const user = await userService.findById(resolvedUserId);
     if (!user || !user.is_active) {
       res.status(401).json({
         error: '此帳號不存在或已被管理員停用',
@@ -118,7 +142,12 @@ export async function requireAuth(
       return;
     }
 
-    req.authUser = { id: user.id, role: user.role };
+    req.authUser = {
+      id: user.id,
+      role: user.role,
+      email: user.email,
+      allowBatchExport: user.role === 'admin' ? true : user.allow_batch_export,
+    };
     next();
   } catch (err) {
     next(err);

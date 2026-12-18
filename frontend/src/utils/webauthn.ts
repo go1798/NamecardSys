@@ -73,13 +73,13 @@ export async function registerBiometricPasskey(user?: {
     publicKey: {
       challenge: base64UrlToUint8Array(opts.challenge) as BufferSource,
       rp: {
-        name: 'NamecardSys 雲端名片夾',
+        name: 'NCS鑫雲人脈系統',
         id: opts.rp_id,
       },
       user: {
         id: userIdBytes as BufferSource,
-        name: user?.email || 'owner@namecardsys',
-        displayName: user?.display_name || 'NamecardSys 用戶',
+        name: user?.email || 'user@ncs',
+        displayName: user?.display_name || 'NCS鑫雲人脈用戶',
       },
       pubKeyCredParams: [
         { type: 'public-key', alg: -7 }, // ES256 (Apple Secure Enclave 首選)

@@ -6,6 +6,7 @@ export interface UserSummary {
   display_name: string;
   role: UserRole;
   is_active: boolean;
+  allow_batch_export?: boolean;
   monthly_scan_quota: number;
   ai_scan_count: number;
   ai_scan_month: string;
@@ -13,6 +14,22 @@ export interface UserSummary {
   last_login_at: string | null;
   created_at: string;
   card_count?: number;
+}
+
+export interface SecuritySettings {
+  anti_copy_enabled: boolean;
+  watermark_enabled: boolean;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  user_id: string | null;
+  user_email: string | null;
+  action: string;
+  detail: Record<string, unknown>;
+  ip_address: string | null;
+  user_agent: string | null;
+  created_at: string;
 }
 
 export type PhoneType = 'mobile' | 'office' | 'fax' | 'other';

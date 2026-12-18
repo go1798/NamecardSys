@@ -56,7 +56,7 @@ export function DesktopTopNav({
               <Sparkles className="h-4 w-4" />
             </span>
             <span className="hidden lg:inline text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
-              NamecardSys
+              NCS鑫雲人脈系統
             </span>
           </button>
 

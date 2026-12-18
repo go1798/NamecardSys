@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
+import { issueDownloadTicket } from '../middleware/security.js';
 import { listCardsQuerySchema, uuidParamSchema } from '../schemas/validation.js';
 import { cardService } from '../services/card.service.js';
+import { auditService } from '../services/audit.service.js';
 import { cardsToVCardBatch, cardToVCard } from '../services/vcard.service.js';
 import { generateExcelBackup } from '../services/excel.service.js';
 import {
@@ -14,6 +16,34 @@ import {
 
 export const exportRouter = Router();
 
+function ensureBatchExportAllowed(req: Express.Request): void {
+  if (!req.authUser?.allowBatchExport) {
+    throw new HttpError(403, '您的帳號目前未開放批次匯出權限，請聯繫系統管理員開通');
+  }
+}
+
+/**
+ * POST /api/export/ticket
+ * 核發 60 秒一次性下載憑證（取代網址列暴露長期 Token）
+ */
+exportRouter.post(
+  '/ticket',
+  asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        scope: z.enum(['single', 'batch']).default('batch'),
+      })
+      .parse(req.body ?? {});
+
+    if (body.scope === 'batch') {
+      ensureBatchExportAllowed(req);
+    }
+
+    const ticket = issueDownloadTicket(req.authUser!.id, req.authUser!.role);
+    res.json({ ticket, expires_in_seconds: 60 });
+  })
+);
+
 /**
  * GET /api/export/vcf
  * 批次匯出篩選後的名片為 vCard 3.0 (.vcf)，支援 unsynced_only=true 增量匯出
@@ -21,6 +51,7 @@ export const exportRouter = Router();
 exportRouter.get(
   '/vcf',
   asyncHandler(async (req, res) => {
+    ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
     const { items } = await cardService.listCards(userId, filters);
@@ -28,10 +59,18 @@ exportRouter.get(
     const dateStamp = new Date().toISOString().slice(0, 10);
     const suffix = filters.unsynced_only ? '-new' : '';
 
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: 'export_vcf',
+      detail: { count: items.length, unsynced_only: Boolean(filters.unsynced_only) },
+      req,
+    });
+
     res.setHeader('Content-Type', 'text/vcard; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="namecards${suffix}-${dateStamp}.vcf"`
+      `attachment; filename="ncs-cards${suffix}-${dateStamp}.vcf"`
     );
     res.send(content);
   })
@@ -39,7 +78,6 @@ exportRouter.get(
 
 /**
  * POST /api/export/mark-phone-synced
- * 將已匯出至手機通訊錄的名片標記為 synced_to_phone_at = NOW()
  */
 exportRouter.post(
   '/mark-phone-synced',
@@ -82,16 +120,25 @@ exportRouter.get(
 
 /**
  * GET /api/export/xlsx
- * 匯出多工作表 Excel 備份檔（名片與商工總表 + 互動跟進紀錄 + 收送禮紀錄）
+ * 匯出多工作表 Excel 備份檔
  */
 exportRouter.get(
   '/xlsx',
   asyncHandler(async (req, res) => {
+    ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
     const { items } = await cardService.listCards(userId, filters);
     const buffer = await generateExcelBackup(items);
     const dateStamp = new Date().toISOString().slice(0, 10);
+
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: 'export_xlsx',
+      detail: { count: items.length },
+      req,
+    });
 
     res.setHeader(
       'Content-Type',
@@ -99,7 +146,7 @@ exportRouter.get(
     );
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="namecards-backup-${dateStamp}.xlsx"`
+      `attachment; filename="ncs-backup-${dateStamp}.xlsx"`
     );
     res.send(buffer);
   })
@@ -107,11 +154,11 @@ exportRouter.get(
 
 /**
  * GET /api/export/csv?format=google|outlook|crm
- * 針對 Google 通訊錄 / Outlook / Salesforce & HubSpot CRM 客製欄位之 UTF-8 BOM CSV
  */
 exportRouter.get(
   '/csv',
   asyncHandler(async (req, res) => {
+    ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const formatParsed = z
       .enum(['google', 'outlook', 'crm'])
@@ -122,10 +169,18 @@ exportRouter.get(
     const csv = generateCsvByFormat(formatParsed as CsvExportFormat, items);
     const dateStamp = new Date().toISOString().slice(0, 10);
 
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: `export_csv_${formatParsed}`,
+      detail: { count: items.length },
+      req,
+    });
+
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="namecards-${formatParsed}-${dateStamp}.csv"`
+      `attachment; filename="ncs-${formatParsed}-${dateStamp}.csv"`
     );
     res.send(csv);
   })
@@ -133,19 +188,27 @@ exportRouter.get(
 
 /**
  * GET /api/export/json-backup
- * 匯出當前用戶完整帳號 JSON 備份（名片、圖片、備忘、收送禮、標籤、個人數位名片）
  */
 exportRouter.get(
   '/json-backup',
   asyncHandler(async (req, res) => {
+    ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const backup = await buildFullAccountJsonBackup(userId);
     const dateStamp = new Date().toISOString().slice(0, 10);
 
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: 'export_json_backup',
+      detail: { cards: backup.cards.length },
+      req,
+    });
+
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="namecardsys-full-backup-${dateStamp}.json"`
+      `attachment; filename="ncs-full-backup-${dateStamp}.json"`
     );
     res.send(JSON.stringify(backup, null, 2));
   })
@@ -153,13 +216,19 @@ exportRouter.get(
 
 /**
  * POST /api/export/json-restore
- * 匯入並還原帳號完整 JSON 備份至當前登入帳號
  */
 exportRouter.post(
   '/json-restore',
   asyncHandler(async (req, res) => {
     const userId = req.authUser!.id;
     const result = await restoreFullAccountJsonBackup(userId, req.body);
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: 'restore_json_backup',
+      detail: result as unknown as Record<string, unknown>,
+      req,
+    });
     res.status(201).json({ ok: true, ...result });
   })
 );

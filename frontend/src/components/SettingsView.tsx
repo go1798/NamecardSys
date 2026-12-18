@@ -57,6 +57,7 @@ import {
 } from '../utils/webauthn';
 import { SyncHubSubPage } from './settings/SyncHubSubPage';
 import { AdminUsersSubPage } from './settings/AdminUsersSubPage';
+import { LegalDocsModal, type LegalDocType } from './LegalDocsModal';
 
 interface SettingsViewProps {
   currentUser: UserSummary | null;
@@ -159,6 +160,7 @@ export function SettingsView({
   onToast,
 }: SettingsViewProps) {
   const [subPage, setSubPage] = useState<SubPageKey>(null);
+  const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
   // Account sub-page states
@@ -912,7 +914,7 @@ export function SettingsView({
           </div>
         )}
 
-        {/* 8. 關於本程式 */}
+        {/* 8. 關於本程式（精簡版＋鑫動力整合行銷版權宣告＋台灣法規條款） */}
         {subPage === 'about' && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center space-y-3 dark:border-white/10 dark:bg-[#18181b]">
@@ -921,17 +923,14 @@ export function SettingsView({
               </div>
               <div>
                 <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                  NamecardSys 雲端名片人脈系統
+                  NCS鑫雲人脈系統
                 </h3>
                 <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                   <Shield className="h-3.5 w-3.5" />
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  NamecardSys v3.1 · 多用戶雲端專屬架構
+                  v3.2 · 多用戶雲端專屬架構
                 </p>
               </div>
-              <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-                專為跨裝置打造的個人與團隊雲端名片管理系統，主打零廠商綁定、即時抓邊掃描、高精度 AI 結構化辨識、台灣經濟部商工登記自動補齊與收送禮人脈經營。
-              </p>
             </div>
 
             <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 text-xs dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
@@ -953,12 +952,39 @@ export function SettingsView({
                   {cards.length} 張
                 </span>
               </div>
-              <div className="flex items-center justify-between px-4 py-3">
-                <span className="text-slate-500 dark:text-zinc-400">資料主權</span>
-                <span className="font-semibold text-slate-800 dark:text-zinc-200">
-                  支援完整 JSON / Excel / VCF 隨時匯出
-                </span>
-              </div>
+            </div>
+
+            {/* 隱私權條款與服務條款入口 */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+              <button
+                type="button"
+                onClick={() => setLegalDoc('privacy')}
+                className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>隱私權條款</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalDoc('terms')}
+                className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>服務條款</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </button>
+            </div>
+
+            {/* 鑫動力整合行銷版權宣告專屬畫面 */}
+            <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 to-indigo-50/50 p-5 text-center space-y-1.5 dark:border-white/10 dark:from-[#18181b] dark:to-indigo-950/20">
+              <p className="text-sm font-extrabold tracking-wide text-slate-900 dark:text-white">
+                鑫動力整合行銷
+              </p>
+              <p className="text-xs font-semibold text-slate-600 dark:text-zinc-300">
+                版權所有 · 翻印必究
+              </p>
+              <p className="pt-1 font-mono text-[11px] text-slate-400 dark:text-zinc-500">
+                © {new Date().getFullYear()} 鑫動力整合行銷 All Rights Reserved.
+              </p>
             </div>
           </div>
         )}
@@ -967,6 +993,12 @@ export function SettingsView({
         {subPage === 'admin' && currentUser?.role === 'admin' && (
           <AdminUsersSubPage currentUser={currentUser} onToast={onToast} />
         )}
+
+        <LegalDocsModal
+          docType={legalDoc}
+          onSwitchDoc={setLegalDoc}
+          onClose={() => setLegalDoc(null)}
+        />
       </div>
     );
   }
@@ -1171,7 +1203,7 @@ export function SettingsView({
               關於本程式
             </span>
             <span className="flex items-center gap-1.5 text-xs text-slate-400">
-              v3.1
+              v3.2
               <ChevronRight className="h-4 w-4 text-slate-400" />
             </span>
           </button>

@@ -7,6 +7,7 @@ import { pool } from './db/pool.js';
 import { applySchema } from './db/migrate.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/auth.js';
+import { createRateLimiter } from './middleware/security.js';
 import { healthRouter } from './routes/health.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { scanRouter } from './routes/scan.routes.js';
@@ -20,21 +21,38 @@ import { voiceRouter } from './routes/voice.routes.js';
 export function createApp(): express.Express {
   const app = express();
 
+  app.set('trust proxy', 1);
+
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'no-referrer' },
+      hsts: env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
     })
   );
 
-  const allowedOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim());
+  const allowedOrigins = env.CORS_ORIGIN.split(',')
+    .map((o) => o.trim().replace(/\/$/, ''))
+    .filter(Boolean);
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        // 允許無 Origin（如原生 App、健康檢查、同源請求）與本機開發環境
+        if (!origin) {
           callback(null, true);
-        } else {
-          callback(null, true); // 個人跨裝置 LAN/Tailscale 存取容錯
+          return;
         }
+        const normalized = origin.replace(/\/$/, '');
+        if (
+          allowedOrigins.includes('*') ||
+          allowedOrigins.includes(normalized) ||
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)
+        ) {
+          callback(null, true);
+          return;
+        }
+        callback(new Error(`CORS 拒絕未授權來源：${origin}`));
       },
       credentials: true,
     })
@@ -52,14 +70,27 @@ export function createApp(): express.Express {
   app.use('/api/auth', authRouter);
   app.use('/api/public/profiles', publicProfilesRouter);
 
-  // 私人資料 API 路由（若設定 ACCESS_PASSCODE 則全面驗證 Bearer Token）
-  app.use('/api/scan', requireAuth, scanRouter);
-  app.use('/api/cards', requireAuth, cardsRouter);
-  app.use('/api/tags', requireAuth, tagsRouter);
-  app.use('/api/export', requireAuth, exportRouter);
-  app.use('/api/my-profiles', requireAuth, profilesRouter);
-  app.use('/api/gifts', requireAuth, giftsRouter);
-  app.use('/api/voice', requireAuth, voiceRouter);
+  // 私人資料 API 路由（驗證身分＋速率限制防爬蟲）
+  const apiRateLimit = createRateLimiter({
+    keyPrefix: 'api',
+    windowMs: 60 * 1000,
+    max: 120,
+    message: '請求過於頻繁，請稍候片刻再試',
+  });
+  const aiRateLimit = createRateLimiter({
+    keyPrefix: 'ai',
+    windowMs: 60 * 1000,
+    max: 20,
+    message: 'AI 辨識請求頻率已達每分鐘上限，請稍候再試',
+  });
+
+  app.use('/api/scan', requireAuth, aiRateLimit, scanRouter);
+  app.use('/api/cards', requireAuth, apiRateLimit, cardsRouter);
+  app.use('/api/tags', requireAuth, apiRateLimit, tagsRouter);
+  app.use('/api/export', requireAuth, apiRateLimit, exportRouter);
+  app.use('/api/my-profiles', requireAuth, apiRateLimit, profilesRouter);
+  app.use('/api/gifts', requireAuth, apiRateLimit, giftsRouter);
+  app.use('/api/voice', requireAuth, aiRateLimit, voiceRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: '找不到指定的 API 路徑' });

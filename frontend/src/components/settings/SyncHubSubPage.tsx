@@ -75,7 +75,8 @@ export function SyncHubSubPage({
     }
     setSyncingPhone(true);
     try {
-      const url = apiClient.getExportVcfUrl({ q: '' }, undefined, { unsyncedOnly: true });
+      const ticket = await apiClient.createDownloadTicket('batch');
+      const url = apiClient.getExportVcfUrl({ q: '' }, undefined, { unsyncedOnly: true, ticket });
       triggerDownload(url);
       const ids = unsyncedCards.map((c) => c.id);
       await apiClient.markPhoneSynced(ids);
@@ -88,22 +89,32 @@ export function SyncHubSubPage({
     }
   };
 
-  const handleCsvExport = (format: 'google' | 'outlook' | 'crm', label: string) => {
+  const handleCsvExport = async (format: 'google' | 'outlook' | 'crm', label: string) => {
     if (isDemoMode) {
       onToast('請先連線雲端後端即可匯出客製化 CSV 檔案');
       return;
     }
-    triggerDownload(apiClient.getExportCsvUrl(format, { q: '' }));
-    onToast(`正在下載 ${label} 標準格式 CSV（含 UTF-8 BOM 防亂碼）`);
+    try {
+      const ticket = await apiClient.createDownloadTicket('batch');
+      triggerDownload(apiClient.getExportCsvUrl(format, { q: '' }, ticket));
+      onToast(`正在下載 ${label} 標準格式 CSV（含 UTF-8 BOM 防亂碼）`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '無法匯出 CSV');
+    }
   };
 
-  const handleJsonBackupDownload = () => {
+  const handleJsonBackupDownload = async () => {
     if (isDemoMode) {
       onToast('請先連線雲端後端即可下載完整帳號 JSON 備份');
       return;
     }
-    triggerDownload(apiClient.getJsonBackupUrl());
-    onToast('正在下載完整帳號 JSON 備份（含名片、圖片、備忘、收送禮、標籤與個人名片）');
+    try {
+      const ticket = await apiClient.createDownloadTicket('batch');
+      triggerDownload(apiClient.getJsonBackupUrl(ticket));
+      onToast('正在下載完整帳號 JSON 備份（含名片、圖片、備忘、收送禮、標籤與個人名片）');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '無法下載完整 JSON 備份');
+    }
   };
 
   const handleVcfFileSelected = async (file: File | undefined) => {

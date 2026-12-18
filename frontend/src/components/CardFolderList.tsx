@@ -411,7 +411,7 @@ export function CardFolderList({
                         ) : (
                           <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-slate-800 to-slate-900 p-2 text-white">
                             <span className="truncate text-[9px] text-indigo-300">
-                              {card.company_name || 'NamecardSys'}
+                              {card.company_name || 'NCS鑫雲人脈'}
                             </span>
                             <span className="truncate text-xs font-bold">{displayName}</span>
                           </div>

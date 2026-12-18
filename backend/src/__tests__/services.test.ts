@@ -20,6 +20,13 @@ import {
   extractJsonObjectFromText,
   normalizeGiftAnalysis,
 } from '../services/giftVision.service.js';
+import {
+  checkLoginLockout,
+  clearLoginFailure,
+  consumeDownloadTicket,
+  issueDownloadTicket,
+  recordLoginFailure,
+} from '../middleware/security.js';
 import type { CandidateCompany, CardRecord } from '../types/index.js';
 
 describe('Gemini Vision Normalization & Anti-Hallucination', () => {
@@ -344,5 +351,30 @@ describe('Gift Vision Price Lookup Normalization', () => {
     assert.equal(normalized.used_web_search, true);
     assert.equal(normalized.suggested_occasion, '中秋');
     assert.equal(normalized.sources.length, 1);
+  });
+});
+
+describe('Enterprise Security Controls (One-Time Download Ticket & Login Lockout)', () => {
+  it('issues one-time download tickets that are consumed and rejected on replay', () => {
+    const ticket = issueDownloadTicket('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'member');
+    const first = consumeDownloadTicket(ticket);
+    assert.ok(first);
+    assert.equal(first?.userId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    // Second use (replay attack) must fail
+    assert.equal(consumeDownloadTicket(ticket), null);
+  });
+
+  it('locks login after 5 consecutive failures and clears on success', () => {
+    const email = 'lock-test@example.com';
+    clearLoginFailure(email);
+    for (let i = 0; i < 4; i++) {
+      const r = recordLoginFailure(email);
+      assert.equal(r.locked, false);
+    }
+    const fifth = recordLoginFailure(email);
+    assert.equal(fifth.locked, true);
+    assert.equal(checkLoginLockout(email).locked, true);
+    clearLoginFailure(email);
+    assert.equal(checkLoginLockout(email).locked, false);
   });
 });

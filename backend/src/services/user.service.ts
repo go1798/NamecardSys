@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { query, withTransaction } from '../db/pool.js';
 import { env } from '../config/env.js';
-import type { UserRole, UserSummary } from '../types/index.js';
+import type { SecuritySettings, UserRole, UserSummary } from '../types/index.js';
 
 interface RawUserRow {
   id: string;
@@ -10,6 +10,7 @@ interface RawUserRow {
   display_name: string;
   role: UserRole;
   is_active: boolean;
+  allow_batch_export?: boolean;
   monthly_scan_quota: number;
   ai_scan_count: number;
   ai_scan_month: string;
@@ -26,6 +27,7 @@ function mapUser(row: RawUserRow): UserSummary {
     display_name: row.display_name,
     role: row.role,
     is_active: Boolean(row.is_active),
+    allow_batch_export: row.role === 'admin' ? true : row.allow_batch_export !== false,
     monthly_scan_quota: Number(row.monthly_scan_quota ?? 100),
     ai_scan_count: Number(row.ai_scan_count ?? 0),
     ai_scan_month: row.ai_scan_month,
@@ -250,15 +252,59 @@ export class UserService {
     return res.rows.map(mapUser);
   }
 
+  public async getSecuritySettings(): Promise<SecuritySettings> {
+    const res = await query<{ key: string; value: string }>(
+      `SELECT key, value FROM app_settings WHERE key IN ('anti_copy_enabled', 'watermark_enabled')`
+    );
+    const map = new Map(res.rows.map((r) => [r.key, r.value]));
+    return {
+      anti_copy_enabled: map.get('anti_copy_enabled') === 'true',
+      watermark_enabled: map.get('watermark_enabled') === 'true',
+    };
+  }
+
+  public async setSecuritySettings(patch: Partial<SecuritySettings>): Promise<SecuritySettings> {
+    if (patch.anti_copy_enabled !== undefined) {
+      await query(
+        `
+        INSERT INTO app_settings (key, value, updated_at)
+        VALUES ('anti_copy_enabled', $1, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        `,
+        [String(Boolean(patch.anti_copy_enabled))]
+      );
+    }
+    if (patch.watermark_enabled !== undefined) {
+      await query(
+        `
+        INSERT INTO app_settings (key, value, updated_at)
+        VALUES ('watermark_enabled', $1, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        `,
+        [String(Boolean(patch.watermark_enabled))]
+      );
+    }
+    return this.getSecuritySettings();
+  }
+
   public async adminUpdateUser(
     targetUserId: string,
-    patch: { is_active?: boolean; monthly_scan_quota?: number; role?: UserRole }
+    patch: {
+      is_active?: boolean;
+      allow_batch_export?: boolean;
+      monthly_scan_quota?: number;
+      role?: UserRole;
+    }
   ): Promise<UserSummary | null> {
     const fields: string[] = [];
     const values: unknown[] = [];
     if (patch.is_active !== undefined) {
       values.push(patch.is_active);
       fields.push(`is_active = $${values.length}`);
+    }
+    if (patch.allow_batch_export !== undefined) {
+      values.push(patch.allow_batch_export);
+      fields.push(`allow_batch_export = $${values.length}`);
     }
     if (patch.monthly_scan_quota !== undefined) {
       values.push(patch.monthly_scan_quota);

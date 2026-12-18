@@ -67,7 +67,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
           href={`${window.location.origin}${window.location.pathname}`}
           className="mt-4 rounded-full bg-indigo-600 px-5 py-2 text-xs font-semibold text-white"
         >
-          返回 NamecardSys
+          返回 NCS鑫雲人脈系統
         </a>
       </div>
     );
@@ -224,7 +224,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
             )}
           </div>
 
-          <p className="mt-6 text-[11px] text-zinc-500">Powered by NamecardSys</p>
+          <p className="mt-6 text-[11px] text-zinc-500">Powered by NCS鑫雲人脈系統 · 鑫動力整合行銷</p>
         </div>
       </div>
     </div>

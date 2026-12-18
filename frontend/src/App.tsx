@@ -8,6 +8,7 @@ import type {
   CardRecord,
   MyProfile,
   NoteType,
+  SecuritySettings,
   TagRecord,
   UserSummary,
 } from './types';
@@ -40,6 +41,10 @@ import { ProfileShareSheet } from './components/ProfileShareSheet';
 import { VoiceMemoModal } from './components/VoiceMemoModal';
 import { PublicProfileView } from './components/PublicProfileView';
 import { PasscodeLockScreen } from './components/PasscodeLockScreen';
+import {
+  SecurityWatermarkOverlay,
+  useAntiCopyGuard,
+} from './components/SecurityWatermarkOverlay';
 
 function parsePublicProfileSlug(): string | null {
   if (typeof window === 'undefined') return null;
@@ -92,6 +97,10 @@ export function App() {
   const [authRequired, setAuthRequired] = useState(false);
   const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>({
+    anti_copy_enabled: false,
+    watermark_enabled: false,
+  });
   const [webauthnRegistered, setWebauthnRegistered] = useState(false);
   const [health, setHealth] = useState<HealthStatus>({ ok: false });
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -138,6 +147,9 @@ export function App() {
           setNeedsInitialSetup(Boolean(authStatus.needs_initial_setup));
           setWebauthnRegistered(Boolean(authStatus.webauthn_registered));
           setCurrentUser(authStatus.user ?? null);
+          if (authStatus.security_settings) {
+            setSecuritySettings(authStatus.security_settings);
+          }
           if (authStatus.auth_enabled && !authStatus.authenticated) {
             setIsDemoMode(false);
             setAuthRequired(true);
@@ -272,6 +284,11 @@ export function App() {
     () => profiles.find((p) => p.is_default) ?? profiles[0] ?? null,
     [profiles]
   );
+
+  const isNonAdminMember = Boolean(currentUser && currentUser.role !== 'admin' && !isDemoMode);
+  const enforceAntiCopy = isNonAdminMember && securitySettings.anti_copy_enabled;
+  const enforceWatermark = isNonAdminMember && securitySettings.watermark_enabled;
+  useAntiCopyGuard(enforceAntiCopy);
 
   // 公開數位名片連結（#/p/:slug）直接免登入展示
   if (publicSlug) {
@@ -619,7 +636,16 @@ export function App() {
       if (isDemoMode) {
         downloadVCardFile([savedCard], `${savedCard.full_name || savedCard.english_name || 'contact'}.vcf`);
       } else {
-        window.open(apiClient.getExportVcfUrl({ q: '' }, savedCard.id), '_blank', 'noopener,noreferrer');
+        void apiClient
+          .createDownloadTicket('single')
+          .then((ticket) => {
+            window.open(
+              apiClient.getExportVcfUrl({ q: '' }, savedCard.id, { ticket }),
+              '_blank',
+              'noopener,noreferrer'
+            );
+          })
+          .catch(() => undefined);
       }
     }
     // 2. 自動保存名片圖檔到相簿 / 本機下載
@@ -722,16 +748,27 @@ export function App() {
     const dateStamp = new Date().toISOString().slice(0, 10);
     if (isDemoMode) {
       const target = customFilters ? filterCardsLocally(cards, customFilters) : visibleCards;
-      downloadVCardFile(target, `namecards-demo-${dateStamp}.vcf`);
+      downloadVCardFile(target, `ncs-demo-${dateStamp}.vcf`);
       showToast(`已匯出 ${target.length} 筆聯絡人為 vCard 3.0 (.vcf)`);
       return;
     }
-    window.location.href = apiClient.getExportVcfUrl(activeFilters);
+    void apiClient
+      .createDownloadTicket('batch')
+      .then((ticket) => {
+        window.location.href = apiClient.getExportVcfUrl(activeFilters, undefined, { ticket });
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : '無法執行批次匯出');
+      });
   };
 
   const handleExportSelectedVcf = (selectedCards: CardRecord[]) => {
+    if (currentUser && currentUser.role !== 'admin' && currentUser.allow_batch_export === false) {
+      showToast('您的帳號目前未開放批次匯出權限，請聯繫系統管理員');
+      return;
+    }
     const dateStamp = new Date().toISOString().slice(0, 10);
-    downloadVCardFile(selectedCards, `namecards-selected-${dateStamp}.vcf`);
+    downloadVCardFile(selectedCards, `ncs-selected-${dateStamp}.vcf`);
     showToast(`已匯出選取的 ${selectedCards.length} 筆聯絡人 (.vcf)`);
   };
 
@@ -741,7 +778,14 @@ export function App() {
       showToast(`已匯出「${card.full_name || '聯絡人'}」vCard 3.0`);
       return;
     }
-    window.location.href = apiClient.getExportVcfUrl(filters, card.id);
+    void apiClient
+      .createDownloadTicket('single')
+      .then((ticket) => {
+        window.location.href = apiClient.getExportVcfUrl(filters, card.id, { ticket });
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : '無法匯出聯絡人');
+      });
   };
 
   const handleExportXlsx = (customFilters?: CardFilters) => {
@@ -749,11 +793,18 @@ export function App() {
     const dateStamp = new Date().toISOString().slice(0, 10);
     if (isDemoMode) {
       const target = customFilters ? filterCardsLocally(cards, customFilters) : visibleCards;
-      downloadOfflineCsvFallback(target, `namecards-demo-${dateStamp}.csv`);
+      downloadOfflineCsvFallback(target, `ncs-demo-${dateStamp}.csv`);
       showToast('試用模式已匯出 Excel 相容 CSV 備份');
       return;
     }
-    window.location.href = apiClient.getExportXlsxUrl(activeFilters);
+    void apiClient
+      .createDownloadTicket('batch')
+      .then((ticket) => {
+        window.location.href = apiClient.getExportXlsxUrl(activeFilters, ticket);
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : '無法匯出 Excel');
+      });
   };
 
   const handleRetryCloudConnection = async () => {
@@ -766,13 +817,22 @@ export function App() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#f5f5f7] text-slate-600 dark:bg-[#0b0b0d] dark:text-zinc-300">
         <Loader2 className="h-7 w-7 animate-spin text-indigo-500" />
-        <p className="text-sm font-medium">正在載入 NamecardSys 名片夾...</p>
+        <p className="text-sm font-medium">正在載入 NCS鑫雲人脈系統...</p>
       </div>
     );
   }
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#f5f5f7] text-slate-900 dark:bg-[#0b0b0d] dark:text-[#f5f5f7]">
+    <div
+      className={`flex h-dvh w-full flex-col overflow-hidden bg-[#f5f5f7] text-slate-900 dark:bg-[#0b0b0d] dark:text-[#f5f5f7] ${
+        enforceAntiCopy ? 'select-none' : ''
+      }`}
+    >
+      {/* 動態個人斜紋浮水印（管理員開啟時針對一般成員生效） */}
+      <SecurityWatermarkOverlay
+        enabled={enforceWatermark}
+        label={currentUser?.email || ''}
+      />
       {/* 電腦／平板版頂部橫向導覽列（>= 768px 固定常駐顯示，手機版改顯示底部懸浮導覽列） */}
       <DesktopTopNav
         activeTab={activeTab}
@@ -793,6 +853,7 @@ export function App() {
         <div className="flex-1 overflow-y-auto">
           <HomeView
             cards={statsSource}
+            tags={tags}
             profiles={profiles}
             alertCount={alertCount}
             onQuickSearch={(kw) => {
@@ -816,10 +877,12 @@ export function App() {
                 q: '',
                 starred: preset?.starred,
                 needs_review: preset?.needs_review,
+                tag_id: preset?.tag_id,
               });
               setMobileShowDetail(false);
               setActiveTab('cards');
             }}
+            onSelectCard={(id) => handleSelectCard(id, false)}
           />
         </div>
       )}

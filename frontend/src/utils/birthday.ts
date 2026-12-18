@@ -163,7 +163,7 @@ export function exportBirthdaysIcs(cards: CardRecord[]): number {
   const ics = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//NamecardSys//Birthday Reminders//ZH',
+    'PRODID:-//NCS//Birthday Reminders//ZH',
     'CALSCALE:GREGORIAN',
     ...events,
     'END:VCALENDAR',

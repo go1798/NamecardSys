@@ -7,6 +7,12 @@ import {
   requireAdmin,
   requireAuth,
 } from '../middleware/auth.js';
+import {
+  checkLoginLockout,
+  clearLoginFailure,
+  createRateLimiter,
+  recordLoginFailure,
+} from '../middleware/security.js';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
 import {
   consumeChallenge,
@@ -15,9 +21,17 @@ import {
   webAuthnService,
 } from '../services/webauthn.service.js';
 import { userService } from '../services/user.service.js';
+import { auditService } from '../services/audit.service.js';
 import { uuidParamSchema } from '../schemas/validation.js';
 
 export const authRouter = Router();
+
+const authRateLimit = createRateLimiter({
+  keyPrefix: 'auth',
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: '驗證嘗試過於頻繁，請 15 分鐘後再試',
+});
 
 const registerSchema = z.object({
   email: z.string().trim().email('請輸入有效的 Email 格式'),
@@ -71,12 +85,18 @@ const webAuthnLoginVerifySchema = z.object({
 
 const adminUpdateUserSchema = z.object({
   is_active: z.boolean().optional(),
+  allow_batch_export: z.boolean().optional(),
   monthly_scan_quota: z.coerce.number().int().min(0).max(999999).optional(),
   role: z.enum(['admin', 'member']).optional(),
 });
 
 const inviteCodeUpdateSchema = z.object({
   invite_code: z.string().trim().min(3, '邀請碼至少 3 個字元').max(64),
+});
+
+const securitySettingsUpdateSchema = z.object({
+  anti_copy_enabled: z.boolean().optional(),
+  watermark_enabled: z.boolean().optional(),
 });
 
 authRouter.get(
@@ -86,10 +106,14 @@ authRouter.get(
     const parsed = parseUserToken(token);
     const rpId = typeof req.query.rp_id === 'string' ? req.query.rp_id.trim() : undefined;
 
-    const [totalUsers, creds, currentUser] = await Promise.all([
+    const [totalUsers, creds, currentUser, securitySettings] = await Promise.all([
       userService.countUsers().catch(() => 0),
       webAuthnService.listCredentials(rpId).catch(() => []),
       parsed ? userService.findById(parsed.userId).catch(() => null) : Promise.resolve(null),
+      userService.getSecuritySettings().catch(() => ({
+        anti_copy_enabled: false,
+        watermark_enabled: false,
+      })),
     ]);
 
     const activeUser = currentUser && currentUser.is_active ? currentUser : null;
@@ -99,6 +123,7 @@ authRouter.get(
       needs_initial_setup: totalUsers === 0,
       authenticated: Boolean(activeUser),
       user: activeUser,
+      security_settings: securitySettings,
       webauthn_registered: creds.length > 0,
       webauthn_count: creds.length,
     });
@@ -107,6 +132,7 @@ authRouter.get(
 
 authRouter.post(
   '/register',
+  authRateLimit,
   asyncHandler(async (req, res) => {
     const payload = registerSchema.parse(req.body);
     try {
@@ -115,6 +141,13 @@ authRouter.post(
         password: payload.password,
         displayName: payload.display_name,
         inviteCode: payload.invite_code,
+      });
+      void auditService.record({
+        userId: user.id,
+        userEmail: user.email,
+        action: 'register',
+        detail: { role: user.role },
+        req,
       });
       res.status(201).json({
         ok: true,
@@ -129,12 +162,43 @@ authRouter.post(
 
 authRouter.post(
   '/login',
+  authRateLimit,
   asyncHandler(async (req, res) => {
     const { email, password } = loginSchema.parse(req.body);
+
+    const lock = checkLoginLockout(email);
+    if (lock.locked) {
+      throw new HttpError(
+        429,
+        `連續登入失敗次數過多，帳號暫時鎖定 ${lock.retryAfterMinutes} 分鐘，請稍後再試`
+      );
+    }
+
     const user = await userService.authenticate(email, password);
     if (!user) {
-      throw new HttpError(401, 'Email 或密碼不正確，或此帳號已停用');
+      const failState = recordLoginFailure(email);
+      void auditService.record({
+        userEmail: email.toLowerCase(),
+        action: 'login_failed',
+        detail: { locked: failState.locked },
+        req,
+      });
+      throw new HttpError(
+        401,
+        failState.locked
+          ? '密碼錯誤次數過多，已暫時鎖定 15 分鐘'
+          : `Email 或密碼不正確（剩餘 ${failState.remaining} 次機會）`
+      );
     }
+
+    clearLoginFailure(email);
+    void auditService.record({
+      userId: user.id,
+      userEmail: user.email,
+      action: 'login_success',
+      detail: { method: 'password' },
+      req,
+    });
     res.json({
       ok: true,
       token: issueUserToken(user.id, user.role),
@@ -147,9 +211,12 @@ authRouter.get(
   '/me',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const user = await userService.findById(req.authUser!.id);
+    const [user, securitySettings] = await Promise.all([
+      userService.findById(req.authUser!.id),
+      userService.getSecuritySettings(),
+    ]);
     if (!user) throw new HttpError(404, '找不到用戶資料');
-    res.json({ user });
+    res.json({ user, security_settings: securitySettings });
   })
 );
 
@@ -170,6 +237,12 @@ authRouter.post(
     const { current_password, new_password } = changePasswordSchema.parse(req.body);
     try {
       await userService.changePassword(req.authUser!.id, current_password, new_password);
+      void auditService.record({
+        userId: req.authUser!.id,
+        userEmail: req.authUser!.email,
+        action: 'change_password',
+        req,
+      });
       res.json({ ok: true });
     } catch (err) {
       throw new HttpError(400, err instanceof Error ? err.message : '修改密碼失敗');
@@ -177,28 +250,62 @@ authRouter.post(
   })
 );
 
-// --- 管理員專屬路由（邀請碼管理 & 用戶管理） ---
+// --- 管理員專屬路由（邀請碼管理、用戶管理、資安防護設定與稽核日誌） ---
 authRouter.get(
   '/admin/overview',
   requireAuth,
   requireAdmin,
   asyncHandler(async (_req, res) => {
-    const [users, inviteCode] = await Promise.all([
+    const [users, inviteCode, securitySettings] = await Promise.all([
       userService.listAllUsers(),
       userService.getInviteCode(),
+      userService.getSecuritySettings(),
     ]);
-    res.json({ users, invite_code: inviteCode });
+    res.json({ users, invite_code: inviteCode, security_settings: securitySettings });
   })
 );
 
-authRouter.patch(
-  '/admin/invite-code',
+const handleUpdateInviteCode = asyncHandler(async (req, res) => {
+  const { invite_code } = inviteCodeUpdateSchema.parse(req.body);
+  const saved = await userService.setInviteCode(invite_code);
+  void auditService.record({
+    userId: req.authUser!.id,
+    userEmail: req.authUser!.email,
+    action: 'admin_update_invite_code',
+    req,
+  });
+  res.json({ ok: true, invite_code: saved });
+});
+
+authRouter.put('/admin/invite-code', requireAuth, requireAdmin, handleUpdateInviteCode);
+authRouter.patch('/admin/invite-code', requireAuth, requireAdmin, handleUpdateInviteCode);
+
+authRouter.put(
+  '/admin/security-settings',
   requireAuth,
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { invite_code } = inviteCodeUpdateSchema.parse(req.body);
-    const saved = await userService.setInviteCode(invite_code);
-    res.json({ invite_code: saved });
+    const patch = securitySettingsUpdateSchema.parse(req.body);
+    const saved = await userService.setSecuritySettings(patch);
+    void auditService.record({
+      userId: req.authUser!.id,
+      userEmail: req.authUser!.email,
+      action: 'admin_update_security',
+      detail: saved as unknown as Record<string, unknown>,
+      req,
+    });
+    res.json({ ok: true, security_settings: saved });
+  })
+);
+
+authRouter.get(
+  '/admin/audit-logs',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 40));
+    const items = await auditService.listRecent(limit);
+    res.json({ items });
   })
 );
 
@@ -214,6 +321,13 @@ authRouter.patch(
     const payload = adminUpdateUserSchema.parse(req.body);
     const updated = await userService.adminUpdateUser(id, payload);
     if (!updated) throw new HttpError(404, '找不到該用戶');
+    void auditService.record({
+      userId: req.authUser!.id,
+      userEmail: req.authUser!.email,
+      action: 'admin_update_user',
+      detail: { target_email: updated.email, patch: payload },
+      req,
+    });
     res.json({ user: updated });
   })
 );
@@ -291,6 +405,7 @@ authRouter.post(
 // --- WebAuthn (Apple Face ID / Touch ID) 登入解鎖（自動辨識對應的用戶帳號） ---
 authRouter.post(
   '/webauthn/login-options',
+  authRateLimit,
   asyncHandler(async (req, res) => {
     const { rp_id } = rpIdSchema.parse(req.body);
     const creds = await webAuthnService.listCredentials(rp_id);
@@ -308,6 +423,7 @@ authRouter.post(
 
 authRouter.post(
   '/webauthn/login-verify',
+  authRateLimit,
   asyncHandler(async (req, res) => {
     const payload = webAuthnLoginVerifySchema.parse(req.body);
     const challengeOk = consumeChallenge(payload.challenge, payload.rp_id, 'login');
@@ -339,6 +455,13 @@ authRouter.post(
     }
 
     await webAuthnService.recordUsage(cred.credential_id, verification.signCount);
+    void auditService.record({
+      userId: user.id,
+      userEmail: user.email,
+      action: 'login_success',
+      detail: { method: 'webauthn', device: cred.device_label },
+      req,
+    });
 
     res.json({
       ok: true,

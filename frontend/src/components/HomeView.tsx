@@ -14,11 +14,13 @@ import {
   Search,
   Send,
 } from 'lucide-react';
-import type { CardRecord, MyProfile } from '../types';
+import type { CardRecord, MyProfile, TagRecord } from '../types';
 import { getProfileHeaderBackground } from '../utils/profileCardExport';
+import { AnalyticsDashboardModal } from './AnalyticsDashboardModal';
 
 interface HomeViewProps {
   cards: CardRecord[];
+  tags: TagRecord[];
   profiles: MyProfile[];
   alertCount: number;
   onQuickSearch: (keyword: string) => void;
@@ -27,11 +29,13 @@ interface HomeViewProps {
   onOpenQuickScan: () => void;
   onEditProfile: (profile: MyProfile | null) => void;
   onShareProfile: (profile: MyProfile, mode: 'qr' | 'share') => void;
-  onGoToFolder: (preset?: { starred?: boolean; needs_review?: boolean }) => void;
+  onGoToFolder: (preset?: { starred?: boolean; needs_review?: boolean; tag_id?: string }) => void;
+  onSelectCard: (cardId: string) => void;
 }
 
 export function HomeView({
   cards,
+  tags,
   profiles,
   alertCount,
   onQuickSearch,
@@ -41,6 +45,7 @@ export function HomeView({
   onEditProfile,
   onShareProfile,
   onGoToFolder,
+  onSelectCard,
 }: HomeViewProps) {
   const [activeIdx, setActiveIdx] = useState(0);
   const [searchDraft, setSearchDraft] = useState('');
@@ -133,15 +138,12 @@ export function HomeView({
 
         <button
           type="button"
-          onClick={() => setShowStats((s) => !s)}
-          aria-label="切換人脈統計"
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition cursor-pointer ${
-            showStats
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-700 hover:bg-slate-200/70 dark:text-zinc-200 dark:hover:bg-white/10'
-          }`}
+          onClick={() => setShowStats(true)}
+          aria-label="開啟數據看板"
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-3 text-xs font-bold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300 transition cursor-pointer"
         >
-          <BarChart3 className="h-5 w-5" strokeWidth={1.9} />
+          <BarChart3 className="h-4 w-4" strokeWidth={2.1} />
+          <span>數據看板</span>
         </button>
       </div>
 
@@ -149,43 +151,18 @@ export function HomeView({
       <div>
         <p className="text-base font-medium text-slate-400 dark:text-zinc-400">你好，</p>
         <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-          {defaultProfile?.full_name || 'NamecardSys 使用者'}
+          {defaultProfile?.full_name || 'NCS鑫雲人脈用戶'}
         </h1>
       </div>
 
-      {/* 可展開人脈概覽小條 */}
-      {showStats && (
-        <div className="grid grid-cols-3 gap-2.5">
-          <button
-            type="button"
-            onClick={() => onGoToFolder()}
-            className="rounded-2xl border border-slate-200/80 bg-white p-3 text-left dark:border-white/10 dark:bg-[#18181b] cursor-pointer"
-          >
-            <p className="text-lg font-bold text-slate-900 dark:text-white">{cards.length}</p>
-            <p className="text-[11px] text-slate-500 dark:text-zinc-400">人脈總數</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => onGoToFolder({ starred: true })}
-            className="rounded-2xl border border-slate-200/80 bg-white p-3 text-left dark:border-white/10 dark:bg-[#18181b] cursor-pointer"
-          >
-            <p className="text-lg font-bold text-amber-500">
-              {cards.filter((c) => c.is_starred).length}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-zinc-400">重點星標</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => onGoToFolder({ needs_review: true })}
-            className="rounded-2xl border border-slate-200/80 bg-white p-3 text-left dark:border-white/10 dark:bg-[#18181b] cursor-pointer"
-          >
-            <p className="text-lg font-bold text-rose-500">
-              {cards.filter((c) => c.needs_review).length}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-zinc-400">待複核</p>
-          </button>
-        </div>
-      )}
+      <AnalyticsDashboardModal
+        isOpen={showStats}
+        cards={cards}
+        tags={tags}
+        onClose={() => setShowStats(false)}
+        onGoToFolder={onGoToFolder}
+        onSelectCard={onSelectCard}
+      />
 
       {/* 兩張高頻 AI 快捷功能卡（對齊參考圖左右並排） */}
       <div className="grid grid-cols-2 gap-3">
