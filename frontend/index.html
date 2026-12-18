@@ -8,6 +8,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="NCS鑫雲人脈系統：跨裝置名片即時抓邊校正、AI 結構化辨識、台灣經濟部商工登記自動補齊與商務人脈經營" />
+    <link rel="dns-prefetch" href="https://namecard-sys-api.onrender.com" />
+    <link rel="preconnect" href="https://namecard-sys-api.onrender.com" crossorigin />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>NCS鑫雲人脈系統</title>
@@ -18,8 +20,115 @@
         if (isDark) document.documentElement.classList.add('dark');
       })();
     </script>
+    <style>
+      #ncs-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #f5f5f7;
+        color: #0f172a;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif;
+        transition: opacity 0.3s ease-out, transform 0.3s ease-out;
+        overflow: hidden;
+      }
+      html.dark #ncs-boot-splash {
+        background: radial-gradient(circle at 50% 38%, #1a1b2e 0%, #0b0b0d 68%);
+        color: #f8fafc;
+      }
+      #ncs-boot-splash.ncs-splash-out {
+        opacity: 0;
+        transform: scale(1.03);
+        pointer-events: none;
+      }
+      .ncs-splash-orb {
+        position: relative;
+        width: 78px;
+        height: 78px;
+        border-radius: 24px;
+        background: linear-gradient(135deg, #3b82f6 0%, #6366f1 52%, #a855f7 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 18px 42px -8px rgba(99, 102, 241, 0.55);
+        animation: ncs-float 2s ease-in-out infinite;
+      }
+      .ncs-splash-orb::after {
+        content: "";
+        position: absolute;
+        inset: -8px;
+        border-radius: 30px;
+        border: 1.5px solid rgba(99, 102, 241, 0.35);
+        animation: ncs-pulse-ring 1.8s ease-out infinite;
+      }
+      .ncs-splash-title {
+        margin-top: 22px;
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+      }
+      .ncs-splash-sub {
+        margin-top: 6px;
+        font-size: 12px;
+        opacity: 0.62;
+        letter-spacing: 0.08em;
+      }
+      .ncs-splash-bar {
+        margin-top: 26px;
+        width: 148px;
+        height: 3.5px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.25);
+        overflow: hidden;
+      }
+      .ncs-splash-bar-fill {
+        width: 45%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #3b82f6, #818cf8, #a855f7);
+        animation: ncs-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .ncs-splash-brand {
+        position: fixed;
+        bottom: max(28px, env(safe-area-inset-bottom, 28px));
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        opacity: 0.45;
+      }
+      @keyframes ncs-float {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-4px); }
+      }
+      @keyframes ncs-pulse-ring {
+        0% { transform: scale(0.95); opacity: 0.7; }
+        100% { transform: scale(1.16); opacity: 0; }
+      }
+      @keyframes ncs-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+      }
+    </style>
   </head>
   <body class="antialiased selection:bg-indigo-500/30">
+    <!-- 0 毫秒零延遲品牌開屏進入動畫：消除白屏／黑屏等待感，主畫面就緒後自動絲滑淡出 -->
+    <div id="ncs-boot-splash" aria-hidden="true">
+      <div class="ncs-splash-orb">
+        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="3" />
+          <path d="M6 10h4" />
+          <path d="M6 14h6" />
+          <circle cx="16.5" cy="12" r="2.2" />
+        </svg>
+      </div>
+      <div class="ncs-splash-title">NCS鑫雲人脈系統</div>
+      <div class="ncs-splash-sub">AI 智慧名片 · 商務人脈雲端管理</div>
+      <div class="ncs-splash-bar"><div class="ncs-splash-bar-fill"></div></div>
+      <div class="ncs-splash-brand">鑫動力整合行銷</div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

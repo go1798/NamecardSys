@@ -267,6 +267,120 @@ export class GeminiVisionService {
   }
 
   /**
+   * 極微量即時探測 Gemini 引擎狀態（約 5~10 tokens）：
+   * 明確區分「正常可用」、「503 Google 尖峰塞車」、「429 免費額度已滿」與設定異常。
+   */
+  public async probeConnectivity(): Promise<{
+    ok: boolean;
+    status: 'ok' | 'overloaded' | 'quota_exceeded' | 'unconfigured' | 'auth_error' | 'model_error' | 'error';
+    model: string;
+    latencyMs: number;
+    message: string;
+    resetHint?: string;
+  }> {
+    const model = env.GEMINI_MODEL;
+    if (!this.isConfigured()) {
+      return {
+        ok: false,
+        status: 'unconfigured',
+        model,
+        latencyMs: 0,
+        message: '後端尚未設定 GEMINI_API_KEY 環境變數',
+      };
+    }
+
+    const ai = this.getClient();
+    const startedAt = Date.now();
+    try {
+      await ai.models.generateContent({
+        model,
+        contents: 'OK',
+        config: {
+          maxOutputTokens: 8,
+          temperature: 0,
+        },
+      });
+      return {
+        ok: true,
+        status: 'ok',
+        model,
+        latencyMs: Date.now() - startedAt,
+        message: 'Google AI 引擎連線正常，可立即進行高精度辨識',
+      };
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const raw = err instanceof Error ? err.message : String(err);
+      const lower = raw.toLowerCase();
+
+      if (
+        lower.includes('429') ||
+        lower.includes('resource_exhausted') ||
+        lower.includes('quota') ||
+        lower.includes('rate limit')
+      ) {
+        return {
+          ok: false,
+          status: 'quota_exceeded',
+          model,
+          latencyMs,
+          message: 'Google AI 免費調用額度目前暫時達上限（429）',
+          resetHint:
+            '每分鐘上限約 60 秒後恢復；若為每日上限則於台灣時間下午 15:00～16:00 重置。期間掃描名片可直接改用「本機免額度辨識」。',
+        };
+      }
+
+      if (
+        lower.includes('503') ||
+        lower.includes('unavailable') ||
+        lower.includes('high demand') ||
+        lower.includes('overloaded')
+      ) {
+        return {
+          ok: false,
+          status: 'overloaded',
+          model,
+          latencyMs,
+          message: '目前不是額度用滿，而是 Google 伺服器瞬間尖峰忙碌中（503）',
+          resetHint: '通常等候幾秒～1 分鐘即可恢復，或先點擊「本機免額度辨識」立即建檔。',
+        };
+      }
+
+      if (
+        lower.includes('401') ||
+        lower.includes('403') ||
+        lower.includes('api_key_invalid') ||
+        lower.includes('permission_denied')
+      ) {
+        return {
+          ok: false,
+          status: 'auth_error',
+          model,
+          latencyMs,
+          message: 'Google AI 金鑰驗證失敗（401/403），請檢查 Render 上的 GEMINI_API_KEY',
+        };
+      }
+
+      if (lower.includes('404') || lower.includes('not_found') || lower.includes('no longer available')) {
+        return {
+          ok: false,
+          status: 'model_error',
+          model,
+          latencyMs,
+          message: `模型 ${model} 目前無法存取（404），請更新 GEMINI_MODEL 設定`,
+        };
+      }
+
+      return {
+        ok: false,
+        status: 'error',
+        model,
+        latencyMs,
+        message: 'Google AI 暫時無回應，請稍候幾秒後再測試',
+      };
+    }
+  }
+
+  /**
    * 呼叫 Gemini Vision API 並強制套用 Structured Outputs JSON Schema
    */
   public async extractNamecard(

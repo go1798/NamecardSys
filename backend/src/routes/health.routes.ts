@@ -3,6 +3,7 @@ import { checkDbHealth } from '../db/pool.js';
 import { geminiVisionService } from '../services/geminiVision.service.js';
 import { env } from '../config/env.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import { requireAuth } from '../middleware/auth.js';
 
 export const healthRouter = Router();
 
@@ -34,6 +35,22 @@ healthRouter.get(
       storage_driver: env.STORAGE_DRIVER,
       auth_enabled: true,
       multi_user: true,
+    });
+  })
+);
+
+/**
+ * POST /api/health/ai-test
+ * 已登入使用者專用：即時檢測 Google Gemini 引擎連線、是否 503 塞車或 429 額度滿
+ */
+healthRouter.post(
+  '/ai-test',
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    const result = await geminiVisionService.probeConnectivity();
+    res.json({
+      ...result,
+      tested_at: new Date().toISOString(),
     });
   })
 );

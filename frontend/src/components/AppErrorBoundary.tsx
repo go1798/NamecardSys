@@ -31,6 +31,8 @@ export class AppErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: unknown, info: ErrorInfo): void {
     console.error('[AppErrorBoundary]', error, info.componentStack);
+    const splash = document.getElementById('ncs-boot-splash');
+    if (splash) splash.remove();
     if (isChunkLoadError(error)) {
       triggerSafeReloadOnce();
     }

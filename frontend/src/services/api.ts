@@ -132,6 +132,23 @@ export interface HealthStatus {
   latencyMs?: number;
 }
 
+export interface AiProbeResult {
+  ok: boolean;
+  status:
+    | 'ok'
+    | 'overloaded'
+    | 'quota_exceeded'
+    | 'unconfigured'
+    | 'auth_error'
+    | 'model_error'
+    | 'error';
+  model: string;
+  latencyMs: number;
+  message: string;
+  resetHint?: string;
+  tested_at?: string;
+}
+
 export interface AuthStatusResponse {
   auth_enabled: boolean;
   needs_initial_setup: boolean;
@@ -227,6 +244,12 @@ export const apiClient = {
     } catch {
       return { ok: false };
     }
+  },
+
+  async testAiConnection(): Promise<AiProbeResult> {
+    return apiFetch<AiProbeResult>('/health/ai-test', {
+      method: 'POST',
+    });
   },
 
   async bootstrap(rpId?: string): Promise<BootstrapResponse | null> {

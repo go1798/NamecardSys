@@ -37,6 +37,7 @@ import type { CardFilters, CardRecord, MyProfile, TagRecord, UserSummary } from 
 import {
   apiClient,
   migrateTokenStoragePolicy,
+  type AiProbeResult,
   type HealthStatus,
 } from '../services/api';
 import type { ThemePreference } from '../hooks/useTheme';
@@ -162,6 +163,8 @@ export function SettingsView({
   const [subPage, setSubPage] = useState<SubPageKey>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiProbeResult, setAiProbeResult] = useState<AiProbeResult | null>(null);
 
   // Account sub-page states
   const [displayNameDraft, setDisplayNameDraft] = useState(currentUser?.display_name || '');
@@ -238,6 +241,23 @@ export function SettingsView({
       }
     } finally {
       setReconnecting(false);
+    }
+  };
+
+  const handleTestAiEngine = async () => {
+    if (isDemoMode) {
+      onToast('請先登入並連線雲端後端即可測試 AI 引擎');
+      return;
+    }
+    setTestingAi(true);
+    try {
+      const res = await apiClient.testAiConnection();
+      setAiProbeResult(res);
+      onToast(res.ok ? `AI 引擎正常（${res.latencyMs}ms）` : res.message);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '無法連線測試 AI 引擎');
+    } finally {
+      setTestingAi(false);
     }
   };
 
@@ -942,10 +962,48 @@ export function SettingsView({
               </div>
               <div className="flex items-center justify-between px-4 py-3">
                 <span className="text-slate-500 dark:text-zinc-400">AI 視覺辨識引擎</span>
-                <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
-                  {health.gemini_model || 'gemini-3.5-flash-lite'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
+                    {health.gemini_model || 'gemini-3.5-flash-lite'}
+                  </span>
+                  {!isDemoMode && (
+                    <button
+                      type="button"
+                      disabled={testingAi}
+                      onClick={() => void handleTestAiEngine()}
+                      className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-1 text-[11px] font-bold text-indigo-600 hover:bg-indigo-500/25 disabled:opacity-50 dark:text-indigo-300 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${testingAi ? 'animate-spin' : ''}`} />
+                      {testingAi ? '檢測中...' : '即時檢測'}
+                    </button>
+                  )}
+                </div>
               </div>
+              {aiProbeResult && (
+                <div
+                  className={`px-4 py-3 text-xs leading-relaxed ${
+                    aiProbeResult.ok
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : aiProbeResult.status === 'overloaded'
+                        ? 'bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                        : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  <p className="font-bold">
+                    {aiProbeResult.ok
+                      ? `● 正常可用（${aiProbeResult.latencyMs}ms）`
+                      : aiProbeResult.status === 'quota_exceeded'
+                        ? '● 免費額度暫時達上限（429）'
+                        : aiProbeResult.status === 'overloaded'
+                          ? '● Google 伺服器瞬間忙碌（503，非額度滿）'
+                          : '● 連線異常'}
+                  </p>
+                  <p className="mt-1">{aiProbeResult.message}</p>
+                  {aiProbeResult.resetHint && (
+                    <p className="mt-1 opacity-90">{aiProbeResult.resetHint}</p>
+                  )}
+                </div>
+              )}
               <div className="flex items-center justify-between px-4 py-3">
                 <span className="text-slate-500 dark:text-zinc-400">目前名片總數</span>
                 <span className="font-semibold text-slate-800 dark:text-zinc-200">

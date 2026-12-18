@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Cpu,
   Crop,
   Image as ImageIcon,
   Loader2,
@@ -27,6 +28,7 @@ import {
   type PerspectiveWarpResult,
 } from '../utils/opencvScanner';
 import { formatCapitalInWan } from '../utils/format';
+import { runLocalBusinessCardOcr, type LocalOcrProgress } from '../utils/localCardOcr';
 import { PerspectiveCropper } from './PerspectiveCropper';
 import { LiveCameraScanner, type LiveCapturePayload } from './LiveCameraScanner';
 
@@ -99,6 +101,8 @@ export function ScanModal({
   }, [isOpen, initialStep]);
 
   const [analyzing, setAnalyzing] = useState(false);
+  const [runningLocalOcr, setRunningLocalOcr] = useState(false);
+  const [localOcrProgress, setLocalOcrProgress] = useState<LocalOcrProgress | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [autoRotateNotice, setAutoRotateNotice] = useState<string | null>(null);
@@ -367,6 +371,93 @@ export function ScanModal({
     }
   };
 
+  const handleLocalFreeOcr = async () => {
+    if (!frontWarped) {
+      setStep('review');
+      return;
+    }
+
+    setRunningLocalOcr(true);
+    setErrorMsg(null);
+    setAutoRotateNotice(null);
+    setLocalOcrProgress({
+      stage: 'loading_engine',
+      percent: 5,
+      label: '正在啟動本機免額度 OCR 辨識引擎...',
+    });
+
+    try {
+      const parsed = await runLocalBusinessCardOcr(
+        frontWarped.result.dataUrl,
+        backWarped?.result.dataUrl ?? null,
+        {
+          languageHint: ocrLanguage,
+          onProgress: (p) => setLocalOcrProgress(p),
+        }
+      );
+
+      setFrontImageUrl(frontWarped.result.dataUrl);
+      setBackImageUrl(backWarped?.result.dataUrl ?? null);
+      setFullName(parsed.full_name ?? '');
+      setEnglishName(parsed.english_name ?? '');
+      setTitlesText(parsed.titles.join(', '));
+      setDepartment(parsed.department ?? '');
+      setCompanyName(parsed.company_name ?? '');
+      setTaxId(parsed.company_tax_id ?? '');
+
+      const firstMobile = parsed.phones.find((p) => p.type === 'mobile');
+      const firstOffice = parsed.phones.find((p) => p.type !== 'mobile');
+      setMobile(firstMobile?.number ?? '');
+      setOfficePhone(firstOffice?.number ?? '');
+      setOfficeExt(firstOffice?.ext ?? '');
+      setEmail(parsed.emails[0] ?? '');
+      setWebsite(parsed.website ?? '');
+      setAddress(parsed.address ?? '');
+      setRawOcrText(parsed.raw_ocr_text || null);
+      setAiConfidence(parsed.ai_confidence);
+      setNeedsReview(true);
+      setStep('review');
+      setAutoRotateNotice(
+        '已完成本機免額度 OCR 辨識（零 AI Token 消耗），請快速核對各欄位內容'
+      );
+
+      // 免費連動台灣經濟部商工登記自動補齊（完全不消耗 AI 額度）
+      if (!isDemoMode && (parsed.company_tax_id || parsed.company_name)) {
+        setLookingUpMoea(true);
+        try {
+          const moea = await apiClient.moeaLookup({
+            tax_id: parsed.company_tax_id,
+            company_name: parsed.company_name,
+            address: parsed.address,
+            full_name: parsed.full_name,
+          });
+          setMoeaResult(moea);
+          setSelectedCompany(moea.selected);
+          if (moea.selected?.tax_id && !parsed.company_tax_id) {
+            setTaxId(moea.selected.tax_id);
+          }
+          if (moea.selected?.official_name && !parsed.company_name) {
+            setCompanyName(moea.selected.official_name);
+          }
+        } catch {
+          // 商工查詢失敗不影響本機辨識結果
+        } finally {
+          setLookingUpMoea(false);
+        }
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : '本機免額度辨識失敗，請改為手動填寫'
+      );
+      setFrontImageUrl(frontWarped.result.dataUrl);
+      setBackImageUrl(backWarped?.result.dataUrl ?? null);
+      setStep('review');
+    } finally {
+      setRunningLocalOcr(false);
+      setLocalOcrProgress(null);
+    }
+  };
+
   const handleManualMoeaLookup = async () => {
     if (isDemoMode) return;
     setLookingUpMoea(true);
@@ -476,6 +567,24 @@ export function ScanModal({
 
         {/* Modal 內容 */}
         <div className="flex-1 overflow-y-auto p-5">
+          {runningLocalOcr && localOcrProgress && (
+            <div className="mb-4 rounded-xl border border-indigo-300/60 bg-indigo-50 px-3.5 py-3 text-xs text-indigo-950 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-100">
+              <div className="flex items-center justify-between gap-2 font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                  {localOcrProgress.label}
+                </span>
+                <span>{localOcrProgress.percent}%</span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-200/80 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full bg-indigo-600 transition-all duration-300 dark:bg-indigo-400"
+                  style={{ width: `${Math.max(5, Math.min(100, localOcrProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="mb-4 flex flex-col gap-2.5 rounded-xl border border-amber-300/80 bg-amber-50 px-3.5 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-100">
               <div className="flex items-start gap-2 leading-relaxed">
@@ -483,24 +592,35 @@ export function ScanModal({
                 <span>{errorMsg}</span>
               </div>
               {step === 'review' && frontWarped && (
-                <button
-                  type="button"
-                  onClick={() => void handleAnalyzeWithAi()}
-                  disabled={analyzing}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
-                >
-                  {analyzing ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      重新辨識中...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-3.5 w-3.5" />
-                      重新 AI 辨識
-                    </>
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleAnalyzeWithAi()}
+                    disabled={analyzing || runningLocalOcr}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {analyzing ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        重新辨識中...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        重新 AI 辨識
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLocalFreeOcr()}
+                    disabled={analyzing || runningLocalOcr}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-emerald-600/40 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Cpu className="h-3.5 w-3.5" />
+                    本機免額度辨識
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -702,24 +822,45 @@ export function ScanModal({
                   無圖檔，直接手動建檔 →
                 </button>
 
-                <button
-                  type="button"
-                  disabled={!frontWarped || analyzing}
-                  onClick={handleAnalyzeWithAi}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
-                >
-                  {analyzing ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Gemini Vision AI 辨識＋商工查詢中...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4" />
-                      啟動 AI 結構化辨識與商工補齊
-                    </>
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!frontWarped || analyzing || runningLocalOcr}
+                    onClick={() => void handleLocalFreeOcr()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-40 dark:text-emerald-300 cursor-pointer"
+                  >
+                    {runningLocalOcr ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        本機辨識中...
+                      </>
+                    ) : (
+                      <>
+                        <Cpu className="h-4 w-4" />
+                        本機免額度辨識
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!frontWarped || analyzing || runningLocalOcr}
+                    onClick={handleAnalyzeWithAi}
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    {analyzing ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Gemini Vision AI 辨識＋商工查詢中...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" />
+                        啟動 AI 結構化辨識與商工補齊
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -775,24 +916,35 @@ export function ScanModal({
                       </button>
                     )}
                     {frontWarped && (
-                      <button
-                        type="button"
-                        onClick={() => void handleAnalyzeWithAi()}
-                        disabled={analyzing}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-60 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200 cursor-pointer"
-                      >
-                        {analyzing ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            AI 辨識中...
-                          </>
-                        ) : (
-                          <>
-                            <Sparkles className="h-3.5 w-3.5" />
-                            重新 AI 辨識
-                          </>
-                        )}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleAnalyzeWithAi()}
+                          disabled={analyzing || runningLocalOcr}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-60 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200 cursor-pointer"
+                        >
+                          {analyzing ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              AI 辨識中...
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-3.5 w-3.5" />
+                              重新 AI 辨識
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleLocalFreeOcr()}
+                          disabled={analyzing || runningLocalOcr}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-60 dark:text-emerald-300 cursor-pointer"
+                        >
+                          <Cpu className="h-3.5 w-3.5" />
+                          {runningLocalOcr ? '本機辨識中...' : '本機免額度辨識'}
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

@@ -85,25 +85,82 @@ function readBootstrapCache(): CachedBootstrapSnapshot | null {
 
 function writeBootstrapCache(snapshot: CachedBootstrapSnapshot): void {
   if (typeof window === 'undefined') return;
-  try {
-    const serialized = JSON.stringify(snapshot);
-    // 若含大量圖檔超過 2.8MB 則僅快取精簡版（略去背面圖與禮品照）以確保永不觸發 QuotaExceeded
-    if (serialized.length < 2_800_000) {
+
+  const tryStore = (data: CachedBootstrapSnapshot): boolean => {
+    try {
+      const serialized = JSON.stringify(data);
+      if (serialized.length > 2_400_000) return false;
       window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, serialized);
-    } else {
-      const lite: CachedBootstrapSnapshot = {
-        ...snapshot,
-        cards: snapshot.cards.map((c) => ({
-          ...c,
-          back_image_url: null,
-          gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
-        })),
-      };
-      window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(lite));
+      return true;
+    } catch {
+      return false;
     }
+  };
+
+  // 層級 1：完整快取（含圖檔）
+  if (tryStore(snapshot)) return;
+
+  // 層級 2：略去背面圖與禮品照，保留全部正面縮圖
+  const tier2: CachedBootstrapSnapshot = {
+    ...snapshot,
+    cards: snapshot.cards.map((c) => ({
+      ...c,
+      back_image_url: null,
+      gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
+    })),
+  };
+  if (tryStore(tier2)) return;
+
+  // 層級 3：僅保留最近 15 張名片正面圖檔，其餘保留完整文字與商工資料（確保秒開不爆容量）
+  const tier3: CachedBootstrapSnapshot = {
+    ...snapshot,
+    profiles: snapshot.profiles.map((p) => ({
+      ...p,
+      paper_back_image_url: null,
+      custom_bg_image_url: null,
+    })),
+    cards: snapshot.cards.map((c, idx) => ({
+      ...c,
+      front_image_url: idx < 15 ? c.front_image_url : null,
+      back_image_url: null,
+      gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
+    })),
+  };
+  if (tryStore(tier3)) return;
+
+  // 層級 4：極致輕量純文字快取（數百張名片亦僅數十 KB，保證 100% 寫入成功秒開）
+  const tier4: CachedBootstrapSnapshot = {
+    ...snapshot,
+    profiles: snapshot.profiles.map((p) => ({
+      ...p,
+      avatar_url: null,
+      paper_front_image_url: null,
+      paper_back_image_url: null,
+      custom_bg_image_url: null,
+    })),
+    cards: snapshot.cards.map((c) => ({
+      ...c,
+      front_image_url: null,
+      back_image_url: null,
+      gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
+    })),
+  };
+  try {
+    window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(tier4));
   } catch {
-    // 忽略本機空間不足
+    // 忽略本機空間完全已滿
   }
+}
+
+function dismissBootSplash(): void {
+  if (typeof document === 'undefined') return;
+  const splash = document.getElementById('ncs-boot-splash');
+  if (!splash || splash.dataset.dismissed === '1') return;
+  splash.dataset.dismissed = '1';
+  splash.classList.add('ncs-splash-out');
+  window.setTimeout(() => {
+    splash.remove();
+  }, 320);
 }
 
 function clearBootstrapCache(): void {
@@ -205,6 +262,14 @@ export function App() {
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voiceTargetCardId, setVoiceTargetCardId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initializing || authRequired || Boolean(publicSlug)) {
+      // 保留至少極短一幀讓品牌開屏動畫順暢收尾，避免瞬間閃爍
+      const t = window.setTimeout(() => dismissBootSplash(), 180);
+      return () => window.clearTimeout(t);
+    }
+  }, [initializing, authRequired, publicSlug]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
