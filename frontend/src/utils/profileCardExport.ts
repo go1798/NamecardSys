@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { MyProfile, ProfileThemePreset } from '../types';
 import { triggerBlobDownload } from './vcardClient';
 
@@ -54,6 +55,48 @@ export const PROFILE_THEMES: Record<
     badge: 'bg-rose-700',
   },
 };
+
+export const SOLID_COLOR_PRESETS = [
+  { hex: '#1E293B', label: '深岩灰' },
+  { hex: '#0F172A', label: '午夜藍' },
+  { hex: '#1E3A8A', label: '皇家藍' },
+  { hex: '#115E59', label: '深松綠' },
+  { hex: '#4C1D95', label: '暮光紫' },
+  { hex: '#881337', label: '勃根地' },
+  { hex: '#78350F', label: '焦糖棕' },
+  { hex: '#3F3F46', label: '石墨灰' },
+] as const;
+
+export function getProfileHeaderBackground(profile: MyProfile): {
+  style: CSSProperties;
+  isCustomImage: boolean;
+  accentColor: string;
+} {
+  const theme = PROFILE_THEMES[profile.theme_preset] ?? PROFILE_THEMES.violet;
+  if (profile.custom_bg_image_url) {
+    return {
+      style: {
+        backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0.22), rgba(0,0,0,0.35)), url(${profile.custom_bg_image_url})`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      },
+      isCustomImage: true,
+      accentColor: profile.custom_bg_color || theme.from,
+    };
+  }
+  if (profile.custom_bg_color) {
+    return {
+      style: { backgroundColor: profile.custom_bg_color },
+      isCustomImage: false,
+      accentColor: profile.custom_bg_color,
+    };
+  }
+  return {
+    style: { background: `linear-gradient(135deg, ${theme.from}, ${theme.to})` },
+    isCustomImage: false,
+    accentColor: theme.from,
+  };
+}
 
 function escapeVCard(value: string): string {
   return value
@@ -135,30 +178,61 @@ export async function generateProfileCardPngBlob(profile: MyProfile): Promise<Bl
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, 0, W, H);
 
-  // 上方漸層斜紋區塊
+  // 上方卡頭背景（支援自訂背景圖 / 自訂純色 / 預設漸層斜紋）
   const headerH = 440;
-  const grad = ctx.createLinearGradient(0, 0, W, headerH);
-  grad.addColorStop(0, theme.from);
-  grad.addColorStop(1, theme.to);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, headerH);
+  const accentColor = profile.custom_bg_color || theme.from;
+  if (profile.custom_bg_image_url) {
+    await new Promise<void>((resolve) => {
+      const bgImg = new Image();
+      bgImg.crossOrigin = 'anonymous';
+      bgImg.onload = () => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, W, headerH);
+        ctx.clip();
+        const scale = Math.max(W / bgImg.width, headerH / bgImg.height);
+        const dw = bgImg.width * scale;
+        const dh = bgImg.height * scale;
+        ctx.drawImage(bgImg, (W - dw) / 2, (headerH - dh) / 2, dw, dh);
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(0, 0, W, headerH);
+        ctx.restore();
+        resolve();
+      };
+      bgImg.onerror = () => {
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(0, 0, W, headerH);
+        resolve();
+      };
+      bgImg.src = profile.custom_bg_image_url!;
+    });
+  } else if (profile.custom_bg_color) {
+    ctx.fillStyle = profile.custom_bg_color;
+    ctx.fillRect(0, 0, W, headerH);
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, W, headerH);
+    grad.addColorStop(0, theme.from);
+    grad.addColorStop(1, theme.to);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, headerH);
 
-  // 斜紋幾何裝飾
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, W, headerH);
-  ctx.clip();
-  ctx.fillStyle = theme.stripe;
-  for (let x = -300; x < W + 400; x += 150) {
+    // 斜紋幾何裝飾
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + 70, 0);
-    ctx.lineTo(x - 120, headerH);
-    ctx.lineTo(x - 190, headerH);
-    ctx.closePath();
-    ctx.fill();
+    ctx.rect(0, 0, W, headerH);
+    ctx.clip();
+    ctx.fillStyle = theme.stripe;
+    for (let x = -300; x < W + 400; x += 150) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 70, 0);
+      ctx.lineTo(x - 120, headerH);
+      ctx.lineTo(x - 190, headerH);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   // 圓形大頭照（居中跨界）
   const avatarR = 138;

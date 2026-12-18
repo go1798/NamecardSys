@@ -57,6 +57,7 @@ export const candidateCompanySchema = z.object({
 export const createCardSchema = z.object({
   full_name: z.string().trim().max(120).nullable().optional().transform((v) => v || null),
   english_name: z.string().trim().max(120).nullable().optional().transform((v) => v || null),
+  nickname: z.string().trim().max(120).nullable().optional().transform((v) => v || null),
   titles: z.array(z.string().trim().min(1).max(120)).default([]),
   department: z.string().trim().max(160).nullable().optional().transform((v) => v || null),
   company_name: z.string().trim().max(255).nullable().optional().transform((v) => v || null),
@@ -105,6 +106,7 @@ export const createCardSchema = z.object({
     .transform((v) => v || null),
   birthday_year_known: z.boolean().default(true),
   personal_preferences: z.string().trim().max(1000).nullable().optional().transform((v) => v || null),
+  memo: z.string().trim().max(3000).nullable().optional().transform((v) => v || null),
   tag_ids: z.array(z.string().uuid()).default([]),
   skip_moea_lookup: z.boolean().default(false),
 });
@@ -201,6 +203,14 @@ export const createProfileSchema = z.object({
   theme_preset: z
     .enum(['violet', 'obsidian', 'emerald', 'ocean', 'gold', 'crimson'])
     .default('violet'),
+  custom_bg_color: z
+    .string()
+    .trim()
+    .regex(/^#[0-9A-Fa-f]{6}$/, '色碼格式需為 #RRGGBB')
+    .nullable()
+    .optional()
+    .transform((v) => v || null),
+  custom_bg_image_url: z.string().nullable().optional().transform((v) => v || null),
   avatar_url: z.string().nullable().optional().transform((v) => v || null),
   card_front_image_url: z.string().nullable().optional().transform((v) => v || null),
   card_back_image_url: z.string().nullable().optional().transform((v) => v || null),

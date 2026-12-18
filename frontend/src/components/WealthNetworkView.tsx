@@ -4,6 +4,8 @@ import {
   Cake,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   Gift,
   Loader2,
   Phone,
@@ -71,6 +73,25 @@ export function WealthNetworkView({
   const [newGiftPhoto, setNewGiftPhoto] = useState<string | null>(null);
   const [newGiftNotes, setNewGiftNotes] = useState('');
   const [savingGift, setSavingGift] = useState(false);
+  const [hideGiftAmounts, setHideGiftAmounts] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('namecard_hide_gift_amounts') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleHideGiftAmounts = () => {
+    setHideGiftAmounts((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('namecard_hide_gift_amounts', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   // 3. 商工登記快查
   const [queryText, setQueryText] = useState('');
@@ -194,7 +215,7 @@ export function WealthNetworkView({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                當日與前後七日壽星提醒
+                好友生日雷達
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                 今日 {birthdayWindow.today.length} · 未來 7 日 {birthdayWindow.upcoming.length} · 過去 7 日 {birthdayWindow.past.length}
@@ -335,6 +356,19 @@ export function WealthNetworkView({
             </select>
             <button
               type="button"
+              onClick={toggleHideGiftAmounts}
+              title={hideGiftAmounts ? '顯示禮品金額' : '隱藏禮品金額'}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 cursor-pointer"
+            >
+              {hideGiftAmounts ? (
+                <EyeOff className="h-3.5 w-3.5" />
+              ) : (
+                <Eye className="h-3.5 w-3.5" />
+              )}
+              {hideGiftAmounts ? '顯示金額' : '隱藏金額'}
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 if (!giftCardId && cards[0]) setGiftCardId(cards[0].id);
                 setShowQuickGift((v) => !v);
@@ -402,7 +436,7 @@ export function WealthNetworkView({
                 required
                 value={newGiftName}
                 onChange={(e) => setNewGiftName(e.target.value)}
-                placeholder="禮品名稱（例：梨山烏龍茶禮盒）"
+                placeholder="禮品名稱"
                 className="sm:col-span-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
               />
               <input
@@ -410,7 +444,7 @@ export function WealthNetworkView({
                 min={0}
                 value={newGiftValue}
                 onChange={(e) => setNewGiftValue(e.target.value)}
-                placeholder="金額 NT$（選填）"
+                placeholder="金額 NT$"
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
               />
             </div>
@@ -472,7 +506,7 @@ export function WealthNetworkView({
               送出 {giftStats.sentCount} 筆
             </span>
             <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
-              NT$ {giftStats.sentSum.toLocaleString()}
+              {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.sentSum.toLocaleString()}`}
             </p>
           </div>
           <div className="rounded-xl bg-indigo-500/10 px-3 py-2">
@@ -480,7 +514,7 @@ export function WealthNetworkView({
               收到 {giftStats.recCount} 筆
             </span>
             <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
-              NT$ {giftStats.recSum.toLocaleString()}
+              {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.recSum.toLocaleString()}`}
             </p>
           </div>
         </div>
@@ -532,7 +566,7 @@ export function WealthNetworkView({
                 <div className="shrink-0 text-right">
                   {g.estimated_value !== null && (
                     <p className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
-                      ${g.estimated_value.toLocaleString()}
+                      {hideGiftAmounts ? 'NT$ ••••' : `$${g.estimated_value.toLocaleString()}`}
                     </p>
                   )}
                   <p className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">

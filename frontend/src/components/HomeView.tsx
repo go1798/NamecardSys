@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -15,7 +15,7 @@ import {
   Send,
 } from 'lucide-react';
 import type { CardRecord, MyProfile } from '../types';
-import { PROFILE_THEMES } from '../utils/profileCardExport';
+import { getProfileHeaderBackground } from '../utils/profileCardExport';
 
 interface HomeViewProps {
   cards: CardRecord[];
@@ -46,13 +46,58 @@ export function HomeView({
   const [searchDraft, setSearchDraft] = useState('');
   const [showStats, setShowStats] = useState(false);
   const [cardDisplayMode, setCardDisplayMode] = useState<'digital' | 'paper'>('digital');
+  const [paperSide, setPaperSide] = useState<'front' | 'back'>('front');
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const touchStartRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
 
   const safeIdx = profiles.length > 0 ? Math.min(activeIdx, profiles.length - 1) : 0;
   const activeProfile = profiles[safeIdx] ?? null;
   const defaultProfile = profiles.find((p) => p.is_default) ?? activeProfile;
-  const theme = activeProfile
-    ? (PROFILE_THEMES[activeProfile.theme_preset] ?? PROFILE_THEMES.violet)
-    : PROFILE_THEMES.violet;
+  const headerBg = activeProfile ? getProfileHeaderBackground(activeProfile) : null;
+
+  const goPrevProfile = () => {
+    if (profiles.length <= 1) return;
+    setPaperSide('front');
+    setActiveIdx((i) => (i - 1 + profiles.length) % profiles.length);
+  };
+
+  const goNextProfile = () => {
+    if (profiles.length <= 1) return;
+    setPaperSide('front');
+    setActiveIdx((i) => (i + 1) % profiles.length);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (profiles.length <= 1) return;
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY, active: true };
+    setSwipeOffset(0);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!touchStartRef.current.active || profiles.length <= 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchStartRef.current.x;
+    const dy = t.clientY - touchStartRef.current.y;
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+      setSwipeOffset(Math.max(-90, Math.min(90, dx * 0.6)));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (!touchStartRef.current.active) return;
+    touchStartRef.current.active = false;
+    if (swipeOffset <= -28) {
+      goNextProfile();
+    } else if (swipeOffset >= 28) {
+      goPrevProfile();
+    }
+    setSwipeOffset(0);
+  };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,112 +259,156 @@ export function HomeView({
         )}
 
         {activeProfile ? (
-          <div className="relative rounded-3xl border border-slate-200/80 bg-white p-3.5 shadow-sm dark:border-white/10 dark:bg-[#18181b]">
+          <div
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            className="relative rounded-3xl border border-slate-200/80 bg-white p-3.5 shadow-sm dark:border-white/10 dark:bg-[#18181b] touch-pan-y select-none"
+          >
             {/* 數位版 ⇄ 紙本原圖切換器（當此身份有掃描保留原紙本名片時顯示） */}
-            {activeProfile.card_front_image_url && (
-              <div className="mb-2.5 flex items-center justify-between">
+            {(activeProfile.card_front_image_url || activeProfile.card_back_image_url) && (
+              <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
                   {cardDisplayMode === 'digital' ? '數位名片檢視' : '原紙本名片檢視'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCardDisplayMode((m) => (m === 'digital' ? 'paper' : 'digital'))
-                  }
-                  className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
-                >
-                  <FlipHorizontal2 className="h-3 w-3" />
-                  切換{cardDisplayMode === 'digital' ? '紙本原圖' : '數位版'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {cardDisplayMode === 'paper' &&
+                    activeProfile.card_front_image_url &&
+                    activeProfile.card_back_image_url && (
+                      <button
+                        type="button"
+                        onClick={() => setPaperSide((s) => (s === 'front' ? 'back' : 'front'))}
+                        className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 cursor-pointer"
+                      >
+                        看{paperSide === 'front' ? '背面' : '正面'}
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaperSide('front');
+                      setCardDisplayMode((m) => (m === 'digital' ? 'paper' : 'digital'));
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+                  >
+                    <FlipHorizontal2 className="h-3 w-3" />
+                    切換{cardDisplayMode === 'digital' ? '紙本原圖' : '數位版'}
+                  </button>
+                </div>
               </div>
             )}
 
-            {cardDisplayMode === 'paper' && activeProfile.card_front_image_url ? (
-              <div className="overflow-hidden rounded-2xl bg-zinc-950 p-2">
-                <img
-                  src={activeProfile.card_front_image_url}
-                  alt={activeProfile.full_name}
-                  className="mx-auto aspect-[5/3] w-full rounded-xl object-contain"
-                />
-              </div>
-            ) : (
-            <div className="overflow-hidden rounded-2xl bg-[#f1f2f6] text-slate-900 shadow-inner">
-              <div
-                className="relative h-36"
-                style={{
-                  background: `linear-gradient(135deg, ${theme.from}, ${theme.to})`,
-                }}
-              >
-                <div
-                  className="absolute inset-0 opacity-20"
-                  style={{
-                    backgroundImage:
-                      'repeating-linear-gradient(-45deg, transparent, transparent 22px, rgba(255,255,255,0.45) 22px, rgba(255,255,255,0.45) 44px)',
-                  }}
-                />
-                <span className="absolute left-3.5 top-3 rounded-full bg-black/30 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur">
-                  {activeProfile.identity_label}
-                </span>
-
-                {profiles.length > 1 && (
-                  <div className="absolute right-3 top-3 flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveIdx((i) => (i - 1 + profiles.length) % profiles.length)
-                      }
-                      aria-label="上一個身份"
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-black/30 text-white hover:bg-black/50 backdrop-blur cursor-pointer"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveIdx((i) => (i + 1) % profiles.length)}
-                      aria-label="下一個身份"
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-black/30 text-white hover:bg-black/50 backdrop-blur cursor-pointer"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="relative px-5 pb-6 text-center">
-                <div className="mx-auto -mt-14 mb-3 flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[#f1f2f6] bg-white shadow-md">
-                  {activeProfile.avatar_url ? (
-                    <img
-                      src={activeProfile.avatar_url}
-                      alt={activeProfile.full_name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div
-                      className="flex h-full w-full items-center justify-center text-3xl font-extrabold text-white"
-                      style={{
-                        background: `linear-gradient(135deg, ${theme.from}, ${theme.to})`,
-                      }}
-                    >
-                      {activeProfile.full_name.slice(0, 1)}
-                    </div>
-                  )}
+            <div
+              className="transition-transform duration-150 ease-out"
+              style={{ transform: swipeOffset ? `translateX(${swipeOffset}px)` : undefined }}
+            >
+              {cardDisplayMode === 'paper' &&
+              (activeProfile.card_front_image_url || activeProfile.card_back_image_url) ? (
+                <div className="overflow-hidden rounded-2xl bg-zinc-950 p-2">
+                  <img
+                    src={
+                      paperSide === 'back' && activeProfile.card_back_image_url
+                        ? activeProfile.card_back_image_url
+                        : activeProfile.card_front_image_url || activeProfile.card_back_image_url || ''
+                    }
+                    alt={activeProfile.full_name}
+                    className="mx-auto aspect-[5/3] w-full rounded-xl object-contain"
+                  />
                 </div>
+              ) : (
+                <div className="overflow-hidden rounded-2xl bg-[#f1f2f6] text-slate-900 shadow-inner">
+                  <div className="relative h-36" style={headerBg?.style}>
+                    {!headerBg?.isCustomImage && !activeProfile.custom_bg_color && (
+                      <div
+                        className="absolute inset-0 opacity-20"
+                        style={{
+                          backgroundImage:
+                            'repeating-linear-gradient(-45deg, transparent, transparent 22px, rgba(255,255,255,0.45) 22px, rgba(255,255,255,0.45) 44px)',
+                        }}
+                      />
+                    )}
+                    <span className="absolute left-3.5 top-3 rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur">
+                      {activeProfile.identity_label}
+                    </span>
 
-                <h3 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                  {activeProfile.full_name}
-                </h3>
-                {activeProfile.title && (
-                  <p className="mt-1 text-sm font-semibold text-slate-600">
-                    {activeProfile.title}
-                  </p>
-                )}
-                {activeProfile.company_name && (
-                  <p className="mt-1 text-sm font-medium text-slate-500">
-                    {activeProfile.company_name}
-                  </p>
-                )}
-              </div>
+                    {profiles.length > 1 && (
+                      <div className="absolute right-3 top-3 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={goPrevProfile}
+                          aria-label="上一個身份"
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-black/35 text-white hover:bg-black/55 backdrop-blur cursor-pointer"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={goNextProfile}
+                          aria-label="下一個身份"
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-black/35 text-white hover:bg-black/55 backdrop-blur cursor-pointer"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="relative px-5 pb-6 text-center">
+                    <div className="mx-auto -mt-14 mb-3 flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[#f1f2f6] bg-white shadow-md">
+                      {activeProfile.avatar_url ? (
+                        <img
+                          src={activeProfile.avatar_url}
+                          alt={activeProfile.full_name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div
+                          className="flex h-full w-full items-center justify-center text-3xl font-extrabold text-white"
+                          style={{ backgroundColor: headerBg?.accentColor || '#6366F1' }}
+                        >
+                          {activeProfile.full_name.slice(0, 1)}
+                        </div>
+                      )}
+                    </div>
+
+                    <h3 className="text-2xl font-extrabold tracking-tight text-slate-900">
+                      {activeProfile.full_name}
+                    </h3>
+                    {activeProfile.title && (
+                      <p className="mt-1 text-sm font-semibold text-slate-600">
+                        {activeProfile.title}
+                      </p>
+                    )}
+                    {activeProfile.company_name && (
+                      <p className="mt-1 text-sm font-medium text-slate-500">
+                        {activeProfile.company_name}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {/* 多身份滑動小圓點指示器 */}
+            {profiles.length > 1 && (
+              <div className="mt-2.5 flex items-center justify-center gap-1.5">
+                {profiles.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-label={`切換至 ${p.identity_label}`}
+                    onClick={() => {
+                      setPaperSide('front');
+                      setActiveIdx(idx);
+                    }}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      idx === safeIdx
+                        ? 'w-5 bg-indigo-500'
+                        : 'w-1.5 bg-slate-300 dark:bg-zinc-600'
+                    }`}
+                  />
+                ))}
+              </div>
             )}
 
             {/* 底部三顆極速動作鍵：QR / 編輯 / 分享（對齊參考圖） */}

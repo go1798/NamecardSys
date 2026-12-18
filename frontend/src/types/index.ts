@@ -151,6 +151,8 @@ export interface MyProfile {
   slug: string;
   identity_label: string;
   theme_preset: ProfileThemePreset;
+  custom_bg_color?: string | null;
+  custom_bg_image_url?: string | null;
   avatar_url: string | null;
   card_front_image_url: string | null;
   card_back_image_url: string | null;
@@ -191,6 +193,7 @@ export interface CardRecord {
   referrer_id: string | null;
   full_name: string | null;
   english_name: string | null;
+  nickname?: string | null;
   titles: string[];
   department: string | null;
   company_name: string | null;
@@ -213,6 +216,7 @@ export interface CardRecord {
   birthday: string | null;
   birthday_year_known: boolean;
   personal_preferences: string | null;
+  memo?: string | null;
   synced_to_phone_at?: string | null;
   created_at: string;
   updated_at: string;
@@ -226,6 +230,7 @@ export interface CardRecord {
 export interface ExtractedCardData {
   full_name: string | null;
   english_name: string | null;
+  nickname?: string | null;
   titles: string[];
   department: string | null;
   company_name: string | null;

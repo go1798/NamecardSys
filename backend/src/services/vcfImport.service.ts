@@ -165,6 +165,7 @@ export function parseVcfToCards(vcfContent: string): CreateCardInput[] {
     results.push({
       full_name: fullName,
       english_name: englishName,
+      nickname: null,
       titles,
       department,
       company_name: companyName,
@@ -189,6 +190,7 @@ export function parseVcfToCards(vcfContent: string): CreateCardInput[] {
       birthday,
       birthday_year_known: birthdayYearKnown,
       personal_preferences: null,
+      memo: null,
       tag_ids: [],
       skip_moea_lookup: true, // 批次匯入數百張時略過即時外部 API 以避免逾時
     });

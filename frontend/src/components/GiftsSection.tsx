@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Gift, Heart, Plus, Trash2, X } from 'lucide-react';
+import { Eye, EyeOff, Gift, Heart, Plus, Trash2, X } from 'lucide-react';
 import type { CardGift, GiftDirection, GiftPhotoAnalysisResult } from '../types';
 import type { CreateGiftPayload } from '../services/api';
 import { GiftPhotoValuator } from './GiftPhotoValuator';
@@ -37,6 +37,25 @@ export function GiftsSection({
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [zoomPhoto, setZoomPhoto] = useState<string | null>(null);
+  const [hideAmounts, setHideAmounts] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('namecard_hide_gift_amounts') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleHideAmounts = () => {
+    setHideAmounts((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('namecard_hide_gift_amounts', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const sentGifts = gifts.filter((g) => g.direction === 'sent');
   const receivedGifts = gifts.filter((g) => g.direction === 'received');
@@ -88,21 +107,37 @@ export function GiftsSection({
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">收送禮往來紀錄</h3>
             <p className="text-[11px] text-slate-500 dark:text-zinc-400">
               送出 {sentGifts.length} 次
-              {sentTotal > 0 ? ` (NT$ ${sentTotal.toLocaleString()})` : ''} · 收到{' '}
-              {receivedGifts.length} 次
-              {receivedTotal > 0 ? ` (NT$ ${receivedTotal.toLocaleString()})` : ''}
+              {sentTotal > 0
+                ? ` (${hideAmounts ? 'NT$ ••••' : `NT$ ${sentTotal.toLocaleString()}`})`
+                : ''}{' '}
+              · 收到 {receivedGifts.length} 次
+              {receivedTotal > 0
+                ? ` (${hideAmounts ? 'NT$ ••••' : `NT$ ${receivedTotal.toLocaleString()}`})`
+                : ''}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
-        >
-          {showForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-          {showForm ? '收合' : '記一筆'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleHideAmounts}
+            title={hideAmounts ? '顯示禮品金額' : '隱藏禮品金額'}
+            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 cursor-pointer"
+          >
+            {hideAmounts ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {hideAmounts ? '顯示金額' : '隱藏金額'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+          >
+            {showForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {showForm ? '收合' : '記一筆'}
+          </button>
+        </div>
       </div>
 
       {/* 個人喜好與禁忌提醒（送禮前看一眼不踩雷） */}
@@ -169,7 +204,7 @@ export function GiftsSection({
               required
               value={giftName}
               onChange={(e) => setGiftName(e.target.value)}
-              placeholder="禮品名稱（例：微熱山丘鳳梨酥）"
+              placeholder="禮品名稱"
               className="sm:col-span-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
             />
             <input
@@ -177,7 +212,7 @@ export function GiftsSection({
               min={0}
               value={estimatedValue}
               onChange={(e) => setEstimatedValue(e.target.value)}
-              placeholder="金額 NT$（選填）"
+              placeholder="金額 NT$"
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
             />
           </div>
@@ -192,7 +227,7 @@ export function GiftsSection({
             <input
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="備註（選填）"
+              placeholder="備註"
               className="flex-1 min-w-[140px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
             />
           </div>
@@ -265,7 +300,7 @@ export function GiftsSection({
                   {gift.gift_name}
                   {gift.estimated_value !== null && (
                     <span className="ml-2 font-mono text-xs font-semibold text-amber-600 dark:text-amber-400">
-                      NT$ {gift.estimated_value.toLocaleString()}
+                      {hideAmounts ? 'NT$ ••••' : `NT$ ${gift.estimated_value.toLocaleString()}`}
                     </span>
                   )}
                 </p>

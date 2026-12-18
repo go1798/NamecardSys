@@ -4,7 +4,6 @@ import type { CropCorners, CropPoint } from '../types';
 import {
   detectCardCorners,
   getDefaultCorners,
-  inferOrientationFromCorners,
   warpCardToWebP,
   type PerspectiveWarpResult,
 } from '../utils/opencvScanner';
@@ -81,12 +80,6 @@ export function PerspectiveCropper({
     };
   }, [dragging, corners, imgSize]);
 
-  const inferred = corners
-    ? inferOrientationFromCorners(corners)
-    : { orientation: 'landscape' as const, width: 1600, height: 960 };
-  const activeOrientation =
-    orientationMode === 'auto' ? inferred.orientation : orientationMode;
-
   const handleConfirm = async () => {
     if (!imgRef.current || !corners) return;
     setWarping(true);
@@ -137,7 +130,7 @@ export function PerspectiveCropper({
               }`}
             >
               {mode === 'auto'
-                ? `智慧判斷 (${inferred.orientation === 'landscape' ? '橫 1600×960' : '直 960×1600'})`
+                ? '智慧判斷'
                 : mode === 'landscape'
                   ? '橫式 90:54'
                   : '直式 54:90'}
@@ -232,7 +225,7 @@ export function PerspectiveCropper({
             ) : (
               <>
                 <Check className="h-4 w-4" />
-                確認拉平輸出（{activeOrientation === 'landscape' ? '1600×960' : '960×1600'} WebP 0.9）
+                確認拉平輸出
               </>
             )}
           </button>

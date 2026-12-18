@@ -13,7 +13,7 @@ import {
 import type { MyProfile } from '../types';
 import { apiClient } from '../services/api';
 import { DEMO_PROFILES } from '../data/mockData';
-import { downloadProfileVcf, PROFILE_THEMES } from '../utils/profileCardExport';
+import { downloadProfileVcf, getProfileHeaderBackground } from '../utils/profileCardExport';
 import { getGoogleMapsUrl, normalizeWebsiteUrl } from '../utils/format';
 
 interface PublicProfileViewProps {
@@ -73,25 +73,22 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
     );
   }
 
-  const theme = PROFILE_THEMES[profile.theme_preset] ?? PROFILE_THEMES.violet;
+  const headerBg = getProfileHeaderBackground(profile);
 
   return (
     <div className="min-h-screen bg-[#0b0b0d] px-4 py-8 text-white">
       <div className="mx-auto max-w-md overflow-hidden rounded-3xl border border-white/10 bg-[#18181b] shadow-2xl">
-        {/* 漸層斜紋卡頭 */}
-        <div
-          className="relative h-36"
-          style={{
-            background: `linear-gradient(135deg, ${theme.from}, ${theme.to})`,
-          }}
-        >
-          <div
-            className="absolute inset-0 opacity-20"
-            style={{
-              backgroundImage:
-                'repeating-linear-gradient(-45deg, transparent, transparent 22px, rgba(255,255,255,0.4) 22px, rgba(255,255,255,0.4) 44px)',
-            }}
-          />
+        {/* 卡頭背景（支援自訂背景圖 / 自訂純色 / 漸層斜紋） */}
+        <div className="relative h-36" style={headerBg.style}>
+          {!headerBg.isCustomImage && !profile.custom_bg_color && (
+            <div
+              className="absolute inset-0 opacity-20"
+              style={{
+                backgroundImage:
+                  'repeating-linear-gradient(-45deg, transparent, transparent 22px, rgba(255,255,255,0.4) 22px, rgba(255,255,255,0.4) 44px)',
+              }}
+            />
+          )}
           <span className="absolute right-4 top-4 rounded-full bg-black/35 px-3 py-1 text-[11px] font-semibold backdrop-blur">
             {profile.identity_label}
           </span>

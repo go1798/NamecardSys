@@ -91,6 +91,7 @@ export function CardDetail({
   const [editDraft, setEditDraft] = useState({
     full_name: card.full_name ?? '',
     english_name: card.english_name ?? '',
+    nickname: card.nickname ?? '',
     titles: card.titles.join(', '),
     department: card.department ?? '',
     company_name: card.company_name ?? '',
@@ -103,6 +104,7 @@ export function CardDetail({
     birthday: card.birthday ?? '',
     birthday_year_known: card.birthday_year_known ?? true,
     personal_preferences: card.personal_preferences ?? '',
+    memo: card.memo ?? '',
   });
 
   useEffect(() => {
@@ -114,6 +116,7 @@ export function CardDetail({
     setEditDraft({
       full_name: card.full_name ?? '',
       english_name: card.english_name ?? '',
+      nickname: card.nickname ?? '',
       titles: card.titles.join(', '),
       department: card.department ?? '',
       company_name: card.company_name ?? '',
@@ -126,6 +129,7 @@ export function CardDetail({
       birthday: card.birthday ?? '',
       birthday_year_known: card.birthday_year_known ?? true,
       personal_preferences: card.personal_preferences ?? '',
+      memo: card.memo ?? '',
     });
     setEditing(true);
   };
@@ -136,6 +140,7 @@ export function CardDetail({
     await onUpdateCard(card.id, {
       full_name: editDraft.full_name.trim() || null,
       english_name: editDraft.english_name.trim() || null,
+      nickname: editDraft.nickname.trim() || null,
       titles: editDraft.titles
         .split(/[,，/]/)
         .map((s) => s.trim())
@@ -151,6 +156,7 @@ export function CardDetail({
       birthday: editDraft.birthday || null,
       birthday_year_known: editDraft.birthday_year_known,
       personal_preferences: editDraft.personal_preferences.trim() || null,
+      memo: editDraft.memo.trim() || null,
     });
     setEditing(false);
   };
@@ -274,6 +280,11 @@ export function CardDetail({
                 {card.english_name && card.full_name && (
                   <span className="text-base font-medium text-slate-400 dark:text-zinc-400">
                     {card.english_name}
+                  </span>
+                )}
+                {card.nickname && (
+                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
+                    {card.nickname}
                   </span>
                 )}
                 {card.ai_confidence !== null && (
@@ -421,10 +432,20 @@ export function CardDetail({
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">職稱（逗號分隔）</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">暱稱</span>
+                <input
+                  value={editDraft.nickname}
+                  onChange={(e) => setEditDraft({ ...editDraft, nickname: e.target.value })}
+                  placeholder="例：陳董、阿明哥"
+                  className={inputCls}
+                />
+              </label>
+              <label className="block text-xs">
+                <span className="font-medium text-slate-500 dark:text-zinc-400">職稱</span>
                 <input
                   value={editDraft.titles}
                   onChange={(e) => setEditDraft({ ...editDraft, titles: e.target.value })}
+                  placeholder="多職稱以逗號分隔"
                   className={inputCls}
                 />
               </label>
@@ -445,7 +466,7 @@ export function CardDetail({
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">統一編號（8 碼）</span>
+                <span className="font-medium text-slate-500 dark:text-zinc-400">統一編號</span>
                 <input
                   value={editDraft.company_tax_id}
                   onChange={(e) => setEditDraft({ ...editDraft, company_tax_id: e.target.value })}
@@ -518,7 +539,7 @@ export function CardDetail({
                       setEditDraft({ ...editDraft, birthday_year_known: !e.target.checked })
                     }
                   />
-                  僅記錄月／日（不知道出生年份）
+                  僅記錄月／日
                 </span>
               </label>
               <label className="block text-xs">
@@ -531,6 +552,16 @@ export function CardDetail({
                     setEditDraft({ ...editDraft, personal_preferences: e.target.value })
                   }
                   placeholder="例：偏好烏龍茶、不喝酒、吃素"
+                  className={inputCls}
+                />
+              </label>
+              <label className="block text-xs sm:col-span-2">
+                <span className="font-medium text-slate-500 dark:text-zinc-400">備註</span>
+                <textarea
+                  rows={3}
+                  value={editDraft.memo}
+                  onChange={(e) => setEditDraft({ ...editDraft, memo: e.target.value })}
+                  placeholder="記錄重要人脈背景、合作細節或提醒事項"
                   className={inputCls}
                 />
               </label>
@@ -685,6 +716,14 @@ export function CardDetail({
                   </a>
                 )}
               </div>
+
+              {/* 備註 */}
+              {card.memo && (
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700 whitespace-pre-wrap dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">
+                  <span className="font-bold text-slate-800 dark:text-zinc-100">備註：</span>
+                  {card.memo}
+                </div>
+              )}
 
               {/* 標籤點選區 */}
               <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-slate-100 dark:border-white/10">

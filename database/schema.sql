@@ -121,7 +121,10 @@ ALTER TABLE cards ADD COLUMN IF NOT EXISTS birthday_year_known BOOLEAN NOT NULL 
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS personal_preferences TEXT;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS synced_to_phone_at TIMESTAMPTZ;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS nickname VARCHAR(120);
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS memo TEXT;
 CREATE INDEX IF NOT EXISTS idx_cards_user_id ON cards(user_id);
+CREATE INDEX IF NOT EXISTS idx_cards_nickname_trgm ON cards USING GIN (nickname gin_trgm_ops);
 
 DROP TRIGGER IF EXISTS trg_cards_updated_at ON cards;
 CREATE TRIGGER trg_cards_updated_at
@@ -248,6 +251,8 @@ CREATE INDEX IF NOT EXISTS idx_my_profiles_slug ON my_profiles(slug);
 -- 既有資料庫無痛升級個人紙本名片與多用戶欄位（冪等）
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_front_image_url TEXT;
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_back_image_url TEXT;
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS custom_bg_color VARCHAR(16);
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS custom_bg_image_url TEXT;
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_my_profiles_user_id ON my_profiles(user_id);
 

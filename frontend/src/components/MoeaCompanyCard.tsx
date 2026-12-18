@@ -71,7 +71,7 @@ export function MoeaCompanyCard({
               台灣經濟部商工登記情報
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              雙軌自動比對（統編精準 / 名稱加權模糊查詢）
+              經濟部公開商工資料自動比對
             </p>
           </div>
         </div>

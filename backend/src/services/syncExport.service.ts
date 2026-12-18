@@ -355,6 +355,7 @@ export async function restoreFullAccountJsonBackup(
     const parsedCard = createCardSchema.safeParse({
       full_name: rawCard.full_name,
       english_name: rawCard.english_name,
+      nickname: rawCard.nickname,
       titles: Array.isArray(rawCard.titles) ? rawCard.titles : [],
       department: rawCard.department,
       company_name: rawCard.company_name,
@@ -376,6 +377,7 @@ export async function restoreFullAccountJsonBackup(
       birthday_year_known:
         typeof rawCard.birthday_year_known === 'boolean' ? rawCard.birthday_year_known : true,
       personal_preferences: rawCard.personal_preferences,
+      memo: rawCard.memo,
       tag_ids: mappedTagIds,
       skip_moea_lookup: true,
     });

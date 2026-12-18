@@ -7,14 +7,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
-  CloudOff,
   Crown,
   Database,
-  Download,
   Eye,
   EyeOff,
-  FileSpreadsheet,
   HardDrive,
+  Info,
   KeyRound,
   Laptop,
   Loader2,
@@ -26,10 +24,10 @@ import {
   RefreshCw,
   Save,
   ScanFace,
-  ScanLine,
   Shield,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Sun,
   Tag,
   Trash2,
@@ -100,6 +98,7 @@ type SubPageKey =
   | 'notify'
   | 'privacy'
   | 'permissions'
+  | 'about'
   | 'admin';
 
 const TAG_PALETTE = ['#E11D48', '#2563EB', '#059669', '#D97706', '#7C3AED', '#0891B2', '#64748B'];
@@ -150,7 +149,6 @@ export function SettingsView({
   onRetryCloudConnection,
   onRefreshAll,
   onEditDefaultProfile,
-  onQuickScan,
   onExportXlsx,
   onExportVcf,
   onExportBirthdaysIcs,
@@ -346,6 +344,7 @@ export function SettingsView({
     notify: '生日與跟進通知',
     privacy: '應用加鎖與隱私',
     permissions: '系統權限管理',
+    about: '關於本程式',
     admin: '用戶與邀請管理',
   };
 
@@ -396,7 +395,7 @@ export function SettingsView({
                 </span>
               </div>
               <div className="flex items-center justify-between px-4 py-3.5 text-sm">
-                <span className="text-slate-600 dark:text-zinc-300">綁定手機（預設名片）</span>
+                <span className="text-slate-600 dark:text-zinc-300">綁定手機</span>
                 <span className="font-medium text-slate-500 dark:text-zinc-400">
                   {defaultProfile?.phones[0]?.number || '尚未設定'}
                 </span>
@@ -463,7 +462,7 @@ export function SettingsView({
                         type="password"
                         value={newPwd}
                         onChange={(e) => setNewPwd(e.target.value)}
-                        placeholder="請輸入新密碼（至少 6 碼）"
+                        placeholder="請輸入新密碼，至少 6 碼"
                         required
                         minLength={6}
                         className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
@@ -535,7 +534,7 @@ export function SettingsView({
                   type="text"
                   value={newTagName}
                   onChange={(e) => setNewTagName(e.target.value)}
-                  placeholder="輸入新標籤（例：VIP客戶、供應商）"
+                  placeholder="輸入新標籤名稱"
                   className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
                 />
                 <button
@@ -659,7 +658,7 @@ export function SettingsView({
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <div>
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    保存圖片到相簿（自動下載圖檔）
+                    保存圖片到相簿
                   </p>
                   <p className="text-[11px] text-slate-400">掃描建檔後同步儲存高畫質名片圖</p>
                 </div>
@@ -680,8 +679,8 @@ export function SettingsView({
                   className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
                 >
                   <option value="normal">標準</option>
-                  <option value="large">較大（舒適）</option>
-                  <option value="xlarge">特大（清晰）</option>
+                  <option value="large">較大</option>
+                  <option value="xlarge">特大</option>
                 </select>
               </div>
 
@@ -694,7 +693,7 @@ export function SettingsView({
                   }
                   className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
                 >
-                  <option value="auto">自動偵測（中英日）</option>
+                  <option value="auto">自動偵測</option>
                   <option value="zh-TW">繁體中文優先</option>
                   <option value="en">英文優先</option>
                   <option value="ja">日文優先</option>
@@ -710,7 +709,7 @@ export function SettingsView({
                   }
                   className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
                 >
-                  <option value="date">按建立日期（預設）</option>
+                  <option value="date">按建立日期</option>
                   <option value="name">按姓名筆畫 / A-Z</option>
                   <option value="company">按公司名稱</option>
                 </select>
@@ -913,7 +912,58 @@ export function SettingsView({
           </div>
         )}
 
-        {/* 8. 管理員：用戶與邀請管理 */}
+        {/* 8. 關於本程式 */}
+        {subPage === 'about' && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center space-y-3 dark:border-white/10 dark:bg-[#18181b]">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#3B82F6] via-[#6366F1] to-[#A855F7] text-white shadow-lg shadow-indigo-500/30">
+                <Sparkles className="h-8 w-8" />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  NamecardSys 雲端名片人脈系統
+                </h3>
+                <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <Shield className="h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  NamecardSys v3.1 · 多用戶雲端專屬架構
+                </p>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
+                專為跨裝置打造的個人與團隊雲端名片管理系統，主打零廠商綁定、即時抓邊掃描、高精度 AI 結構化辨識、台灣經濟部商工登記自動補齊與收送禮人脈經營。
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 text-xs dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-500 dark:text-zinc-400">連線狀態</span>
+                <span className={`font-bold ${isDemoMode ? 'text-amber-500' : 'text-emerald-500'}`}>
+                  {isDemoMode ? '離線試用模式' : '雲端資料庫已連線'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-500 dark:text-zinc-400">AI 視覺辨識引擎</span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
+                  {health.gemini_model || 'gemini-3.5-flash-lite'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-500 dark:text-zinc-400">目前名片總數</span>
+                <span className="font-semibold text-slate-800 dark:text-zinc-200">
+                  {cards.length} 張
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-slate-500 dark:text-zinc-400">資料主權</span>
+                <span className="font-semibold text-slate-800 dark:text-zinc-200">
+                  支援完整 JSON / Excel / VCF 隨時匯出
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 9. 管理員：用戶與邀請管理 */}
         {subPage === 'admin' && currentUser?.role === 'admin' && (
           <AdminUsersSubPage currentUser={currentUser} onToast={onToast} />
         )}
@@ -969,65 +1019,6 @@ export function SettingsView({
         </div>
         <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
       </button>
-
-      {/* 金色專屬快捷卡片 */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#fef3c7] via-[#fde68a]/70 to-[#fef9c3] p-4 text-amber-950 shadow-sm border border-amber-300/60">
-        <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-sm font-extrabold">
-            <Crown className="h-4 w-4 fill-amber-500 text-amber-600" />
-            個人雲端專屬 · 零綁定
-          </span>
-          <span className="rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-            {isDemoMode ? '試用模式' : `已存 ${cards.length} 張`}
-          </span>
-        </div>
-
-        <div className="mt-4 grid grid-cols-4 gap-2 text-center">
-          <button
-            type="button"
-            onClick={onQuickScan}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              <ScanLine className="h-5 w-5" />
-            </span>
-            <span className="text-[11px] font-bold">極速掃描</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubPage('sync')}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              {isDemoMode ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
-            </span>
-            <span className="text-[11px] font-bold">一鍵同步</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onExportXlsx()}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              <FileSpreadsheet className="h-5 w-5" />
-            </span>
-            <span className="text-[11px] font-bold">匯出 Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubPage('sync')}
-            className="flex flex-col items-center gap-1.5 cursor-pointer group"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/35 text-amber-800 transition group-hover:scale-105">
-              <Download className="h-5 w-5" />
-            </span>
-            <span className="text-[11px] font-bold">備份還原</span>
-          </button>
-        </div>
-      </section>
 
       {/* 管理員專區（僅 admin 顯示） */}
       {currentUser?.role === 'admin' && !isDemoMode && (
@@ -1169,23 +1160,48 @@ export function SettingsView({
             </span>
             <ChevronRight className="h-4 w-4 text-slate-400" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setSubPage('about')}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Info className="h-4 w-4 text-indigo-500" />
+              關於本程式
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-slate-400">
+              v3.1
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* 幫助與安裝說明 */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white p-4 text-xs text-slate-600 space-y-2 dark:border-white/10 dark:bg-[#18181b] dark:text-zinc-400">
+      {/* 安裝到手機主畫面（蘋果與安卓分兩列呈現） */}
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-4 text-xs text-slate-600 space-y-2.5 dark:border-white/10 dark:bg-[#18181b] dark:text-zinc-400">
         <p className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
           <Smartphone className="h-4 w-4 text-indigo-500" />
-          安裝到手機主畫面（PWA）
+          安裝到手機主畫面
         </p>
-        <p>
-          iPhone Safari 點下方「分享 → 加入主畫面」；Android Chrome 點「安裝應用程式」，即可獲得原生全螢幕體驗。
-        </p>
-        <p className="flex items-center gap-1.5 pt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
-          <Shield className="h-3.5 w-3.5" />
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          NamecardSys v3.0 · 多用戶雲端專屬架構
-        </p>
+        <div className="space-y-1.5 divide-y divide-slate-100 dark:divide-white/5">
+          <div className="flex items-start gap-2 pt-0.5">
+            <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-800 dark:bg-white/10 dark:text-zinc-200">
+              Apple iPhone
+            </span>
+            <span className="leading-relaxed">
+              使用 Safari 開啟後，點選下方「分享」→「加入主畫面」
+            </span>
+          </div>
+          <div className="flex items-start gap-2 pt-2">
+            <span className="shrink-0 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+              Android 手機
+            </span>
+            <span className="leading-relaxed">
+              使用 Chrome 開啟後，點選右上角選單 →「安裝應用程式」
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );

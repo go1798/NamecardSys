@@ -26,6 +26,7 @@ interface RawCardRow {
   referrer_id: string | null;
   full_name: string | null;
   english_name: string | null;
+  nickname?: string | null;
   titles: string[];
   department: string | null;
   company_name: string | null;
@@ -48,6 +49,7 @@ interface RawCardRow {
   birthday: Date | string | null;
   birthday_year_known: boolean;
   personal_preferences: string | null;
+  memo?: string | null;
   synced_to_phone_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
@@ -155,6 +157,7 @@ function mapCardRow(
     referrer_id: row.referrer_id,
     full_name: row.full_name,
     english_name: row.english_name,
+    nickname: row.nickname ?? null,
     titles: Array.isArray(row.titles) ? row.titles : [],
     department: row.department,
     company_name: row.company_name,
@@ -177,6 +180,7 @@ function mapCardRow(
     birthday: toDateOnlyString(row.birthday),
     birthday_year_known: row.birthday_year_known !== false,
     personal_preferences: row.personal_preferences ?? null,
+    memo: row.memo ?? null,
     synced_to_phone_at: row.synced_to_phone_at ? toIsoString(row.synced_to_phone_at) : null,
     created_at: toIsoString(row.created_at),
     updated_at: toIsoString(row.updated_at),
@@ -537,6 +541,8 @@ export class CardService {
       whereClauses.push(`(
         c.full_name ILIKE $${likeIdx}
         OR c.english_name ILIKE $${likeIdx}
+        OR c.nickname ILIKE $${likeIdx}
+        OR c.memo ILIKE $${likeIdx}
         OR c.company_name ILIKE $${likeIdx}
         OR c.company_tax_id ILIKE $${likeIdx}
         OR c.met_at ILIKE $${likeIdx}
@@ -645,21 +651,21 @@ export class CardService {
       const cardRes = await client.query<{ id: string }>(
         `
         INSERT INTO cards (
-          user_id, company_id, referrer_id, full_name, english_name,
+          user_id, company_id, referrer_id, full_name, english_name, nickname,
           titles, department, company_name, company_tax_id,
           phones, emails, social_links, website, address,
           front_image_url, back_image_url, crop_corners,
           met_at, industry_category, candidate_companies,
           raw_ocr_text, ai_confidence, is_starred, needs_review,
-          birthday, birthday_year_known, personal_preferences
+          birthday, birthday_year_known, personal_preferences, memo
         ) VALUES (
-          $1::uuid, $2, $3, $4, $5,
-          $6::jsonb, $7, $8, $9,
-          $10::jsonb, $11::jsonb, $12::jsonb, $13, $14,
-          $15, $16, $17::jsonb,
-          $18, $19, $20::jsonb,
-          $21, $22, $23, $24,
-          $25::date, $26, $27
+          $1::uuid, $2, $3, $4, $5, $6,
+          $7::jsonb, $8, $9, $10,
+          $11::jsonb, $12::jsonb, $13::jsonb, $14, $15,
+          $16, $17, $18::jsonb,
+          $19, $20, $21::jsonb,
+          $22, $23, $24, $25,
+          $26::date, $27, $28, $29
         )
         RETURNING id
         `,
@@ -669,6 +675,7 @@ export class CardService {
           input.referrer_id ?? null,
           input.full_name ?? null,
           input.english_name ?? null,
+          input.nickname ?? null,
           JSON.stringify(input.titles ?? []),
           input.department ?? null,
           input.company_name ?? null,
@@ -691,6 +698,7 @@ export class CardService {
           input.birthday ?? null,
           input.birthday_year_known ?? true,
           input.personal_preferences ?? null,
+          input.memo ?? null,
         ]
       );
 
@@ -750,6 +758,7 @@ export class CardService {
       if (input.referrer_id !== undefined) pushField('referrer_id', input.referrer_id);
       if (input.full_name !== undefined) pushField('full_name', input.full_name);
       if (input.english_name !== undefined) pushField('english_name', input.english_name);
+      if (input.nickname !== undefined) pushField('nickname', input.nickname);
       if (input.titles !== undefined) pushField('titles', input.titles, true);
       if (input.department !== undefined) pushField('department', input.department);
       if (input.company_name !== undefined) pushField('company_name', input.company_name);
@@ -777,6 +786,9 @@ export class CardService {
       }
       if (input.personal_preferences !== undefined) {
         pushField('personal_preferences', input.personal_preferences);
+      }
+      if (input.memo !== undefined) {
+        pushField('memo', input.memo);
       }
 
       if (fields.length > 0) {

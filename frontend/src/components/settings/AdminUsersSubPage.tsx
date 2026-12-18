@@ -135,7 +135,7 @@ export function AdminUsersSubPage({ currentUser, onToast }: AdminUsersSubPagePro
             type="text"
             value={inviteCode}
             onChange={(e) => setInviteCode(e.target.value)}
-            placeholder="輸入邀請碼（例：VIP2026）"
+            placeholder="輸入邀請碼"
             className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm font-bold tracking-wider text-slate-900 focus:border-amber-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white"
           />
           <button

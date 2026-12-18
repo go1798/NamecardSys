@@ -57,6 +57,8 @@ function filterCardsLocally(cards: CardRecord[], filters: CardFilters): CardReco
     const haystack = [
       c.full_name,
       c.english_name,
+      c.nickname,
+      c.memo,
       c.company_name,
       c.company_tax_id,
       c.company?.official_name,
@@ -548,6 +550,8 @@ export function App() {
             `card-${Math.random().toString(36).slice(2, 8)}`,
           identity_label: payload.identity_label,
           theme_preset: payload.theme_preset,
+          custom_bg_color: payload.custom_bg_color ?? null,
+          custom_bg_image_url: payload.custom_bg_image_url ?? null,
           avatar_url: payload.avatar_url ?? null,
           card_front_image_url: payload.card_front_image_url ?? null,
           card_back_image_url: payload.card_back_image_url ?? null,
@@ -643,6 +647,7 @@ export function App() {
         referrer_id: payload.referrer_id ?? null,
         full_name: payload.full_name,
         english_name: payload.english_name,
+        nickname: payload.nickname ?? null,
         titles: payload.titles,
         department: payload.department,
         company_name: payload.company_name,
@@ -665,6 +670,7 @@ export function App() {
         birthday: payload.birthday ?? null,
         birthday_year_known: payload.birthday_year_known ?? true,
         personal_preferences: payload.personal_preferences ?? null,
+        memo: payload.memo ?? null,
         created_at: now,
         updated_at: now,
         company: payload.selected_company

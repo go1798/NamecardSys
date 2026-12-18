@@ -134,7 +134,7 @@ export function PasscodeLockScreen({
         {/* 首次建立管理員提示 */}
         {needsInitialSetup ? (
           <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-left text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-            <p className="font-bold">👑 系統初始化（免邀請碼）</p>
+            <p className="font-bold">👑 系統初始化</p>
             <p className="mt-0.5 leading-relaxed opacity-90">
               您建立的第一個帳號將自動成為管理員，並完整繼承資料庫中既有的所有名片、數位名片與標籤紀錄。
             </p>
@@ -220,7 +220,7 @@ export function PasscodeLockScreen({
 
           <div>
             <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
-              電子信箱 (Email)
+              電子信箱
             </label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -238,7 +238,7 @@ export function PasscodeLockScreen({
 
           <div>
             <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
-              密碼（至少 6 碼）
+              密碼
             </label>
             <div className="relative">
               <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />

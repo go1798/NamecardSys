@@ -4,16 +4,18 @@ import {
   Check,
   Image as ImageIcon,
   Loader2,
+  Palette,
   Plus,
   RotateCw,
   ScanLine,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { MyProfile, ProfileThemePreset } from '../types';
 import { apiClient, type ProfileUpsertPayload } from '../services/api';
 import { compressImageFileToWebP } from '../utils/imageCompress';
-import { PROFILE_THEMES } from '../utils/profileCardExport';
+import { PROFILE_THEMES, SOLID_COLOR_PRESETS } from '../utils/profileCardExport';
 import {
   rotateWarpedImage,
   type PerspectiveWarpResult,
@@ -25,13 +27,14 @@ interface ProfileEditorModalProps {
   isOpen: boolean;
   isDemoMode: boolean;
   profiles: MyProfile[];
-  initialProfile: MyProfile | null; // null = 新增身份
+  initialProfile: MyProfile | null;
   onSave: (id: string | null, payload: ProfileUpsertPayload) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onClose: () => void;
 }
 
 const THEME_KEYS: ProfileThemePreset[] = ['violet', 'obsidian', 'ocean', 'emerald', 'gold', 'crimson'];
+type BgMode = 'preset' | 'solid' | 'image';
 
 export function ProfileEditorModal({
   isOpen,
@@ -43,11 +46,19 @@ export function ProfileEditorModal({
   onClose,
 }: ProfileEditorModalProps) {
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
-  const paperInputRef = useRef<HTMLInputElement | null>(null);
+  const bgImageInputRef = useRef<HTMLInputElement | null>(null);
+  // 正面與背面各自獨立的檔案輸入框，避免覆蓋或 iOS Safari 狀態跳掉
+  const frontAlbumInputRef = useRef<HTMLInputElement | null>(null);
+  const backAlbumInputRef = useRef<HTMLInputElement | null>(null);
+  const scanSideRef = useRef<'front' | 'back'>('front');
 
   const [editingId, setEditingId] = useState<string | null>(initialProfile?.id ?? null);
   const [identityLabel, setIdentityLabel] = useState('');
   const [themePreset, setThemePreset] = useState<ProfileThemePreset>('violet');
+  const [bgMode, setBgMode] = useState<BgMode>('preset');
+  const [customBgColor, setCustomBgColor] = useState<string>('#1E293B');
+  const [customBgImageUrl, setCustomBgImageUrl] = useState<string | null>(null);
+
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [cardFrontUrl, setCardFrontUrl] = useState<string | null>(null);
   const [cardBackUrl, setCardBackUrl] = useState<string | null>(null);
@@ -78,6 +89,19 @@ export function ProfileEditorModal({
     setEditingId(p?.id ?? null);
     setIdentityLabel(p?.identity_label ?? '');
     setThemePreset(p?.theme_preset ?? 'violet');
+    if (p?.custom_bg_image_url) {
+      setBgMode('image');
+      setCustomBgImageUrl(p.custom_bg_image_url);
+      setCustomBgColor(p.custom_bg_color || '#1E293B');
+    } else if (p?.custom_bg_color) {
+      setBgMode('solid');
+      setCustomBgColor(p.custom_bg_color);
+      setCustomBgImageUrl(null);
+    } else {
+      setBgMode('preset');
+      setCustomBgColor('#1E293B');
+      setCustomBgImageUrl(null);
+    }
     setAvatarUrl(p?.avatar_url ?? null);
     setCardFrontUrl(p?.card_front_image_url ?? null);
     setCardBackUrl(p?.card_back_image_url ?? null);
@@ -98,6 +122,8 @@ export function ProfileEditorModal({
     setIsDefault(p ? p.is_default : profiles.length === 0);
     setIsPublic(p ? p.is_public : true);
     setScanNotice(null);
+    setCropRawSrc(null);
+    setCameraOpen(false);
   };
 
   useEffect(() => {
@@ -109,16 +135,28 @@ export function ProfileEditorModal({
 
   if (!isOpen) return null;
 
+  const setActiveSide = (side: 'front' | 'back') => {
+    scanSideRef.current = side;
+    setScanSide(side);
+  };
+
   const handleAvatarUpload = async (file: File | undefined) => {
     if (!file) return;
     const dataUrl = await compressImageFileToWebP(file, 480, 0.85);
     setAvatarUrl(dataUrl);
   };
 
+  const handleBgImageUpload = async (file: File | undefined) => {
+    if (!file) return;
+    const dataUrl = await compressImageFileToWebP(file, 800, 0.72);
+    setCustomBgImageUrl(dataUrl);
+    setBgMode('image');
+  };
+
   const applyScannedPaper = async (warped: PerspectiveWarpResult, side: 'front' | 'back') => {
     if (side === 'back') {
       setCardBackUrl(warped.dataUrl);
-      setScanNotice('已儲存個人紙本名片背面圖檔');
+      setScanNotice('已成功加入個人紙本名片背面圖檔');
       return;
     }
 
@@ -181,16 +219,18 @@ export function ProfileEditorModal({
   };
 
   const handlePaperCapture = (payload: LiveCapturePayload) => {
+    const targetSide = scanSideRef.current;
     setCameraOpen(false);
     if (payload.warped) {
-      void applyScannedPaper(payload.warped, scanSide);
+      void applyScannedPaper(payload.warped, targetSide);
     } else {
       setCropRawSrc(payload.rawDataUrl);
     }
   };
 
-  const handlePaperFileSelected = (file: File | undefined) => {
+  const handlePaperFileSelected = (file: File | undefined, side: 'front' | 'back') => {
     if (!file) return;
+    setActiveSide(side);
     const reader = new FileReader();
     reader.onload = () => setCropRawSrc(String(reader.result));
     reader.readAsDataURL(file);
@@ -216,6 +256,8 @@ export function ProfileEditorModal({
       await onSave(editingId, {
         identity_label: identityLabel.trim(),
         theme_preset: themePreset,
+        custom_bg_color: bgMode === 'solid' ? customBgColor : null,
+        custom_bg_image_url: bgMode === 'image' ? customBgImageUrl : null,
         avatar_url: avatarUrl,
         card_front_image_url: cardFrontUrl,
         card_back_image_url: cardBackUrl,
@@ -299,91 +341,69 @@ export function ProfileEditorModal({
           </button>
         </div>
 
+        {/* 獨立的正反面檔案選取框（永遠掛載於 DOM，不被 cropRawSrc 條件卸載） */}
+        <input
+          ref={frontAlbumInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            handlePaperFileSelected(e.target.files?.[0], 'front');
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={backAlbumInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            handlePaperFileSelected(e.target.files?.[0], 'back');
+            e.target.value = '';
+          }}
+        />
+
         {cropRawSrc ? (
           <div className="flex-1 overflow-y-auto p-5">
             <PerspectiveCropper
               imageSrc={cropRawSrc}
               sideLabel={scanSide === 'front' ? '個人紙本名片正面' : '個人紙本名片背面'}
               onConfirm={(warped) => {
+                const targetSide = scanSideRef.current;
                 setCropRawSrc(null);
-                void applyScannedPaper(warped, scanSide);
+                void applyScannedPaper(warped, targetSide);
               }}
               onCancel={() => setCropRawSrc(null)}
             />
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
-            {/* 一鍵掃描個人紙本名片自動帶入 */}
-            <div className="rounded-2xl border border-indigo-500/25 bg-indigo-500/10 p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* 正面 / 背面雙獨立紙本名片槽位 */}
+            <div className="rounded-2xl border border-indigo-500/25 bg-indigo-500/10 p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300">
                   <ScanLine className="h-4 w-4" />
-                  掃描我的紙本名片（自動填欄位＋保留原圖）
+                  掃描我的紙本名片
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={analyzingPaper}
-                    onClick={() => {
-                      setScanSide('front');
-                      setCameraOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    {analyzingPaper ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Camera className="h-3.5 w-3.5" />
-                    )}
-                    {analyzingPaper ? 'AI 辨識中...' : '即時拍照'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={analyzingPaper}
-                    onClick={() => {
-                      setScanSide('front');
-                      paperInputRef.current?.click();
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full border border-indigo-400/40 bg-white px-3 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 dark:bg-white/10 dark:text-indigo-200 cursor-pointer"
-                  >
-                    <ImageIcon className="h-3.5 w-3.5" />
-                    相簿選圖
-                  </button>
-                </div>
+                {analyzingPaper && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    AI 辨識中...
+                  </span>
+                )}
               </div>
 
-              <input
-                ref={paperInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  handlePaperFileSelected(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-
-              {scanNotice && (
-                <p className="text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
-                  {scanNotice}
-                </p>
-              )}
-
-              {/* 已保存的個人紙本正反面縮圖＋旋轉／補拍背面 */}
-              {(cardFrontUrl || cardBackUrl) && (
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  {cardFrontUrl && (
-                    <div className="space-y-1">
-                      <img
-                        src={cardFrontUrl}
-                        alt="個人名片正面"
-                        className="h-16 w-28 rounded-lg border border-black/15 bg-zinc-900 object-contain"
-                      />
-                      <div className="flex items-center gap-2 text-[10px]">
+              <div className="grid grid-cols-2 gap-3">
+                {/* 正面槽位 */}
+                <div className="rounded-xl border border-indigo-400/30 bg-white/85 p-2.5 space-y-2 dark:bg-[#111114]/80">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-zinc-200">
+                    <span>紙本正面</span>
+                    {cardFrontUrl && (
+                      <div className="flex items-center gap-1.5 text-[10px]">
                         <button
                           type="button"
                           onClick={() => void handleRotatePaper90('front')}
-                          className="inline-flex items-center gap-0.5 font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+                          className="inline-flex items-center gap-0.5 text-indigo-600 dark:text-indigo-300 cursor-pointer"
                         >
                           <RotateCw className="h-3 w-3" />
                           轉 90°
@@ -396,21 +416,59 @@ export function ProfileEditorModal({
                           移除
                         </button>
                       </div>
+                    )}
+                  </div>
+
+                  {cardFrontUrl ? (
+                    <img
+                      src={cardFrontUrl}
+                      alt="個人名片正面"
+                      className="h-20 w-full rounded-lg border border-black/10 bg-zinc-900 object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-20 w-full items-center justify-center rounded-lg border border-dashed border-slate-300 text-[11px] text-slate-400 dark:border-white/15">
+                      尚未上傳正面
                     </div>
                   )}
 
-                  {cardBackUrl ? (
-                    <div className="space-y-1">
-                      <img
-                        src={cardBackUrl}
-                        alt="個人名片背面"
-                        className="h-16 w-28 rounded-lg border border-black/15 bg-zinc-900 object-contain"
-                      />
-                      <div className="flex items-center gap-2 text-[10px]">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={analyzingPaper}
+                      onClick={() => {
+                        setActiveSide('front');
+                        setCameraOpen(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Camera className="h-3 w-3" />
+                      拍照
+                    </button>
+                    <button
+                      type="button"
+                      disabled={analyzingPaper}
+                      onClick={() => {
+                        setActiveSide('front');
+                        frontAlbumInputRef.current?.click();
+                      }}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-indigo-400/40 bg-white py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 dark:bg-white/10 dark:text-indigo-200 cursor-pointer"
+                    >
+                      <ImageIcon className="h-3 w-3" />
+                      選相簿
+                    </button>
+                  </div>
+                </div>
+
+                {/* 背面槽位 */}
+                <div className="rounded-xl border border-indigo-400/30 bg-white/85 p-2.5 space-y-2 dark:bg-[#111114]/80">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-zinc-200">
+                    <span>紙本背面</span>
+                    {cardBackUrl && (
+                      <div className="flex items-center gap-1.5 text-[10px]">
                         <button
                           type="button"
                           onClick={() => void handleRotatePaper90('back')}
-                          className="inline-flex items-center gap-0.5 font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+                          className="inline-flex items-center gap-0.5 text-indigo-600 dark:text-indigo-300 cursor-pointer"
                         >
                           <RotateCw className="h-3 w-3" />
                           轉 90°
@@ -423,26 +481,57 @@ export function ProfileEditorModal({
                           移除
                         </button>
                       </div>
-                    </div>
+                    )}
+                  </div>
+
+                  {cardBackUrl ? (
+                    <img
+                      src={cardBackUrl}
+                      alt="個人名片背面"
+                      className="h-20 w-full rounded-lg border border-black/10 bg-zinc-900 object-contain"
+                    />
                   ) : (
+                    <div className="flex h-20 w-full items-center justify-center rounded-lg border border-dashed border-slate-300 text-[11px] text-slate-400 dark:border-white/15">
+                      尚未上傳背面
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
-                        setScanSide('back');
+                        setActiveSide('back');
                         setCameraOpen(true);
                       }}
-                      className="flex h-16 w-28 flex-col items-center justify-center rounded-lg border border-dashed border-indigo-400/50 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700 cursor-pointer"
                     >
-                      <Plus className="h-3.5 w-3.5 mb-0.5" />
-                      補拍背面
+                      <Camera className="h-3 w-3" />
+                      拍照
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSide('back');
+                        backAlbumInputRef.current?.click();
+                      }}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-indigo-400/40 bg-white py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 dark:bg-white/10 dark:text-indigo-200 cursor-pointer"
+                    >
+                      <ImageIcon className="h-3 w-3" />
+                      選相簿
+                    </button>
+                  </div>
                 </div>
+              </div>
+
+              {scanNotice && (
+                <p className="text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
+                  {scanNotice}
+                </p>
               )}
             </div>
 
-            {/* 頭像與卡面主題配色 */}
-            <div className="flex flex-wrap items-center gap-4">
+            {/* 頭像與卡面背景風格（預設漸層 / 自訂純色 / 自訂背景圖） */}
+            <div className="flex flex-wrap items-start gap-4">
               <button
                 type="button"
                 onClick={() => avatarInputRef.current?.click()}
@@ -465,47 +554,152 @@ export function ProfileEditorModal({
                 onChange={(e) => void handleAvatarUpload(e.target.files?.[0])}
               />
 
-              <div className="flex-1 min-w-[200px]">
-                <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  數位卡面配色風格
-                </span>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {THEME_KEYS.map((key) => {
-                    const t = PROFILE_THEMES[key];
-                    const active = themePreset === key;
-                    return (
+              <div className="flex-1 min-w-[220px] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                    數位卡面配色風格
+                  </span>
+                  <div className="inline-flex rounded-full bg-slate-100 p-0.5 text-[11px] font-semibold dark:bg-white/10">
+                    {(
+                      [
+                        ['preset', '預設漸層'],
+                        ['solid', '自訂純色'],
+                        ['image', '自訂背景'],
+                      ] as const
+                    ).map(([m, label]) => (
                       <button
-                        key={key}
+                        key={m}
                         type="button"
-                        onClick={() => setThemePreset(key)}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                          active
-                            ? 'border-indigo-500 bg-indigo-500/15 text-slate-900 dark:text-white'
-                            : 'border-slate-200 text-slate-600 dark:border-white/10 dark:text-zinc-300'
+                        onClick={() => setBgMode(m)}
+                        className={`rounded-full px-2.5 py-0.5 transition cursor-pointer ${
+                          bgMode === m
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-600 dark:text-zinc-300'
                         }`}
                       >
-                        <span
-                          className="h-3 w-3 rounded-full"
-                          style={{ background: `linear-gradient(135deg, ${t.from}, ${t.to})` }}
-                        />
-                        {t.label}
+                        {label}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
+
+                {bgMode === 'preset' && (
+                  <div className="flex flex-wrap gap-2">
+                    {THEME_KEYS.map((key) => {
+                      const t = PROFILE_THEMES[key];
+                      const active = themePreset === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setThemePreset(key)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-500/15 text-slate-900 dark:text-white'
+                              : 'border-slate-200 text-slate-600 dark:border-white/10 dark:text-zinc-300'
+                          }`}
+                        >
+                          <span
+                            className="h-3 w-3 rounded-full"
+                            style={{ background: `linear-gradient(135deg, ${t.from}, ${t.to})` }}
+                          />
+                          {t.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {bgMode === 'solid' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {SOLID_COLOR_PRESETS.map((c) => (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          title={c.label}
+                          onClick={() => setCustomBgColor(c.hex)}
+                          className={`h-7 w-7 rounded-full border cursor-pointer transition ${
+                            customBgColor.toLowerCase() === c.hex.toLowerCase()
+                              ? 'ring-2 ring-offset-2 ring-indigo-500 dark:ring-offset-[#18181b] scale-105'
+                              : 'border-black/15 dark:border-white/20'
+                          }`}
+                          style={{ backgroundColor: c.hex }}
+                        />
+                      ))}
+
+                      <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer">
+                        <Palette className="h-3.5 w-3.5 text-indigo-500" />
+                        <span>自由調色</span>
+                        <input
+                          type="color"
+                          value={customBgColor}
+                          onChange={(e) => setCustomBgColor(e.target.value)}
+                          className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                        />
+                      </label>
+                    </div>
+                    <div
+                      className="h-7 w-full rounded-xl border border-black/10 shadow-inner"
+                      style={{ backgroundColor: customBgColor }}
+                    />
+                  </div>
+                )}
+
+                {bgMode === 'image' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => bgImageInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-200 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        {customBgImageUrl ? '更換背景圖片' : '從相簿選擇背景圖'}
+                      </button>
+                      {customBgImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomBgImageUrl(null)}
+                          className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
+                        >
+                          移除背景圖
+                        </button>
+                      )}
+                      <input
+                        ref={bgImageInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleBgImageUpload(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+                    {customBgImageUrl && (
+                      <div
+                        className="h-16 w-full rounded-xl border border-black/10 bg-cover bg-center"
+                        style={{
+                          backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0.2), rgba(0,0,0,0.35)), url(${customBgImageUrl})`,
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block text-xs">
                 <span className="font-semibold text-slate-500 dark:text-zinc-400">
-                  身份標籤（例：公司總經理、商會理事）*
+                  身份標籤 *
                 </span>
                 <input
                   required
                   value={identityLabel}
                   onChange={(e) => setIdentityLabel(e.target.value)}
-                  placeholder="例：企業主身份"
+                  placeholder="例：企業主身份、商會理事"
                   className={inputCls}
                 />
               </label>
@@ -577,7 +771,7 @@ export function ProfileEditorModal({
                 />
               </label>
               <label className="block text-xs">
-                <span className="font-semibold text-slate-500 dark:text-zinc-400">統一編號（選填）</span>
+                <span className="font-semibold text-slate-500 dark:text-zinc-400">統一編號</span>
                 <input
                   value={taxId}
                   maxLength={8}
@@ -673,7 +867,11 @@ export function ProfileEditorModal({
           onCapture={handlePaperCapture}
           onFallbackUpload={() => {
             setCameraOpen(false);
-            paperInputRef.current?.click();
+            if (scanSideRef.current === 'back') {
+              backAlbumInputRef.current?.click();
+            } else {
+              frontAlbumInputRef.current?.click();
+            }
           }}
           onClose={() => setCameraOpen(false)}
         />

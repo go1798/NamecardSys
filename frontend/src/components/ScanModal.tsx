@@ -525,7 +525,7 @@ export function ScanModal({
                       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-600 mb-3">
                         <Camera className="h-6 w-6" />
                       </div>
-                      <p className="text-sm font-bold text-slate-800 dark:text-white">名片正面（必填）</p>
+                      <p className="text-sm font-bold text-slate-800 dark:text-white">名片正面 *</p>
                       <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
                         開啟即時相機自動抓邊＋自動快門，或從相簿／桌面拖曳上傳
                       </p>
@@ -617,7 +617,7 @@ export function ScanModal({
                       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-200/80 text-slate-600 mb-3 dark:bg-white/10 dark:text-zinc-300">
                         <Upload className="h-6 w-6" />
                       </div>
-                      <p className="text-sm font-bold text-slate-700 dark:text-zinc-200">名片背面（選填，如英文版）</p>
+                      <p className="text-sm font-bold text-slate-700 dark:text-zinc-200">名片背面</p>
                       <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
                         AI 會自動合併中英文正反面資訊為同一筆聯絡人
                       </p>
@@ -798,7 +798,7 @@ export function ScanModal({
                   />
                 </label>
                 <label className="block text-xs">
-                  <span className="font-semibold text-slate-600">職稱（多職稱以逗號隔開）</span>
+                  <span className="font-semibold text-slate-600">職稱</span>
                   <input
                     value={titlesText}
                     onChange={(e) => setTitlesText(e.target.value)}
@@ -824,7 +824,7 @@ export function ScanModal({
                   />
                 </label>
                 <div className="block text-xs">
-                  <span className="font-semibold text-slate-600">統一編號（8 碼純數字）</span>
+                  <span className="font-semibold text-slate-600">統一編號</span>
                   <div className="mt-1 flex gap-1.5">
                     <input
                       value={taxId}

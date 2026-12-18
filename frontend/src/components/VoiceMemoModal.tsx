@@ -336,7 +336,7 @@ export function VoiceMemoModal({
 
               <label className="block text-xs">
                 <span className="font-semibold text-slate-500 dark:text-zinc-400">
-                  AI 互動摘要（可微調後儲存）
+                  AI 互動摘要
                 </span>
                 <textarea
                   rows={4}

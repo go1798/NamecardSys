@@ -412,7 +412,7 @@ export function SyncHubSubPage({
 
           <form onSubmit={handleSaveWebhook} className="pt-2 border-t border-slate-100 dark:border-white/10 space-y-2">
             <label className="block text-xs font-bold text-slate-700 dark:text-zinc-200">
-              自動化 Webhook URL（Make / Zapier / n8n / 自建系統）
+              自動化 Webhook URL
             </label>
             <p className="text-[11px] text-slate-500 dark:text-zinc-400">
               設定後，每當您建立一張新名片，系統將即時以 JSON POST 推送至指定網址（留空即可關閉）。
@@ -455,7 +455,7 @@ export function SyncHubSubPage({
                 onChange={(e) => setExportTagId(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
               >
-                <option value="">全部名片（不限標籤）</option>
+                <option value="">全部名片</option>
                 {tags.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}

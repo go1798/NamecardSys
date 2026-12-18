@@ -51,8 +51,9 @@ export function cardToVCard(card: CardRecord): string {
     lines.push(`N;CHARSET=UTF-8:${escapeVCardValue(displayName)};;;;`);
   }
 
-  if (card.english_name) {
-    lines.push(`NICKNAME;CHARSET=UTF-8:${escapeVCardValue(card.english_name)}`);
+  const nickVal = card.nickname || card.english_name;
+  if (nickVal) {
+    lines.push(`NICKNAME;CHARSET=UTF-8:${escapeVCardValue(nickVal)}`);
   }
 
   const orgName = card.company?.official_name || card.company_name;
@@ -121,6 +122,9 @@ export function cardToVCard(card: CardRecord): string {
   if (card.social_links?.wechat) noteLines.push(`WeChat：${card.social_links.wechat}`);
   if (card.personal_preferences) {
     noteLines.push(`喜好與禁忌：${card.personal_preferences}`);
+  }
+  if (card.memo) {
+    noteLines.push(`備註：${card.memo}`);
   }
   if (card.tags.length > 0) {
     noteLines.push(`標籤：${card.tags.map((t) => `#${t.name}`).join(' ')}`);

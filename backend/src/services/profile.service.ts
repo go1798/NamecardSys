@@ -9,6 +9,8 @@ interface RawProfileRow {
   slug: string;
   identity_label: string;
   theme_preset: ProfileThemePreset;
+  custom_bg_color: string | null;
+  custom_bg_image_url: string | null;
   avatar_url: string | null;
   card_front_image_url: string | null;
   card_back_image_url: string | null;
@@ -36,6 +38,8 @@ function mapProfileRow(row: RawProfileRow): MyProfile {
     slug: row.slug,
     identity_label: row.identity_label,
     theme_preset: row.theme_preset,
+    custom_bg_color: row.custom_bg_color ?? null,
+    custom_bg_image_url: row.custom_bg_image_url ?? null,
     avatar_url: row.avatar_url,
     card_front_image_url: row.card_front_image_url ?? null,
     card_back_image_url: row.card_back_image_url ?? null,
@@ -149,17 +153,17 @@ export class ProfileService {
       const res = await client.query<RawProfileRow>(
         `
         INSERT INTO my_profiles (
-          user_id, slug, identity_label, theme_preset, avatar_url,
+          user_id, slug, identity_label, theme_preset, custom_bg_color, custom_bg_image_url, avatar_url,
           card_front_image_url, card_back_image_url,
           full_name, english_name, title, company_name, company_tax_id,
           phones, emails, website, address, social_links, bio,
           is_default, is_public, sort_order
         ) VALUES (
-          $1::uuid, $2, $3, $4, $5,
-          $6, $7,
-          $8, $9, $10, $11, $12,
-          $13::jsonb, $14::jsonb, $15, $16, $17::jsonb, $18,
-          $19, $20, $21
+          $1::uuid, $2, $3, $4, $5, $6, $7,
+          $8, $9,
+          $10, $11, $12, $13, $14,
+          $15::jsonb, $16::jsonb, $17, $18, $19::jsonb, $20,
+          $21, $22, $23
         )
         RETURNING *
         `,
@@ -168,6 +172,8 @@ export class ProfileService {
           slug,
           input.identity_label,
           input.theme_preset,
+          input.custom_bg_color ?? null,
+          input.custom_bg_image_url ?? null,
           input.avatar_url ?? null,
           input.card_front_image_url ?? null,
           input.card_back_image_url ?? null,
@@ -214,6 +220,10 @@ export class ProfileService {
       if (input.slug !== undefined) push('slug', input.slug);
       if (input.identity_label !== undefined) push('identity_label', input.identity_label);
       if (input.theme_preset !== undefined) push('theme_preset', input.theme_preset);
+      if (input.custom_bg_color !== undefined) push('custom_bg_color', input.custom_bg_color);
+      if (input.custom_bg_image_url !== undefined) {
+        push('custom_bg_image_url', input.custom_bg_image_url);
+      }
       if (input.avatar_url !== undefined) push('avatar_url', input.avatar_url);
       if (input.card_front_image_url !== undefined) {
         push('card_front_image_url', input.card_front_image_url);
