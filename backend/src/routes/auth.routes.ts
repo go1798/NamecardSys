@@ -2,11 +2,16 @@ import { Router } from 'express';
 import { z } from 'zod';
 import {
   extractTokenFromRequest,
+  invalidateAuthUserCache,
   issueUserToken,
   parseUserToken,
   requireAdmin,
   requireAuth,
 } from '../middleware/auth.js';
+import { env } from '../config/env.js';
+import { cardService } from '../services/card.service.js';
+import { profileService } from '../services/profile.service.js';
+import { geminiVisionService } from '../services/geminiVision.service.js';
 import {
   checkLoginLockout,
   clearLoginFailure,
@@ -98,6 +103,78 @@ const securitySettingsUpdateSchema = z.object({
   anti_copy_enabled: z.boolean().optional(),
   watermark_enabled: z.boolean().optional(),
 });
+
+/**
+ * GET /api/auth/bootstrap
+ * 單一極速啟動端點：將原本 health → auth/status → cards + tags + profiles（3 輪 6 支請求）
+ * 合併為 1 次跨海往返，並由伺服器平行查詢資料庫後搭配 Gzip 一次回傳！
+ */
+authRouter.get(
+  '/bootstrap',
+  asyncHandler(async (req, res) => {
+    const startedAt = Date.now();
+    const token = extractTokenFromRequest(req);
+    const parsed = parseUserToken(token);
+    const rpId = typeof req.query.rp_id === 'string' ? req.query.rp_id.trim() : undefined;
+
+    const [totalUsers, creds, currentUser, securitySettings] = await Promise.all([
+      userService.countUsers(),
+      webAuthnService.listCredentials(rpId).catch(() => []),
+      parsed ? userService.findById(parsed.userId).catch(() => null) : Promise.resolve(null),
+      userService.getSecuritySettings().catch(() => ({
+        anti_copy_enabled: false,
+        watermark_enabled: false,
+      })),
+    ]);
+
+    const activeUser = currentUser && currentUser.is_active ? currentUser : null;
+
+    if (!activeUser) {
+      res.json({
+        ok: true,
+        latencyMs: Date.now() - startedAt,
+        ai_configured: geminiVisionService.isConfigured(),
+        gemini_model: env.GEMINI_MODEL,
+        storage_driver: env.STORAGE_DRIVER,
+        auth_enabled: true,
+        needs_initial_setup: totalUsers === 0,
+        authenticated: false,
+        user: null,
+        security_settings: securitySettings,
+        webauthn_registered: creds.length > 0,
+        webauthn_count: creds.length,
+        cards: [],
+        tags: [],
+        profiles: [],
+      });
+      return;
+    }
+
+    const [cardsRes, tags, profiles] = await Promise.all([
+      cardService.listCards(activeUser.id, { limit: 200, offset: 0 }),
+      cardService.listTags(activeUser.id),
+      profileService.listProfiles(activeUser.id),
+    ]);
+
+    res.json({
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      ai_configured: geminiVisionService.isConfigured(),
+      gemini_model: env.GEMINI_MODEL,
+      storage_driver: env.STORAGE_DRIVER,
+      auth_enabled: true,
+      needs_initial_setup: false,
+      authenticated: true,
+      user: activeUser,
+      security_settings: securitySettings,
+      webauthn_registered: creds.length > 0,
+      webauthn_count: creds.length,
+      cards: cardsRes.items,
+      tags,
+      profiles,
+    });
+  })
+);
 
 authRouter.get(
   '/status',
@@ -226,6 +303,7 @@ authRouter.patch(
   asyncHandler(async (req, res) => {
     const payload = updateMeSchema.parse(req.body);
     const updated = await userService.updateProfileSettings(req.authUser!.id, payload);
+    invalidateAuthUserCache(req.authUser!.id);
     res.json({ user: updated });
   })
 );
@@ -237,6 +315,7 @@ authRouter.post(
     const { current_password, new_password } = changePasswordSchema.parse(req.body);
     try {
       await userService.changePassword(req.authUser!.id, current_password, new_password);
+      invalidateAuthUserCache(req.authUser!.id);
       void auditService.record({
         userId: req.authUser!.id,
         userEmail: req.authUser!.email,
@@ -321,6 +400,7 @@ authRouter.patch(
     const payload = adminUpdateUserSchema.parse(req.body);
     const updated = await userService.adminUpdateUser(id, payload);
     if (!updated) throw new HttpError(404, '找不到該用戶');
+    invalidateAuthUserCache(id);
     void auditService.record({
       userId: req.authUser!.id,
       userEmail: req.authUser!.email,

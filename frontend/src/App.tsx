@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Loader2, ScanLine, Tag, X } from 'lucide-react';
 import type {
   CandidateCompany,
@@ -15,8 +15,8 @@ import type {
 import { DEMO_CARDS, DEMO_PROFILES, DEMO_TAGS } from './data/mockData';
 import {
   apiClient,
+  getStoredAuthToken,
   setStoredAuthToken,
-  UnauthorizedError,
   type CreateCardPayload,
   type CreateGiftPayload,
   type HealthStatus,
@@ -31,20 +31,94 @@ import { DesktopTopNav } from './components/DesktopTopNav';
 import { CardFolderList } from './components/CardFolderList';
 import { CardDetail } from './components/CardDetail';
 import { HomeView } from './components/HomeView';
-import { WealthNetworkView } from './components/WealthNetworkView';
-import { SettingsView } from './components/SettingsView';
 import { GroupFilterSheet } from './components/GroupFilterSheet';
 import { NotificationSheet } from './components/NotificationSheet';
-import { ScanModal } from './components/ScanModal';
-import { ProfileEditorModal } from './components/ProfileEditorModal';
-import { ProfileShareSheet } from './components/ProfileShareSheet';
-import { VoiceMemoModal } from './components/VoiceMemoModal';
-import { PublicProfileView } from './components/PublicProfileView';
 import { PasscodeLockScreen } from './components/PasscodeLockScreen';
 import {
   SecurityWatermarkOverlay,
   useAntiCopyGuard,
 } from './components/SecurityWatermarkOverlay';
+
+// 按需拆包（Code Splitting）：將次要分頁與大型互動視窗延遲載入，大幅縮小首屏 JS 體積
+const WealthNetworkView = lazy(() =>
+  import('./components/WealthNetworkView').then((m) => ({ default: m.WealthNetworkView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const ScanModal = lazy(() =>
+  import('./components/ScanModal').then((m) => ({ default: m.ScanModal }))
+);
+const ProfileEditorModal = lazy(() =>
+  import('./components/ProfileEditorModal').then((m) => ({ default: m.ProfileEditorModal }))
+);
+const ProfileShareSheet = lazy(() =>
+  import('./components/ProfileShareSheet').then((m) => ({ default: m.ProfileShareSheet }))
+);
+const VoiceMemoModal = lazy(() =>
+  import('./components/VoiceMemoModal').then((m) => ({ default: m.VoiceMemoModal }))
+);
+const PublicProfileView = lazy(() =>
+  import('./components/PublicProfileView').then((m) => ({ default: m.PublicProfileView }))
+);
+
+const BOOTSTRAP_CACHE_KEY = 'ncs_bootstrap_cache_v1';
+
+interface CachedBootstrapSnapshot {
+  user: UserSummary;
+  securitySettings: SecuritySettings;
+  cards: CardRecord[];
+  tags: TagRecord[];
+  profiles: MyProfile[];
+  savedAt: string;
+}
+
+function readBootstrapCache(): CachedBootstrapSnapshot | null {
+  if (typeof window === 'undefined' || !getStoredAuthToken()) return null;
+  try {
+    const raw = window.localStorage.getItem(BOOTSTRAP_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedBootstrapSnapshot>;
+    if (parsed.user && Array.isArray(parsed.cards) && Array.isArray(parsed.tags)) {
+      return parsed as CachedBootstrapSnapshot;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBootstrapCache(snapshot: CachedBootstrapSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify(snapshot);
+    // 若含大量圖檔超過 2.8MB 則僅快取精簡版（略去背面圖與禮品照）以確保永不觸發 QuotaExceeded
+    if (serialized.length < 2_800_000) {
+      window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, serialized);
+    } else {
+      const lite: CachedBootstrapSnapshot = {
+        ...snapshot,
+        cards: snapshot.cards.map((c) => ({
+          ...c,
+          back_image_url: null,
+          gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
+        })),
+      };
+      window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(lite));
+    }
+  } catch {
+    // 忽略本機空間不足
+  }
+}
+
+function clearBootstrapCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(BOOTSTRAP_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 function parsePublicProfileSlug(): string | null {
   if (typeof window === 'undefined') return null;
@@ -92,27 +166,33 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  const [initializing, setInitializing] = useState(true);
+  const initialCache = useMemo(() => (publicSlug ? null : readBootstrapCache()), [publicSlug]);
+
+  const [initializing, setInitializing] = useState(!initialCache);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
-  const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
-  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>({
-    anti_copy_enabled: false,
-    watermark_enabled: false,
-  });
+  const [currentUser, setCurrentUser] = useState<UserSummary | null>(initialCache?.user ?? null);
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(
+    initialCache?.securitySettings ?? {
+      anti_copy_enabled: false,
+      watermark_enabled: false,
+    }
+  );
   const [webauthnRegistered, setWebauthnRegistered] = useState(false);
-  const [health, setHealth] = useState<HealthStatus>({ ok: false });
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [health, setHealth] = useState<HealthStatus>({ ok: Boolean(initialCache) });
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(initialCache?.savedAt ?? null);
   const [postSaveTagCard, setPostSaveTagCard] = useState<CardRecord | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('cards');
-  const [cards, setCards] = useState<CardRecord[]>([]);
-  const [allUnfilteredCards, setAllUnfilteredCards] = useState<CardRecord[]>([]);
-  const [tags, setTags] = useState<TagRecord[]>([]);
-  const [profiles, setProfiles] = useState<MyProfile[]>([]);
+  const [cards, setCards] = useState<CardRecord[]>(initialCache?.cards ?? []);
+  const [allUnfilteredCards, setAllUnfilteredCards] = useState<CardRecord[]>(
+    initialCache?.cards ?? []
+  );
+  const [tags, setTags] = useState<TagRecord[]>(initialCache?.tags ?? []);
+  const [profiles, setProfiles] = useState<MyProfile[]>(initialCache?.profiles ?? []);
   const [filters, setFilters] = useState<CardFilters>({ q: '' });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialCache?.cards[0]?.id ?? null);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const [openGiftFormHint, setOpenGiftFormHint] = useState(false);
   const [privacyMasked, setPrivacyMasked] = useState(false);
@@ -137,58 +217,72 @@ export function App() {
   }, []);
 
   const connectAndLoad = useCallback(async (): Promise<boolean> => {
-    const h = await apiClient.checkHealth();
-    setHealth(h);
+    // 單一極速啟動請求：一次完成連線檢測、身分認證、資安設定與名片／標籤／數位名片載入
+    const boot = await apiClient.bootstrap(window.location.hostname);
 
-    if (h.ok) {
-      if (h.auth_enabled) {
-        try {
-          const authStatus = await apiClient.checkAuthStatus(window.location.hostname);
-          setNeedsInitialSetup(Boolean(authStatus.needs_initial_setup));
-          setWebauthnRegistered(Boolean(authStatus.webauthn_registered));
-          setCurrentUser(authStatus.user ?? null);
-          if (authStatus.security_settings) {
-            setSecuritySettings(authStatus.security_settings);
-          }
-          if (authStatus.auth_enabled && !authStatus.authenticated) {
-            setIsDemoMode(false);
-            setAuthRequired(true);
-            return true;
-          }
-        } catch {
-          setIsDemoMode(false);
-          setAuthRequired(true);
-          return true;
-        }
+    if (boot && boot.ok) {
+      setHealth({
+        ok: true,
+        ai_configured: boot.ai_configured,
+        gemini_model: boot.gemini_model,
+        storage_driver: boot.storage_driver,
+        auth_enabled: boot.auth_enabled,
+        multi_user: true,
+        latencyMs: boot.latencyMs,
+      });
+      setNeedsInitialSetup(Boolean(boot.needs_initial_setup));
+      setWebauthnRegistered(Boolean(boot.webauthn_registered));
+      if (boot.security_settings) {
+        setSecuritySettings(boot.security_settings);
       }
 
+      if (boot.auth_enabled && !boot.authenticated) {
+        clearBootstrapCache();
+        setCurrentUser(null);
+        setIsDemoMode(false);
+        setAuthRequired(true);
+        return true;
+      }
+
+      const nowTime = new Date().toLocaleTimeString('zh-TW', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
       setAuthRequired(false);
       setIsDemoMode(false);
-      try {
-        const [cardsRes, tagsRes, profilesRes] = await Promise.all([
-          apiClient.listCards({ q: '' }),
-          apiClient.listTags(),
-          apiClient.listProfiles(),
-        ]);
-        setCards(cardsRes.items);
-        setAllUnfilteredCards(cardsRes.items);
-        setTags(tagsRes.items);
-        setProfiles(profilesRes.items);
-        setLastSyncedAt(
-          new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })
-        );
-        setSelectedId((prev) =>
-          prev && cardsRes.items.some((c) => c.id === prev) ? prev : (cardsRes.items[0]?.id ?? null)
-        );
-        return true;
-      } catch (err) {
-        if (err instanceof UnauthorizedError) {
-          setAuthRequired(true);
-          return true;
-        }
+      setCurrentUser(boot.user);
+      setCards(boot.cards);
+      setAllUnfilteredCards(boot.cards);
+      setTags(boot.tags);
+      setProfiles(boot.profiles);
+      setLastSyncedAt(nowTime);
+      setSelectedId((prev) =>
+        prev && boot.cards.some((c) => c.id === prev) ? prev : (boot.cards[0]?.id ?? null)
+      );
+
+      if (boot.user) {
+        writeBootstrapCache({
+          user: boot.user,
+          securitySettings: boot.security_settings ?? {
+            anti_copy_enabled: false,
+            watermark_enabled: false,
+          },
+          cards: boot.cards,
+          tags: boot.tags,
+          profiles: boot.profiles,
+          savedAt: nowTime,
+        });
       }
+      return true;
     }
 
+    // 若本機已有快取快照且僅暫時網路斷線，維持快取畫面不強行跳去 Demo 假資料
+    if (readBootstrapCache()) {
+      setHealth({ ok: false });
+      return false;
+    }
+
+    setHealth({ ok: false });
     setAuthRequired(false);
     setIsDemoMode(true);
     setCards(DEMO_CARDS);
@@ -215,42 +309,10 @@ export function App() {
     };
   }, [connectAndLoad, publicSlug]);
 
-  // 雲端連線模式時，篩選條件變更即呼叫後端 pg_trgm API
-  useEffect(() => {
-    if (publicSlug || initializing || isDemoMode || authRequired) return;
-    let cancelled = false;
-    apiClient
-      .listCards(filters)
-      .then((res) => {
-        if (cancelled) return;
-        setCards(res.items);
-        if (!filters.q && !filters.starred && !filters.needs_review && !filters.tag_id) {
-          setAllUnfilteredCards(res.items);
-        }
-        setSelectedId((prev) =>
-          prev && res.items.some((c) => c.id === prev) ? prev : (res.items[0]?.id ?? null)
-        );
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (err instanceof UnauthorizedError) {
-          setAuthRequired(true);
-        } else {
-          setIsDemoMode(true);
-          setCards(DEMO_CARDS);
-          setAllUnfilteredCards(DEMO_CARDS);
-          setTags(DEMO_TAGS);
-          setProfiles(DEMO_PROFILES);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [filters, initializing, isDemoMode, authRequired, publicSlug]);
-
+  // 0ms 本機即時過濾（搜尋打字、切星標、切標籤完全不需重新下載雲端 JSON！）
   const visibleCards = useMemo(
-    () => (isDemoMode ? filterCardsLocally(cards, filters) : cards),
-    [cards, filters, isDemoMode]
+    () => filterCardsLocally(allUnfilteredCards, filters),
+    [allUnfilteredCards, filters]
   );
 
   const selectedCard = useMemo(
@@ -292,7 +354,17 @@ export function App() {
 
   // 公開數位名片連結（#/p/:slug）直接免登入展示
   if (publicSlug) {
-    return <PublicProfileView slug={publicSlug} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center bg-[#0b0b0d] text-zinc-300">
+            <Loader2 className="h-7 w-7 animate-spin text-indigo-400" />
+          </div>
+        }
+      >
+        <PublicProfileView slug={publicSlug} />
+      </Suspense>
+    );
   }
 
   if (authRequired) {
@@ -984,70 +1056,87 @@ export function App() {
         </div>
       )}
 
-      {/* 分頁 3：人財網（生日雷達前後 7 日 / 禮尚往來 / 商工登記快查） */}
+      {/* 分頁 3：人財網（按需載入） */}
       {activeTab === 'wealth' && (
         <div className="flex-1 overflow-y-auto">
-          <WealthNetworkView
-            cards={statsSource}
-            isDemoMode={isDemoMode}
-            onAddGift={handleAddGift}
-            onSelectCard={handleSelectCard}
-          />
+          <Suspense
+            fallback={
+              <div className="flex h-48 items-center justify-center text-slate-400">
+                <Loader2 className="h-6 w-6 animate-spin" />
+              </div>
+            }
+          >
+            <WealthNetworkView
+              cards={statsSource}
+              isDemoMode={isDemoMode}
+              onAddGift={handleAddGift}
+              onSelectCard={handleSelectCard}
+            />
+          </Suspense>
         </div>
       )}
 
-      {/* 分頁 4：設定（iOS 雙層子頁、多用戶管理、一鍵同步中心與 9 項通用偏好） */}
+      {/* 分頁 4：設定（按需載入） */}
       {activeTab === 'settings' && (
         <div className="flex-1 overflow-y-auto">
-          <SettingsView
-            currentUser={currentUser}
-            onUserUpdated={setCurrentUser}
-            defaultProfile={defaultProfile}
-            cards={statsSource}
-            tags={tags}
-            themePreference={themePreference}
-            onThemeChange={setThemePreference}
-            preferences={preferences}
-            onPreferenceChange={updatePreference}
-            privacyMasked={privacyMasked}
-            onPrivacyMaskChange={setPrivacyMasked}
-            isDemoMode={isDemoMode}
-            health={health}
-            lastSyncedAt={lastSyncedAt}
-            birthdayCount={birthdayCount}
-            followupCount={followupCount}
-            onRetryCloudConnection={handleRetryCloudConnection}
-            onRefreshAll={async () => {
-              await connectAndLoad();
-            }}
-            onEditDefaultProfile={() => {
-              setEditingProfile(defaultProfile);
-              setProfileEditorOpen(true);
-            }}
-            onQuickScan={handleOpenQuickCamera}
-            onExportXlsx={handleExportXlsx}
-            onExportVcf={handleExportBatchVcf}
-            onExportBirthdaysIcs={() => {
-              const cnt = exportBirthdaysIcs(statsSource);
-              showToast(cnt > 0 ? `已匯出 ${cnt} 位壽星行事曆 (.ics)` : '尚無名片填寫生日');
-            }}
-            onImportVcfFile={handleImportVcfFile}
-            onCreateTag={handleCreateTag}
-            onDeleteTag={handleDeleteTag}
-            onLockNow={() => {
-              setStoredAuthToken('');
-              setCurrentUser(null);
-              setAuthRequired(true);
-              void apiClient
-                .checkAuthStatus(window.location.hostname)
-                .then((s) => {
-                  setWebauthnRegistered(Boolean(s.webauthn_registered));
-                  setNeedsInitialSetup(Boolean(s.needs_initial_setup));
-                })
-                .catch(() => {});
-            }}
-            onToast={showToast}
-          />
+          <Suspense
+            fallback={
+              <div className="flex h-48 items-center justify-center text-slate-400">
+                <Loader2 className="h-6 w-6 animate-spin" />
+              </div>
+            }
+          >
+            <SettingsView
+              currentUser={currentUser}
+              onUserUpdated={setCurrentUser}
+              defaultProfile={defaultProfile}
+              cards={statsSource}
+              tags={tags}
+              themePreference={themePreference}
+              onThemeChange={setThemePreference}
+              preferences={preferences}
+              onPreferenceChange={updatePreference}
+              privacyMasked={privacyMasked}
+              onPrivacyMaskChange={setPrivacyMasked}
+              isDemoMode={isDemoMode}
+              health={health}
+              lastSyncedAt={lastSyncedAt}
+              birthdayCount={birthdayCount}
+              followupCount={followupCount}
+              onRetryCloudConnection={handleRetryCloudConnection}
+              onRefreshAll={async () => {
+                await connectAndLoad();
+              }}
+              onEditDefaultProfile={() => {
+                setEditingProfile(defaultProfile);
+                setProfileEditorOpen(true);
+              }}
+              onQuickScan={handleOpenQuickCamera}
+              onExportXlsx={handleExportXlsx}
+              onExportVcf={handleExportBatchVcf}
+              onExportBirthdaysIcs={() => {
+                const cnt = exportBirthdaysIcs(statsSource);
+                showToast(cnt > 0 ? `已匯出 ${cnt} 位壽星行事曆 (.ics)` : '尚無名片填寫生日');
+              }}
+              onImportVcfFile={handleImportVcfFile}
+              onCreateTag={handleCreateTag}
+              onDeleteTag={handleDeleteTag}
+              onLockNow={() => {
+                clearBootstrapCache();
+                setStoredAuthToken('');
+                setCurrentUser(null);
+                setAuthRequired(true);
+                void apiClient
+                  .checkAuthStatus(window.location.hostname)
+                  .then((s) => {
+                    setWebauthnRegistered(Boolean(s.webauthn_registered));
+                    setNeedsInitialSetup(Boolean(s.needs_initial_setup));
+                  })
+                  .catch(() => {});
+              }}
+              onToast={showToast}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -1083,15 +1172,19 @@ export function App() {
         onClose={() => setNotificationSheetOpen(false)}
       />
 
-      <ScanModal
-        isOpen={scanOpen}
-        initialStep={scanInitialStep}
-        isDemoMode={isDemoMode}
-        tags={tags}
-        ocrLanguage={preferences.ocrLanguage}
-        onClose={() => setScanOpen(false)}
-        onSaveCard={handleSaveNewCard}
-      />
+      {scanOpen && (
+        <Suspense fallback={null}>
+          <ScanModal
+            isOpen={scanOpen}
+            initialStep={scanInitialStep}
+            isDemoMode={isDemoMode}
+            tags={tags}
+            ocrLanguage={preferences.ocrLanguage}
+            onClose={() => setScanOpen(false)}
+            onSaveCard={handleSaveNewCard}
+          />
+        </Suspense>
+      )}
 
       {/* 建檔後快速分組彈窗（當「保存名片時彈出分組設置」開啟時觸發） */}
       {postSaveTagCard && (
@@ -1160,32 +1253,44 @@ export function App() {
         </div>
       )}
 
-      <ProfileEditorModal
-        isOpen={profileEditorOpen}
-        isDemoMode={isDemoMode}
-        profiles={profiles}
-        initialProfile={editingProfile}
-        onSave={handleSaveProfile}
-        onDelete={handleDeleteProfile}
-        onClose={() => setProfileEditorOpen(false)}
-      />
+      {profileEditorOpen && (
+        <Suspense fallback={null}>
+          <ProfileEditorModal
+            isOpen={profileEditorOpen}
+            isDemoMode={isDemoMode}
+            profiles={profiles}
+            initialProfile={editingProfile}
+            onSave={handleSaveProfile}
+            onDelete={handleDeleteProfile}
+            onClose={() => setProfileEditorOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <ProfileShareSheet
-        profile={sharingProfile?.profile ?? null}
-        initialMode={sharingProfile?.mode ?? 'share'}
-        onClose={() => setSharingProfile(null)}
-        onToast={showToast}
-      />
+      {sharingProfile && (
+        <Suspense fallback={null}>
+          <ProfileShareSheet
+            profile={sharingProfile.profile}
+            initialMode={sharingProfile.mode}
+            onClose={() => setSharingProfile(null)}
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
 
-      <VoiceMemoModal
-        isOpen={voiceModalOpen}
-        isDemoMode={isDemoMode}
-        cards={statsSource}
-        defaultCardId={voiceTargetCardId}
-        onSaveNote={handleAddNote}
-        onSaveGift={handleAddGift}
-        onClose={() => setVoiceModalOpen(false)}
-      />
+      {voiceModalOpen && (
+        <Suspense fallback={null}>
+          <VoiceMemoModal
+            isOpen={voiceModalOpen}
+            isDemoMode={isDemoMode}
+            cards={statsSource}
+            defaultCardId={voiceTargetCardId}
+            onSaveNote={handleAddNote}
+            onSaveGift={handleAddGift}
+            onClose={() => setVoiceModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Toast 提示訊息 */}
       {toast && (

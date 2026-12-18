@@ -8,6 +8,7 @@ import { applySchema } from './db/migrate.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/security.js';
+import { gzipCompression } from './middleware/compression.js';
 import { healthRouter } from './routes/health.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { scanRouter } from './routes/scan.routes.js';
@@ -58,6 +59,7 @@ export function createApp(): express.Express {
     })
   );
 
+  app.use(gzipCompression());
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 

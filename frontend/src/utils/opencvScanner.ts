@@ -2,12 +2,13 @@ import type { CropCorners, CropPoint } from '../types';
 
 /**
  * 台灣標準名片尺寸 90mm × 54mm（比例 5:3）
- * 橫式：1600 × 960；直式：960 × 1600
+ * 黃金清晰壓縮尺寸：橫式 1280 × 768；直式 768 × 1280（檔案比 1600×960 縮減約 55%，文字依然銳利清晰）
  */
-export const LANDSCAPE_WIDTH = 1600;
-export const LANDSCAPE_HEIGHT = 960;
-export const PORTRAIT_WIDTH = 960;
-export const PORTRAIT_HEIGHT = 1600;
+export const LANDSCAPE_WIDTH = 1280;
+export const LANDSCAPE_HEIGHT = 768;
+export const PORTRAIT_WIDTH = 768;
+export const PORTRAIT_HEIGHT = 1280;
+export const CARD_WEBP_QUALITY = 0.82;
 
 export interface PerspectiveWarpResult {
   blob: Blob;
@@ -926,11 +927,11 @@ export async function warpCardToWebP(
         else reject(new Error('無法輸出 WebP 影像'));
       },
       'image/webp',
-      0.9
+      CARD_WEBP_QUALITY
     );
   });
 
-  const dataUrl = outputCanvas.toDataURL('image/webp', 0.9);
+  const dataUrl = outputCanvas.toDataURL('image/webp', CARD_WEBP_QUALITY);
   return {
     blob,
     dataUrl,

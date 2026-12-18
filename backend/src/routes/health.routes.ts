@@ -6,13 +6,27 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 
 export const healthRouter = Router();
 
+/**
+ * GET /api/health/ping
+ * 極輕量喚醒端點（完全不查資料庫，不消耗 Neon 免費運算時數）
+ * 供 cron-job.org / UptimeRobot 每 10 分鐘 Ping 保持 Render 常駐不休眠
+ */
+healthRouter.get('/ping', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    ok: true,
+    service: 'NCS鑫雲人脈系統 API',
+    ts: Date.now(),
+  });
+});
+
 healthRouter.get(
   '/',
   asyncHandler(async (_req, res) => {
     const db = await checkDbHealth();
     res.status(db.ok ? 200 : 503).json({
       status: db.ok ? 'ok' : 'degraded',
-      service: 'NamecardSys API',
+      service: 'NCS鑫雲人脈系統 API',
       timestamp: new Date().toISOString(),
       database: db,
       ai_configured: geminiVisionService.isConfigured(),

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -16,7 +16,10 @@ import {
 } from 'lucide-react';
 import type { CardRecord, MyProfile, TagRecord } from '../types';
 import { getProfileHeaderBackground } from '../utils/profileCardExport';
-import { AnalyticsDashboardModal } from './AnalyticsDashboardModal';
+
+const AnalyticsDashboardModal = lazy(() =>
+  import('./AnalyticsDashboardModal').then((m) => ({ default: m.AnalyticsDashboardModal }))
+);
 
 interface HomeViewProps {
   cards: CardRecord[];
@@ -155,14 +158,18 @@ export function HomeView({
         </h1>
       </div>
 
-      <AnalyticsDashboardModal
-        isOpen={showStats}
-        cards={cards}
-        tags={tags}
-        onClose={() => setShowStats(false)}
-        onGoToFolder={onGoToFolder}
-        onSelectCard={onSelectCard}
-      />
+      {showStats && (
+        <Suspense fallback={null}>
+          <AnalyticsDashboardModal
+            isOpen={showStats}
+            cards={cards}
+            tags={tags}
+            onClose={() => setShowStats(false)}
+            onGoToFolder={onGoToFolder}
+            onSelectCard={onSelectCard}
+          />
+        </Suspense>
+      )}
 
       {/* 兩張高頻 AI 快捷功能卡（對齊參考圖左右並排） */}
       <div className="grid grid-cols-2 gap-3">

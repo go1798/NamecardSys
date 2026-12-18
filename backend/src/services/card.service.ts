@@ -112,7 +112,7 @@ const CARD_SELECT_SQL = `
     comp.registered_address AS comp_registered_address,
     comp.business_items AS comp_business_items,
     comp.match_status AS comp_match_status,
-    comp.raw_gov_data AS comp_raw_gov_data,
+    NULL::jsonb AS comp_raw_gov_data,
     comp.last_synced_at AS comp_last_synced_at,
     comp.created_at AS comp_created_at,
     comp.updated_at AS comp_updated_at,

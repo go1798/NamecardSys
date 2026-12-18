@@ -1,9 +1,34 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env.js';
-import type { UserRole } from '../types/index.js';
+import type { UserRole, UserSummary } from '../types/index.js';
 import { userService } from '../services/user.service.js';
 import { consumeDownloadTicket } from './security.js';
+
+// 30 秒記憶體用戶快取：避免每次並發請求都重複跨區查詢 Neon users 表（每請求省 150~200ms）
+const USER_CACHE_TTL_MS = 30 * 1000;
+const authUserCache = new Map<string, { user: UserSummary; expiresAt: number }>();
+
+export function invalidateAuthUserCache(userId?: string): void {
+  if (userId) authUserCache.delete(userId);
+  else authUserCache.clear();
+}
+
+async function getCachedActiveUser(userId: string): Promise<UserSummary | null> {
+  const now = Date.now();
+  const hit = authUserCache.get(userId);
+  if (hit && hit.expiresAt > now) {
+    return hit.user;
+  }
+  const user = await userService.findById(userId);
+  if (user) {
+    if (authUserCache.size > 500) authUserCache.clear();
+    authUserCache.set(userId, { user, expiresAt: now + USER_CACHE_TTL_MS });
+  } else {
+    authUserCache.delete(userId);
+  }
+  return user;
+}
 
 export interface AuthTokenPayload {
   userId: string;
@@ -133,7 +158,7 @@ export async function requireAuth(
       return;
     }
 
-    const user = await userService.findById(resolvedUserId);
+    const user = await getCachedActiveUser(resolvedUserId);
     if (!user || !user.is_active) {
       res.status(401).json({
         error: '此帳號不存在或已被管理員停用',

@@ -142,6 +142,17 @@ export interface AuthStatusResponse {
   webauthn_count: number;
 }
 
+export interface BootstrapResponse extends AuthStatusResponse {
+  ok: boolean;
+  latencyMs?: number;
+  ai_configured?: boolean;
+  gemini_model?: string;
+  storage_driver?: string;
+  cards: CardRecord[];
+  tags: TagRecord[];
+  profiles: MyProfile[];
+}
+
 export class UnauthorizedError extends Error {
   constructor(message = '請先登入您的帳號') {
     super(message);
@@ -215,6 +226,26 @@ export const apiClient = {
       };
     } catch {
       return { ok: false };
+    }
+  },
+
+  async bootstrap(rpId?: string): Promise<BootstrapResponse | null> {
+    const isRemoteCloud = /^https?:\/\//i.test(API_BASE);
+    const timeoutMs = isRemoteCloud ? 22000 : 3000;
+    const token = getStoredAuthToken();
+    const qs = rpId ? `?rp_id=${encodeURIComponent(rpId)}` : '';
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const res = await fetch(`${API_BASE}/auth/bootstrap${qs}`, {
+        signal: controller.signal,
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      return (await res.json()) as BootstrapResponse;
+    } catch {
+      return null;
     }
   },
 
