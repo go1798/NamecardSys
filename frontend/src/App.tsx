@@ -766,8 +766,8 @@ export function App() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#f5f5f7] text-slate-900 dark:bg-[#0b0b0d] dark:text-[#f5f5f7]">
-      {/* 電腦版頂部橫向導覽列（>= 1024px 顯示，手機版改顯示底部懸浮導覽列） */}
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#f5f5f7] text-slate-900 dark:bg-[#0b0b0d] dark:text-[#f5f5f7]">
+      {/* 電腦／平板版頂部橫向導覽列（>= 768px 固定常駐顯示，手機版改顯示底部懸浮導覽列） */}
       <DesktopTopNav
         activeTab={activeTab}
         onTabChange={(tab) => {
@@ -818,10 +818,14 @@ export function App() {
         </div>
       )}
 
-      {/* 分頁 2：名片夾（手機單欄縮圖清單 / 桌面左右雙欄） */}
+      {/* 分頁 2：名片夾（手機單欄縮圖清單 / 桌面左右雙欄，鎖定內部獨立捲動不推擠頂部導覽列） */}
       {activeTab === 'cards' && (
-        <div className="mx-auto grid w-full max-w-[1520px] flex-1 min-h-0 grid-cols-1 lg:grid-cols-[410px_1fr]">
-          <div className={`min-h-0 ${mobileShowDetail ? 'hidden lg:block' : 'block'}`}>
+        <div className="mx-auto grid w-full max-w-[1520px] flex-1 min-h-0 overflow-hidden grid-cols-1 grid-rows-[minmax(0,1fr)] lg:grid-cols-[410px_1fr]">
+          <div
+            className={`min-h-0 h-full overflow-hidden ${
+              mobileShowDetail ? 'hidden lg:block' : 'block'
+            }`}
+          >
             <CardFolderList
               cards={visibleCards}
               allCardsCount={statsSource.length}
@@ -852,7 +856,7 @@ export function App() {
           </div>
 
           <div
-            className={`min-h-0 flex flex-col ${
+            className={`min-h-0 h-full overflow-hidden flex-col ${
               mobileShowDetail ? 'flex' : 'hidden lg:flex'
             }`}
           >

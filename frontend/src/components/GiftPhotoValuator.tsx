@@ -19,6 +19,12 @@ interface GiftPhotoValuatorProps {
   onAnalysisApplied: (result: GiftPhotoAnalysisResult) => void;
 }
 
+function estimateDataUrlKb(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  const base64Len = commaIdx >= 0 ? dataUrl.length - commaIdx - 1 : dataUrl.length;
+  return Math.max(1, Math.round((base64Len * 0.75) / 1024));
+}
+
 export function GiftPhotoValuator({
   photoUrl,
   isDemoMode = false,
@@ -28,6 +34,10 @@ export function GiftPhotoValuator({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const albumInputRef = useRef<HTMLInputElement | null>(null);
 
+  // 雙規格省空間策略：
+  // 1. aiSourceUrl（900px / 0.82）僅暫存於瀏覽器記憶體，專供 AI 辨識包裝細節與型號，不寫入資料庫
+  // 2. photoUrl（480px / 0.65 WebP，僅約 15~30KB）寫入資料庫永久保存，極致節省雲端空間
+  const [aiSourceUrl, setAiSourceUrl] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<GiftPhotoAnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,8 +47,12 @@ export function GiftPhotoValuator({
     setAnalysis(null);
     setError(null);
     try {
-      const compressed = await compressImageFileToWebP(file, 900, 0.84);
-      onPhotoChange(compressed);
+      const [compactStored, highResForAi] = await Promise.all([
+        compressImageFileToWebP(file, 480, 0.65),
+        compressImageFileToWebP(file, 900, 0.82),
+      ]);
+      setAiSourceUrl(highResForAi);
+      onPhotoChange(compactStored);
     } catch {
       setError('圖片讀取失敗，請重新選擇照片');
     } finally {
@@ -48,7 +62,8 @@ export function GiftPhotoValuator({
   };
 
   const handleManualAnalyze = async () => {
-    if (!photoUrl) return;
+    const targetPhoto = aiSourceUrl || photoUrl;
+    if (!targetPhoto) return;
     setAnalyzing(true);
     setError(null);
     try {
@@ -70,7 +85,7 @@ export function GiftPhotoValuator({
         return;
       }
 
-      const result = await apiClient.analyzeGiftPhoto(photoUrl);
+      const result = await apiClient.analyzeGiftPhoto(targetPhoto);
       setAnalysis(result);
       onAnalysisApplied(result);
     } catch (err) {
@@ -82,9 +97,12 @@ export function GiftPhotoValuator({
 
   const handleClearPhoto = () => {
     onPhotoChange(null);
+    setAiSourceUrl(null);
     setAnalysis(null);
     setError(null);
   };
+
+  const storedKb = photoUrl ? estimateDataUrlKb(photoUrl) : 0;
 
   return (
     <div className="space-y-2">
@@ -162,12 +180,15 @@ export function GiftPhotoValuator({
             >
               <X className="h-3 w-3" />
             </button>
+            <span className="mt-1 block text-center font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+              {storedKb} KB WebP
+            </span>
           </div>
 
           <div className="min-w-0 flex-1 space-y-1.5 text-xs">
             {!analysis && !error && !analyzing && (
               <p className="text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                照片已就緒！點上方「<strong>✨ AI 辨識品名與查價</strong>」，即可自動辨識禮品名稱並搜尋台灣市場參考價。
+                已自動壓縮為極輕量 WebP（約 {storedKb} KB）入庫！點上方「<strong>✨ AI 辨識品名與查價</strong>」將以高清原圖辨識並搜尋台灣市價。
               </p>
             )}
 
@@ -178,9 +199,7 @@ export function GiftPhotoValuator({
               </p>
             )}
 
-            {error && (
-              <p className="font-semibold text-rose-500">{error}</p>
-            )}
+            {error && <p className="font-semibold text-rose-500">{error}</p>}
 
             {analysis && (
               <div className="space-y-1.5">

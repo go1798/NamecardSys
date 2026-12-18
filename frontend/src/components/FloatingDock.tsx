@@ -44,7 +44,7 @@ export function FloatingDock({
   return (
     <nav
       aria-label="主導覽列"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-safe lg:hidden"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-safe md:hidden"
     >
       <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-slate-900/10 bg-white/88 px-2 py-1.5 shadow-[0_10px_40px_rgba(0,0,0,0.16)] backdrop-blur-2xl dark:border-white/15 dark:bg-[#1c1c20]/86 dark:shadow-[0_12px_40px_rgba(0,0,0,0.65)]">
         {navBtn('home', '首頁', Home, alertCount)}

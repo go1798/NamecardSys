@@ -43,19 +43,19 @@ export function DesktopTopNav({
     currentUser?.display_name || defaultProfile?.full_name || (isDemoMode ? '試用模式' : '個人帳號');
 
   return (
-    <header className="hidden lg:flex h-[60px] shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-6 backdrop-blur-xl dark:border-white/10 dark:bg-[#121216]/90">
-      <div className="mx-auto flex w-full max-w-[1520px] items-center justify-between gap-4">
+    <header className="hidden md:flex sticky top-0 z-40 h-[60px] w-full shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 lg:px-6 backdrop-blur-xl dark:border-white/10 dark:bg-[#121216]/95">
+      <div className="mx-auto flex w-full max-w-[1520px] items-center justify-between gap-3 lg:gap-4">
         {/* 左側：品牌 Logo + 主分頁導覽 */}
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-3 lg:gap-6">
           <button
             type="button"
             onClick={() => onTabChange('cards')}
-            className="flex items-center gap-2.5 text-left cursor-pointer group"
+            className="flex items-center gap-2 text-left cursor-pointer group"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-[#3B82F6] via-[#6366F1] to-[#A855F7] text-white shadow-md shadow-indigo-500/30 transition group-hover:scale-105">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-[#3B82F6] via-[#6366F1] to-[#A855F7] text-white shadow-md shadow-indigo-500/30 transition group-hover:scale-105">
               <Sparkles className="h-4 w-4" />
             </span>
-            <span className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
+            <span className="hidden lg:inline text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
               NamecardSys
             </span>
           </button>
@@ -68,13 +68,13 @@ export function DesktopTopNav({
                   key={tab}
                   type="button"
                   onClick={() => onTabChange(tab)}
-                  className={`relative inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  className={`relative inline-flex items-center gap-1.5 lg:gap-2 rounded-full px-3 lg:px-4 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-white text-slate-950 shadow-xs dark:bg-white/15 dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                   }`}
                 >
-                  <Icon className="h-4 w-4" strokeWidth={active ? 2.2 : 1.9} />
+                  <Icon className="h-4 w-4 shrink-0" strokeWidth={active ? 2.2 : 1.9} />
                   <span>{label}</span>
                   {tab === 'home' && alertCount > 0 && (
                     <span className="h-2 w-2 rounded-full bg-rose-500" />
@@ -86,14 +86,14 @@ export function DesktopTopNav({
         </div>
 
         {/* 右側：掃描／上傳名片主鈕 + 提醒鈴鐺 + 用戶身分 */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 lg:gap-3 shrink-0">
           <button
             type="button"
             onClick={onQuickScan}
-            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#3B82F6] via-[#6366F1] to-[#A855F7] px-4 py-2 text-xs font-bold text-white shadow-md shadow-indigo-500/30 transition hover:brightness-110 active:scale-[0.98] cursor-pointer"
+            className="inline-flex items-center gap-1.5 lg:gap-2 rounded-full bg-gradient-to-r from-[#3B82F6] via-[#6366F1] to-[#A855F7] px-3.5 lg:px-4 py-2 text-xs font-bold text-white shadow-md shadow-indigo-500/30 transition hover:brightness-110 active:scale-[0.98] cursor-pointer whitespace-nowrap"
           >
-            <Camera className="h-4 w-4" />
-            <span>掃描 / 上傳名片</span>
+            <Camera className="h-4 w-4 shrink-0" />
+            <span>掃描 / 上傳</span>
           </button>
 
           <button
