@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Loader2, ScanLine, Tag, X } from 'lucide-react';
 import type {
   CandidateCompany,
@@ -38,27 +38,22 @@ import {
   SecurityWatermarkOverlay,
   useAntiCopyGuard,
 } from './components/SecurityWatermarkOverlay';
+import { WealthNetworkView } from './components/WealthNetworkView';
+import { SettingsView } from './components/SettingsView';
+import { ScanModal } from './components/ScanModal';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-// 按需拆包（Code Splitting）：將次要分頁與大型互動視窗延遲載入，大幅縮小首屏 JS 體積
-const WealthNetworkView = lazy(() =>
-  import('./components/WealthNetworkView').then((m) => ({ default: m.WealthNetworkView }))
-);
-const SettingsView = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
-);
-const ScanModal = lazy(() =>
-  import('./components/ScanModal').then((m) => ({ default: m.ScanModal }))
-);
-const ProfileEditorModal = lazy(() =>
+// 次要彈窗採用具換版自動重整保護的延遲載入（核心導覽列分頁與拍照已併入主包，確保零 404 黑屏）
+const ProfileEditorModal = lazyWithRetry(() =>
   import('./components/ProfileEditorModal').then((m) => ({ default: m.ProfileEditorModal }))
 );
-const ProfileShareSheet = lazy(() =>
+const ProfileShareSheet = lazyWithRetry(() =>
   import('./components/ProfileShareSheet').then((m) => ({ default: m.ProfileShareSheet }))
 );
-const VoiceMemoModal = lazy(() =>
+const VoiceMemoModal = lazyWithRetry(() =>
   import('./components/VoiceMemoModal').then((m) => ({ default: m.VoiceMemoModal }))
 );
-const PublicProfileView = lazy(() =>
+const PublicProfileView = lazyWithRetry(() =>
   import('./components/PublicProfileView').then((m) => ({ default: m.PublicProfileView }))
 );
 
@@ -1056,87 +1051,71 @@ export function App() {
         </div>
       )}
 
-      {/* 分頁 3：人財網（按需載入） */}
+      {/* 分頁 3：人財網 */}
       {activeTab === 'wealth' && (
         <div className="flex-1 overflow-y-auto">
-          <Suspense
-            fallback={
-              <div className="flex h-48 items-center justify-center text-slate-400">
-                <Loader2 className="h-6 w-6 animate-spin" />
-              </div>
-            }
-          >
-            <WealthNetworkView
-              cards={statsSource}
-              isDemoMode={isDemoMode}
-              onAddGift={handleAddGift}
-              onSelectCard={handleSelectCard}
-            />
-          </Suspense>
+          <WealthNetworkView
+            cards={statsSource}
+            isDemoMode={isDemoMode}
+            onAddGift={handleAddGift}
+            onSelectCard={handleSelectCard}
+          />
         </div>
       )}
 
-      {/* 分頁 4：設定（按需載入） */}
+      {/* 分頁 4：設定 */}
       {activeTab === 'settings' && (
         <div className="flex-1 overflow-y-auto">
-          <Suspense
-            fallback={
-              <div className="flex h-48 items-center justify-center text-slate-400">
-                <Loader2 className="h-6 w-6 animate-spin" />
-              </div>
-            }
-          >
-            <SettingsView
-              currentUser={currentUser}
-              onUserUpdated={setCurrentUser}
-              defaultProfile={defaultProfile}
-              cards={statsSource}
-              tags={tags}
-              themePreference={themePreference}
-              onThemeChange={setThemePreference}
-              preferences={preferences}
-              onPreferenceChange={updatePreference}
-              privacyMasked={privacyMasked}
-              onPrivacyMaskChange={setPrivacyMasked}
-              isDemoMode={isDemoMode}
-              health={health}
-              lastSyncedAt={lastSyncedAt}
-              birthdayCount={birthdayCount}
-              followupCount={followupCount}
-              onRetryCloudConnection={handleRetryCloudConnection}
-              onRefreshAll={async () => {
-                await connectAndLoad();
-              }}
-              onEditDefaultProfile={() => {
-                setEditingProfile(defaultProfile);
-                setProfileEditorOpen(true);
-              }}
-              onQuickScan={handleOpenQuickCamera}
-              onExportXlsx={handleExportXlsx}
-              onExportVcf={handleExportBatchVcf}
-              onExportBirthdaysIcs={() => {
-                const cnt = exportBirthdaysIcs(statsSource);
-                showToast(cnt > 0 ? `已匯出 ${cnt} 位壽星行事曆 (.ics)` : '尚無名片填寫生日');
-              }}
-              onImportVcfFile={handleImportVcfFile}
-              onCreateTag={handleCreateTag}
-              onDeleteTag={handleDeleteTag}
-              onLockNow={() => {
-                clearBootstrapCache();
-                setStoredAuthToken('');
-                setCurrentUser(null);
-                setAuthRequired(true);
-                void apiClient
-                  .checkAuthStatus(window.location.hostname)
-                  .then((s) => {
-                    setWebauthnRegistered(Boolean(s.webauthn_registered));
-                    setNeedsInitialSetup(Boolean(s.needs_initial_setup));
-                  })
-                  .catch(() => {});
-              }}
-              onToast={showToast}
-            />
-          </Suspense>
+          <SettingsView
+            currentUser={currentUser}
+            onUserUpdated={setCurrentUser}
+            defaultProfile={defaultProfile}
+            cards={statsSource}
+            tags={tags}
+            themePreference={themePreference}
+            onThemeChange={setThemePreference}
+            preferences={preferences}
+            onPreferenceChange={updatePreference}
+            privacyMasked={privacyMasked}
+            onPrivacyMaskChange={setPrivacyMasked}
+            isDemoMode={isDemoMode}
+            health={health}
+            lastSyncedAt={lastSyncedAt}
+            birthdayCount={birthdayCount}
+            followupCount={followupCount}
+            onRetryCloudConnection={handleRetryCloudConnection}
+            onRefreshAll={async () => {
+              await connectAndLoad();
+            }}
+            onEditDefaultProfile={() => {
+              setEditingProfile(defaultProfile);
+              setProfileEditorOpen(true);
+            }}
+            onQuickScan={handleOpenQuickCamera}
+            onExportXlsx={handleExportXlsx}
+            onExportVcf={handleExportBatchVcf}
+            onExportBirthdaysIcs={() => {
+              const cnt = exportBirthdaysIcs(statsSource);
+              showToast(cnt > 0 ? `已匯出 ${cnt} 位壽星行事曆 (.ics)` : '尚無名片填寫生日');
+            }}
+            onImportVcfFile={handleImportVcfFile}
+            onCreateTag={handleCreateTag}
+            onDeleteTag={handleDeleteTag}
+            onLockNow={() => {
+              clearBootstrapCache();
+              setStoredAuthToken('');
+              setCurrentUser(null);
+              setAuthRequired(true);
+              void apiClient
+                .checkAuthStatus(window.location.hostname)
+                .then((s) => {
+                  setWebauthnRegistered(Boolean(s.webauthn_registered));
+                  setNeedsInitialSetup(Boolean(s.needs_initial_setup));
+                })
+                .catch(() => {});
+            }}
+            onToast={showToast}
+          />
         </div>
       )}
 
@@ -1173,17 +1152,15 @@ export function App() {
       />
 
       {scanOpen && (
-        <Suspense fallback={null}>
-          <ScanModal
-            isOpen={scanOpen}
-            initialStep={scanInitialStep}
-            isDemoMode={isDemoMode}
-            tags={tags}
-            ocrLanguage={preferences.ocrLanguage}
-            onClose={() => setScanOpen(false)}
-            onSaveCard={handleSaveNewCard}
-          />
-        </Suspense>
+        <ScanModal
+          isOpen={scanOpen}
+          initialStep={scanInitialStep}
+          isDemoMode={isDemoMode}
+          tags={tags}
+          ocrLanguage={preferences.ocrLanguage}
+          onClose={() => setScanOpen(false)}
+          onSaveCard={handleSaveNewCard}
+        />
       )}
 
       {/* 建檔後快速分組彈窗（當「保存名片時彈出分組設置」開啟時觸發） */}

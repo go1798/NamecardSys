@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -16,8 +16,9 @@ import {
 } from 'lucide-react';
 import type { CardRecord, MyProfile, TagRecord } from '../types';
 import { getProfileHeaderBackground } from '../utils/profileCardExport';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 
-const AnalyticsDashboardModal = lazy(() =>
+const AnalyticsDashboardModal = lazyWithRetry(() =>
   import('./AnalyticsDashboardModal').then((m) => ({ default: m.AnalyticsDashboardModal }))
 );
 
