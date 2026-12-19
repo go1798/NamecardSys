@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, Loader2, ScanLine, Tag, X } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Check, Loader2, RefreshCw, ScanLine, Tag, X } from 'lucide-react';
 import type {
   CandidateCompany,
   CardFilters,
@@ -42,6 +42,12 @@ import { WealthNetworkView } from './components/WealthNetworkView';
 import { SettingsView } from './components/SettingsView';
 import { ScanModal } from './components/ScanModal';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+import {
+  clearFullBootstrapCache,
+  purgeLegacyBootstrapCache,
+  readFullBootstrapCache,
+  writeFullBootstrapCache,
+} from './utils/bootstrapCache';
 
 // 次要彈窗採用具換版自動重整保護的延遲載入（核心導覽列分頁與拍照已併入主包，確保零 404 黑屏）
 const ProfileEditorModal = lazyWithRetry(() =>
@@ -57,101 +63,6 @@ const PublicProfileView = lazyWithRetry(() =>
   import('./components/PublicProfileView').then((m) => ({ default: m.PublicProfileView }))
 );
 
-const BOOTSTRAP_CACHE_KEY = 'ncs_bootstrap_cache_v1';
-
-interface CachedBootstrapSnapshot {
-  user: UserSummary;
-  securitySettings: SecuritySettings;
-  cards: CardRecord[];
-  tags: TagRecord[];
-  profiles: MyProfile[];
-  savedAt: string;
-}
-
-function readBootstrapCache(): CachedBootstrapSnapshot | null {
-  if (typeof window === 'undefined' || !getStoredAuthToken()) return null;
-  try {
-    const raw = window.localStorage.getItem(BOOTSTRAP_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CachedBootstrapSnapshot>;
-    if (parsed.user && Array.isArray(parsed.cards) && Array.isArray(parsed.tags)) {
-      return parsed as CachedBootstrapSnapshot;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeBootstrapCache(snapshot: CachedBootstrapSnapshot): void {
-  if (typeof window === 'undefined') return;
-
-  const tryStore = (data: CachedBootstrapSnapshot): boolean => {
-    try {
-      const serialized = JSON.stringify(data);
-      if (serialized.length > 2_400_000) return false;
-      window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, serialized);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  // 層級 1：完整快取（含圖檔）
-  if (tryStore(snapshot)) return;
-
-  // 層級 2：略去背面圖與禮品照，保留全部正面縮圖
-  const tier2: CachedBootstrapSnapshot = {
-    ...snapshot,
-    cards: snapshot.cards.map((c) => ({
-      ...c,
-      back_image_url: null,
-      gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
-    })),
-  };
-  if (tryStore(tier2)) return;
-
-  // 層級 3：僅保留最近 15 張名片正面圖檔，其餘保留完整文字與商工資料（確保秒開不爆容量）
-  const tier3: CachedBootstrapSnapshot = {
-    ...snapshot,
-    profiles: snapshot.profiles.map((p) => ({
-      ...p,
-      paper_back_image_url: null,
-      custom_bg_image_url: null,
-    })),
-    cards: snapshot.cards.map((c, idx) => ({
-      ...c,
-      front_image_url: idx < 15 ? c.front_image_url : null,
-      back_image_url: null,
-      gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
-    })),
-  };
-  if (tryStore(tier3)) return;
-
-  // 層級 4：極致輕量純文字快取（數百張名片亦僅數十 KB，保證 100% 寫入成功秒開）
-  const tier4: CachedBootstrapSnapshot = {
-    ...snapshot,
-    profiles: snapshot.profiles.map((p) => ({
-      ...p,
-      avatar_url: null,
-      paper_front_image_url: null,
-      paper_back_image_url: null,
-      custom_bg_image_url: null,
-    })),
-    cards: snapshot.cards.map((c) => ({
-      ...c,
-      front_image_url: null,
-      back_image_url: null,
-      gifts: c.gifts.map((g) => ({ ...g, photo_url: null })),
-    })),
-  };
-  try {
-    window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(tier4));
-  } catch {
-    // 忽略本機空間完全已滿
-  }
-}
-
 function dismissBootSplash(): void {
   if (typeof document === 'undefined') return;
   const splash = document.getElementById('ncs-boot-splash');
@@ -161,15 +72,6 @@ function dismissBootSplash(): void {
   window.setTimeout(() => {
     splash.remove();
   }, 320);
-}
-
-function clearBootstrapCache(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(BOOTSTRAP_CACHE_KEY);
-  } catch {
-    // ignore
-  }
 }
 
 function parsePublicProfileSlug(): string | null {
@@ -218,33 +120,32 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  const initialCache = useMemo(() => (publicSlug ? null : readBootstrapCache()), [publicSlug]);
-
-  const [initializing, setInitializing] = useState(!initialCache);
+  const [initializing, setInitializing] = useState(true);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
-  const [currentUser, setCurrentUser] = useState<UserSummary | null>(initialCache?.user ?? null);
-  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(
-    initialCache?.securitySettings ?? {
-      anti_copy_enabled: false,
-      watermark_enabled: false,
-    }
-  );
+  const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>({
+    anti_copy_enabled: false,
+    watermark_enabled: false,
+  });
   const [webauthnRegistered, setWebauthnRegistered] = useState(false);
-  const [health, setHealth] = useState<HealthStatus>({ ok: Boolean(initialCache) });
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(initialCache?.savedAt ?? null);
+  const [health, setHealth] = useState<HealthStatus>({ ok: false });
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [cloudOfflineBanner, setCloudOfflineBanner] = useState(false);
+  const [retryingCloud, setRetryingCloud] = useState(false);
   const [postSaveTagCard, setPostSaveTagCard] = useState<CardRecord | null>(null);
 
-  const [activeTab, setActiveTab] = useState<AppTab>('cards');
-  const [cards, setCards] = useState<CardRecord[]>(initialCache?.cards ?? []);
-  const [allUnfilteredCards, setAllUnfilteredCards] = useState<CardRecord[]>(
-    initialCache?.cards ?? []
-  );
-  const [tags, setTags] = useState<TagRecord[]>(initialCache?.tags ?? []);
-  const [profiles, setProfiles] = useState<MyProfile[]>(initialCache?.profiles ?? []);
+  // 進入程式預設停留畫面為「首頁」
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [cards, setCards] = useState<CardRecord[]>([]);
+  const [allUnfilteredCards, setAllUnfilteredCards] = useState<CardRecord[]>([]);
+  const [tags, setTags] = useState<TagRecord[]>([]);
+  const [profiles, setProfiles] = useState<MyProfile[]>([]);
   const [filters, setFilters] = useState<CardFilters>({ q: '' });
-  const [selectedId, setSelectedId] = useState<string | null>(initialCache?.cards[0]?.id ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const hasFullCacheRef = useRef(false);
+  const cloudSyncedOnceRef = useRef(false);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const [openGiftFormHint, setOpenGiftFormHint] = useState(false);
   const [privacyMasked, setPrivacyMasked] = useState(false);
@@ -276,11 +177,20 @@ export function App() {
     window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  const connectAndLoad = useCallback(async (): Promise<boolean> => {
-    // 單一極速啟動請求：一次完成連線檢測、身分認證、資安設定與名片／標籤／數位名片載入
-    const boot = await apiClient.bootstrap(window.location.hostname);
+  const connectAndLoad = useCallback(async (maxRetries = 2): Promise<boolean> => {
+    // 單一極速啟動請求：遇 Render 喚醒或短暫網路波動自動重試（最多 2 次）
+    let boot = null;
+    for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+      boot = await apiClient.bootstrap(window.location.hostname);
+      if (boot && boot.ok) break;
+      if (attempt < maxRetries) {
+        await new Promise((r) => window.setTimeout(r, 2000));
+      }
+    }
 
     if (boot && boot.ok) {
+      cloudSyncedOnceRef.current = true;
+      setCloudOfflineBanner(false);
       setHealth({
         ok: true,
         ai_configured: boot.ai_configured,
@@ -297,7 +207,8 @@ export function App() {
       }
 
       if (boot.auth_enabled && !boot.authenticated) {
-        clearBootstrapCache();
+        hasFullCacheRef.current = false;
+        void clearFullBootstrapCache();
         setCurrentUser(null);
         setIsDemoMode(false);
         setAuthRequired(true);
@@ -321,7 +232,8 @@ export function App() {
       );
 
       if (boot.user) {
-        writeBootstrapCache({
+        hasFullCacheRef.current = true;
+        void writeFullBootstrapCache({
           user: boot.user,
           securitySettings: boot.security_settings ?? {
             anti_copy_enabled: false,
@@ -336,13 +248,15 @@ export function App() {
       return true;
     }
 
-    // 若本機已有快取快照且僅暫時網路斷線，維持快取畫面不強行跳去 Demo 假資料
-    if (readBootstrapCache()) {
+    // 若本機 IndexedDB 已有「含完整照片」的快取快照，保留畫面並明確顯示重連提示條
+    if (hasFullCacheRef.current) {
       setHealth({ ok: false });
+      setCloudOfflineBanner(true);
       return false;
     }
 
     setHealth({ ok: false });
+    setCloudOfflineBanner(false);
     setAuthRequired(false);
     setIsDemoMode(true);
     setCards(DEMO_CARDS);
@@ -360,14 +274,53 @@ export function App() {
       setInitializing(false);
       return;
     }
+    purgeLegacyBootstrapCache();
     let cancelled = false;
-    connectAndLoad().finally(() => {
+
+    // 1. 先從 IndexedDB 秒讀「含 100% 完整名片與禮品照片」的本機快取
+    if (getStoredAuthToken()) {
+      void readFullBootstrapCache().then((cached) => {
+        if (cancelled || !cached || cloudSyncedOnceRef.current) return;
+        hasFullCacheRef.current = true;
+        setCurrentUser(cached.user);
+        setSecuritySettings(cached.securitySettings);
+        setCards(cached.cards);
+        setAllUnfilteredCards(cached.cards);
+        setTags(cached.tags);
+        setProfiles(cached.profiles);
+        setLastSyncedAt(cached.savedAt);
+        setSelectedId((prev) => prev ?? (cached.cards[0]?.id ?? null));
+        setHealth({ ok: true });
+        setInitializing(false);
+      });
+    }
+
+    // 2. 平行向雲端同步最新名片與照片（含自動重試）
+    connectAndLoad(2).finally(() => {
       if (!cancelled) setInitializing(false);
     });
     return () => {
       cancelled = true;
     };
   }, [connectAndLoad, publicSlug]);
+
+  // 每次新增／編輯名片、旋轉照片或新增禮品後，自動把最新完整資料與照片寫入 IndexedDB
+  useEffect(() => {
+    if (isDemoMode || !currentUser || !health.ok || !cloudSyncedOnceRef.current) return;
+    const timer = window.setTimeout(() => {
+      void writeFullBootstrapCache({
+        user: currentUser,
+        securitySettings,
+        cards: allUnfilteredCards,
+        tags,
+        profiles,
+        savedAt:
+          lastSyncedAt ||
+          new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [isDemoMode, currentUser, health.ok, securitySettings, allUnfilteredCards, tags, profiles, lastSyncedAt]);
 
   // 0ms 本機即時過濾（搜尋打字、切星標、切標籤完全不需重新下載雲端 JSON！）
   const visibleCards = useMemo(
@@ -995,6 +948,25 @@ export function App() {
         isDemoMode={isDemoMode}
       />
 
+      {/* 雲端暫時離線提示條（明確告知正使用本機快取並提供一鍵重連同步） */}
+      {cloudOfflineBanner && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-medium text-amber-900 dark:text-amber-200">
+          <span>目前顯示本機快取資料，雲端連線暫時中斷</span>
+          <button
+            type="button"
+            disabled={retryingCloud}
+            onClick={() => {
+              setRetryingCloud(true);
+              void handleRetryCloudConnection().finally(() => setRetryingCloud(false));
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshCw className={`h-3 w-3 ${retryingCloud ? 'animate-spin' : ''}`} />
+            {retryingCloud ? '同步中...' : '重新同步雲端'}
+          </button>
+        </div>
+      )}
+
       {/* 分頁 1：首頁（我的多重身份數位名片 + 語音 AI 摘要 + 掃描） */}
       {activeTab === 'home' && (
         <div className="flex-1 overflow-y-auto">
@@ -1182,7 +1154,9 @@ export function App() {
             onCreateTag={handleCreateTag}
             onDeleteTag={handleDeleteTag}
             onLockNow={() => {
-              clearBootstrapCache();
+              hasFullCacheRef.current = false;
+              cloudSyncedOnceRef.current = false;
+              void clearFullBootstrapCache();
               setStoredAuthToken('');
               setCurrentUser(null);
               setAuthRequired(true);

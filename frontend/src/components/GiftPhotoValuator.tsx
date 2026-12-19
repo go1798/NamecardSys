@@ -34,9 +34,9 @@ export function GiftPhotoValuator({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const albumInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 雙規格省空間策略：
-  // 1. aiSourceUrl（900px / 0.82）僅暫存於瀏覽器記憶體，專供 AI 辨識包裝細節與型號，不寫入資料庫
-  // 2. photoUrl（480px / 0.65 WebP，僅約 15~30KB）寫入資料庫永久保存，極致節省雲端空間
+  // 雙規格省空間策略（支援 WebP / iPhone Safari 自動高品質 JPEG）：
+  // 1. aiSourceUrl（900px / 0.80）僅暫存於瀏覽器記憶體，專供 AI 辨識包裝細節與型號，不寫入資料庫
+  // 2. photoUrl（600px / 0.76，單張約 25~45KB）寫入資料庫永久保存，清晰又不佔雲端空間
   const [aiSourceUrl, setAiSourceUrl] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<GiftPhotoAnalysisResult | null>(null);
@@ -48,8 +48,8 @@ export function GiftPhotoValuator({
     setError(null);
     try {
       const [compactStored, highResForAi] = await Promise.all([
-        compressImageFileToWebP(file, 480, 0.65),
-        compressImageFileToWebP(file, 900, 0.82),
+        compressImageFileToWebP(file, 600, 0.76, 48 * 1024),
+        compressImageFileToWebP(file, 900, 0.8, 140 * 1024),
       ]);
       setAiSourceUrl(highResForAi);
       onPhotoChange(compactStored);

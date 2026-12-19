@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { clearFullBootstrapCache } from '../utils/bootstrapCache';
 
 export type FontSizeOption = 'normal' | 'large' | 'xlarge';
 export type OcrLanguageOption = 'auto' | 'zh-TW' | 'en' | 'ja';
@@ -89,6 +90,7 @@ export function clearLocalAppCache(): number {
   for (const k of toDelete) {
     window.localStorage.removeItem(k);
   }
+  void clearFullBootstrapCache();
   // 同步清除瀏覽器 Cache Storage（PWA 舊暫存，不影響雲端資料庫）
   if ('caches' in window) {
     void window.caches.keys().then((names) => {

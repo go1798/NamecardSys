@@ -607,9 +607,11 @@ export const apiClient = {
     lang?: string
   ): Promise<AnalyzeScanResponse> {
     const form = new FormData();
-    form.append('front', frontBlob, 'front.webp');
+    const frontExt = frontBlob.type === 'image/jpeg' ? 'jpg' : 'webp';
+    form.append('front', frontBlob, `front.${frontExt}`);
     if (backBlob) {
-      form.append('back', backBlob, 'back.webp');
+      const backExt = backBlob.type === 'image/jpeg' ? 'jpg' : 'webp';
+      form.append('back', backBlob, `back.${backExt}`);
     }
     if (lang && lang !== 'auto') {
       form.append('lang', lang);

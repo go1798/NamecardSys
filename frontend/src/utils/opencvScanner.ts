@@ -1,14 +1,18 @@
 import type { CropCorners, CropPoint } from '../types';
+import { encodeCanvasCompact } from './imageCompress';
 
 /**
  * 台灣標準名片尺寸 90mm × 54mm（比例 5:3）
- * 黃金清晰壓縮尺寸：橫式 1280 × 768；直式 768 × 1280（檔案比 1600×960 縮減約 55%，文字依然銳利清晰）
+ * 清晰輕量黃金規格：橫式 1100 × 660；直式 660 × 1100
+ * 搭配智慧雙格式編碼（WebP 優先、iPhone Safari 自動轉高品質 JPEG），
+ * 文字銳利清晰且單面穩定控制在 45~90KB！
  */
-export const LANDSCAPE_WIDTH = 1280;
-export const LANDSCAPE_HEIGHT = 768;
-export const PORTRAIT_WIDTH = 768;
-export const PORTRAIT_HEIGHT = 1280;
-export const CARD_WEBP_QUALITY = 0.82;
+export const LANDSCAPE_WIDTH = 1100;
+export const LANDSCAPE_HEIGHT = 660;
+export const PORTRAIT_WIDTH = 660;
+export const PORTRAIT_HEIGHT = 1100;
+export const CARD_WEBP_QUALITY = 0.8;
+export const CARD_MAX_BYTES = 95 * 1024;
 
 export interface PerspectiveWarpResult {
   blob: Blob;
@@ -293,17 +297,15 @@ export async function rotateWarpedImage(
   ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
   ctx.restore();
 
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error('旋轉後輸出 WebP 失敗'))),
-      'image/webp',
-      0.9
-    );
+  const encoded = encodeCanvasCompact(canvas, {
+    quality: CARD_WEBP_QUALITY,
+    maxBytes: CARD_MAX_BYTES,
+    minQuality: 0.64,
   });
 
   return {
-    blob,
-    dataUrl: canvas.toDataURL('image/webp', 0.9),
+    blob: encoded.blob,
+    dataUrl: encoded.dataUrl,
     width: outW,
     height: outH,
     orientation: outW >= outH ? 'landscape' : 'portrait',
@@ -920,21 +922,15 @@ export async function warpCardToWebP(
     outputCanvas = warpSourceWithPureCanvas(source, srcW, srcH, corners, outW, outH);
   }
 
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    outputCanvas.toBlob(
-      (b) => {
-        if (b) resolve(b);
-        else reject(new Error('無法輸出 WebP 影像'));
-      },
-      'image/webp',
-      CARD_WEBP_QUALITY
-    );
+  const encoded = encodeCanvasCompact(outputCanvas, {
+    quality: CARD_WEBP_QUALITY,
+    maxBytes: CARD_MAX_BYTES,
+    minQuality: 0.64,
   });
 
-  const dataUrl = outputCanvas.toDataURL('image/webp', CARD_WEBP_QUALITY);
   return {
-    blob,
-    dataUrl,
+    blob: encoded.blob,
+    dataUrl: encoded.dataUrl,
     width: outW,
     height: outH,
     orientation,
