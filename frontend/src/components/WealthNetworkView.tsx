@@ -10,7 +10,6 @@ import {
   Loader2,
   Pencil,
   Phone,
-  Plus,
   Search,
   Settings2,
   Sparkles,
@@ -522,46 +521,21 @@ export function WealthNetworkView({
           </div>
 
           <div className="flex items-center gap-1.5 text-xs">
-            {giftPanelExpanded && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleHideGiftAmounts();
-                }}
-                title={hideGiftAmounts ? '顯示禮品金額' : '隱藏禮品金額'}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 cursor-pointer"
-              >
-                {hideGiftAmounts ? (
-                  <EyeOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
-                {hideGiftAmounts ? '顯示金額' : '隱藏金額'}
-              </button>
-            )}
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (giftPanelExpanded && showQuickGift) {
-                  resetGiftForm();
-                  setShowQuickGift(false);
-                } else {
-                  resetGiftForm();
-                  if (!giftCardId && cards[0]) setGiftCardId(cards[0].id);
-                  setGiftPanelExpanded(true);
-                  setShowQuickGift(true);
-                }
+                toggleHideGiftAmounts();
               }}
-              className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              title={hideGiftAmounts ? '顯示禮品金額' : '隱藏禮品金額'}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 cursor-pointer"
             >
-              {giftPanelExpanded && showQuickGift ? (
-                <X className="h-3.5 w-3.5" />
+              {hideGiftAmounts ? (
+                <EyeOff className="h-3.5 w-3.5" />
               ) : (
-                <Plus className="h-3.5 w-3.5" />
+                <Eye className="h-3.5 w-3.5" />
               )}
-              {giftPanelExpanded && showQuickGift ? '收合' : '記一筆'}
+              {hideGiftAmounts ? '顯示金額' : '隱藏金額'}
             </button>
             <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-zinc-300">
               {giftPanelExpanded ? (
@@ -573,65 +547,84 @@ export function WealthNetworkView({
           </div>
         </div>
 
-        {giftPanelExpanded && (
-          <>
-            {/* 禮尚往來即時查詢＋多維度篩選列 */}
-            <div className="mb-3 space-y-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-                <input
-                  type="text"
-                  value={giftQuery}
-                  onChange={(e) => setGiftQuery(e.target.value)}
-                  placeholder="搜尋對象姓名、公司、禮品名稱、場合或備註..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white dark:placeholder:text-zinc-500"
-                />
-                {giftQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setGiftQuery('')}
-                    aria-label="清除搜尋"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-white/10 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
+        {/* 常駐顯示：即時搜尋列＋篩選＋送出合計／收到合計 */}
+        <div className="mt-3 space-y-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
+            <input
+              type="text"
+              value={giftQuery}
+              onChange={(e) => {
+                setGiftQuery(e.target.value);
+                if (e.target.value.trim()) setGiftPanelExpanded(true);
+              }}
+              placeholder="搜尋對象姓名、公司、禮品名稱、場合或備註..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white dark:placeholder:text-zinc-500"
+            />
+            {giftQuery && (
+              <button
+                type="button"
+                onClick={() => setGiftQuery('')}
+                aria-label="清除搜尋"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <select
-                  value={giftYear}
-                  onChange={(e) => setGiftYear(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-                >
-                  {availableYears.map((y) => (
-                    <option key={y} value={y}>
-                      {y === '全部' ? '所有年份' : `${y} 年`}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={giftOccasion}
-                  onChange={(e) => setGiftOccasion(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-                >
-                  {filterOccasionOptions.map((o) => (
-                    <option key={o} value={o}>
-                      {o === '全部' ? '全部場合' : o}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={giftDir}
-                  onChange={(e) => setGiftDir(e.target.value as 'all' | GiftDirection)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-                >
-                  <option value="all">送出＋收到</option>
-                  <option value="sent">僅送出</option>
-                  <option value="received">僅收到</option>
-                </select>
-              </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <select
+              value={giftYear}
+              onChange={(e) => setGiftYear(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+            >
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  {y === '全部' ? '所有年份' : `${y} 年`}
+                </option>
+              ))}
+            </select>
+            <select
+              value={giftOccasion}
+              onChange={(e) => setGiftOccasion(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+            >
+              {filterOccasionOptions.map((o) => (
+                <option key={o} value={o}>
+                  {o === '全部' ? '全部場合' : o}
+                </option>
+              ))}
+            </select>
+            <select
+              value={giftDir}
+              onChange={(e) => setGiftDir(e.target.value as 'all' | GiftDirection)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+            >
+              <option value="all">送出＋收到</option>
+              <option value="sent">僅送出</option>
+              <option value="received">僅收到</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="rounded-xl bg-rose-500/10 px-3 py-2">
+              <span className="font-semibold text-rose-600 dark:text-rose-300">送出合計</span>
+              <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.sentSum.toLocaleString()}`}
+              </p>
             </div>
+            <div className="rounded-xl bg-indigo-500/10 px-3 py-2">
+              <span className="font-semibold text-indigo-600 dark:text-indigo-300">收到合計</span>
+              <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.recSum.toLocaleString()}`}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {giftPanelExpanded && (
+          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-white/10">
 
         {/* 快速新增／編輯收送禮 */}
         {showQuickGift && (
@@ -841,21 +834,6 @@ export function WealthNetworkView({
           </form>
         )}
 
-        <div className="mb-3 grid grid-cols-2 gap-2.5 text-xs">
-          <div className="rounded-xl bg-rose-500/10 px-3 py-2">
-            <span className="font-semibold text-rose-600 dark:text-rose-300">送出合計</span>
-            <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
-              {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.sentSum.toLocaleString()}`}
-            </p>
-          </div>
-          <div className="rounded-xl bg-indigo-500/10 px-3 py-2">
-            <span className="font-semibold text-indigo-600 dark:text-indigo-300">收到合計</span>
-            <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
-              {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.recSum.toLocaleString()}`}
-            </p>
-          </div>
-        </div>
-
         {filteredGifts.length === 0 ? (
           <p className="py-4 text-center text-xs text-slate-400 dark:text-zinc-500">
             此查詢條件下尚無禮尚往來紀錄。
@@ -927,7 +905,7 @@ export function WealthNetworkView({
             ))}
           </div>
         )}
-          </>
+          </div>
         )}
       </section>
     </div>

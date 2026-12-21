@@ -61,7 +61,6 @@ export function HomeView({
 
   const safeIdx = profiles.length > 0 ? Math.min(activeIdx, profiles.length - 1) : 0;
   const activeProfile = profiles[safeIdx] ?? null;
-  const defaultProfile = profiles.find((p) => p.is_default) ?? activeProfile;
   const headerBg = activeProfile ? getProfileHeaderBackground(activeProfile) : null;
 
   const goPrevProfile = () => {
@@ -147,16 +146,16 @@ export function HomeView({
         </button>
       </div>
 
-      {/* 個人問候語（含預設數位名片職稱） */}
+      {/* 個人問候語（隨下方數位名片滑動切換即時更新姓名與職稱） */}
       <div>
         <p className="text-base font-medium text-slate-400 dark:text-zinc-400">你好，</p>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            {defaultProfile?.full_name || 'NCS鑫雲人脈用戶'}
+            {activeProfile?.full_name || 'NCS鑫雲人脈用戶'}
           </h1>
-          {defaultProfile?.title && (
+          {activeProfile?.title && (
             <span className="text-base font-bold text-indigo-600 dark:text-indigo-400">
-              {defaultProfile.title}
+              {activeProfile.title}
             </span>
           )}
         </div>
