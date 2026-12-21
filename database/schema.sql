@@ -124,7 +124,11 @@ ALTER TABLE cards ADD COLUMN IF NOT EXISTS synced_to_phone_at TIMESTAMPTZ;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS nickname VARCHAR(120);
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS memo TEXT;
 CREATE INDEX IF NOT EXISTS idx_cards_user_id ON cards(user_id);
+CREATE INDEX IF NOT EXISTS idx_cards_user_starred_updated ON cards(user_id, is_starred DESC, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cards_user_lower_full_name ON cards(user_id, LOWER(TRIM(full_name))) WHERE full_name IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_cards_nickname_trgm ON cards USING GIN (nickname gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_memo_trgm ON cards USING GIN (memo gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_cards_company_tax_id_trgm ON cards USING GIN (company_tax_id gin_trgm_ops);
 
 DROP TRIGGER IF EXISTS trg_cards_updated_at ON cards;
 CREATE TRIGGER trg_cards_updated_at
@@ -209,7 +213,8 @@ CREATE TRIGGER trg_card_gifts_updated_at
   EXECUTE FUNCTION set_updated_at();
 
 CREATE INDEX IF NOT EXISTS idx_card_gifts_card_id ON card_gifts(card_id);
-CREATE INDEX IF NOT EXISTS idx_card_gifts_date ON card_gifts(gift_date DESC);
+CREATE INDEX IF NOT EXISTS idx_card_gifts_card_date_desc ON card_gifts(card_id, gift_date DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_card_gifts_date ON card_gifts(gift_date DESC, created_at DESC);
 
 -- =============================================================================
 -- 6. my_profiles（我的多重身份數位名片）
@@ -255,6 +260,7 @@ ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS custom_bg_color VARCHAR(16);
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS custom_bg_image_url TEXT;
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_my_profiles_user_id ON my_profiles(user_id);
+CREATE INDEX IF NOT EXISTS idx_my_profiles_user_order ON my_profiles(user_id, is_default DESC, sort_order ASC, created_at ASC);
 
 -- =============================================================================
 -- 7. webauthn_credentials（Apple Face ID / Touch ID 生物辨識憑證，依用戶隔離）
@@ -275,6 +281,8 @@ CREATE TABLE IF NOT EXISTS webauthn_credentials (
 ALTER TABLE webauthn_credentials ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_webauthn_rp_id ON webauthn_credentials(rp_id);
 CREATE INDEX IF NOT EXISTS idx_webauthn_user_id ON webauthn_credentials(user_id);
+CREATE INDEX IF NOT EXISTS idx_webauthn_rp_user ON webauthn_credentials(rp_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_users_lower_email ON users(LOWER(email));
 
 -- =============================================================================
 -- 8. 企業級資安擴充：成員匯出權限控管與稽核日誌（冪等）
@@ -328,8 +336,10 @@ CREATE TRIGGER trg_card_identities_updated_at
   EXECUTE FUNCTION set_updated_at();
 
 CREATE INDEX IF NOT EXISTS idx_card_identities_card_id ON card_identities(card_id);
+CREATE INDEX IF NOT EXISTS idx_card_identities_card_order ON card_identities(card_id, is_historical ASC, sort_order ASC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_card_identities_company_id ON card_identities(company_id);
 CREATE INDEX IF NOT EXISTS idx_card_identities_company_name_trgm ON card_identities USING GIN (company_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_card_identities_tax_id_trgm ON card_identities USING GIN (company_tax_id gin_trgm_ops);
 
 -- =============================================================================
 -- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）
@@ -344,11 +354,13 @@ CREATE INDEX IF NOT EXISTS idx_cards_needs_review ON cards(needs_review) WHERE n
 CREATE INDEX IF NOT EXISTS idx_cards_created_at_desc ON cards(created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_card_notes_card_id ON card_notes(card_id);
+CREATE INDEX IF NOT EXISTS idx_card_notes_card_event_desc ON card_notes(card_id, event_date DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_card_notes_event_date ON card_notes(event_date DESC);
 CREATE INDEX IF NOT EXISTS idx_card_notes_next_followup ON card_notes(next_followup_date) WHERE next_followup_date IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_card_tags_tag_id ON card_tags(tag_id);
 CREATE INDEX IF NOT EXISTS idx_companies_tax_id ON companies(tax_id);
+CREATE INDEX IF NOT EXISTS idx_companies_tax_id_trgm ON companies USING GIN (tax_id gin_trgm_ops);
 
 -- JSONB 結構化查詢索引（jsonb_path_ops）
 CREATE INDEX IF NOT EXISTS idx_cards_phones_gin ON cards USING GIN (phones jsonb_path_ops);

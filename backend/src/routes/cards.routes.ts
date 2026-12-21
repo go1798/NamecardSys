@@ -263,25 +263,24 @@ cardsRouter.delete(
 );
 
 /**
- * POST /api/cards/:id/notes
+ * POST /api/cards/:id/notes（單輪原子驗權寫入，省去前置 5 表 getCardById）
  */
 cardsRouter.post(
   '/:id/notes',
   asyncHandler(async (req, res) => {
     const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const card = await cardService.getCardById(userId, id);
-    if (!card) {
+    const payload = createNoteSchema.parse(req.body);
+    const note = await cardService.addNoteForUser(userId, id, payload);
+    if (!note) {
       throw new HttpError(404, '找不到指定的名片');
     }
-    const payload = createNoteSchema.parse(req.body);
-    const note = await cardService.addNote(id, payload);
     res.status(201).json(note);
   })
 );
 
 /**
- * DELETE /api/cards/:id/notes/:noteId
+ * DELETE /api/cards/:id/notes/:noteId（單輪 CTE 原子驗權刪除）
  */
 cardsRouter.delete(
   '/:id/notes/:noteId',
@@ -289,12 +288,11 @@ cardsRouter.delete(
     const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse({ id: req.params.id });
     const { id: noteId } = uuidParamSchema.parse({ id: req.params.noteId });
-    const card = await cardService.getCardById(userId, id);
-    if (!card) {
+    const outcome = await cardService.deleteNoteForUser(userId, id, noteId);
+    if (outcome === 'not_found_card') {
       throw new HttpError(404, '找不到指定的名片');
     }
-    const deleted = await cardService.deleteNote(id, noteId);
-    if (!deleted) {
+    if (outcome === 'not_found_note') {
       throw new HttpError(404, '找不到指定的互動紀錄');
     }
     res.status(204).send();
@@ -302,25 +300,24 @@ cardsRouter.delete(
 );
 
 /**
- * POST /api/cards/:id/gifts
+ * POST /api/cards/:id/gifts（單輪原子驗權寫入）
  */
 cardsRouter.post(
   '/:id/gifts',
   asyncHandler(async (req, res) => {
     const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse(req.params);
-    const card = await cardService.getCardById(userId, id);
-    if (!card) {
+    const payload = createGiftSchema.parse(req.body);
+    const gift = await giftService.addGiftForUser(userId, id, payload);
+    if (!gift) {
       throw new HttpError(404, '找不到指定的名片');
     }
-    const payload = createGiftSchema.parse(req.body);
-    const gift = await giftService.addGift(id, payload);
     res.status(201).json(gift);
   })
 );
 
 /**
- * PATCH /api/cards/:id/gifts/:giftId
+ * PATCH /api/cards/:id/gifts/:giftId（單輪 CTE 原子驗權更新）
  */
 cardsRouter.patch(
   '/:id/gifts/:giftId',
@@ -328,21 +325,20 @@ cardsRouter.patch(
     const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse({ id: req.params.id });
     const { id: giftId } = uuidParamSchema.parse({ id: req.params.giftId });
-    const card = await cardService.getCardById(userId, id);
-    if (!card) {
+    const payload = updateGiftSchema.parse(req.body);
+    const outcome = await giftService.updateGiftForUser(userId, id, giftId, payload);
+    if (outcome.status === 'not_found_card') {
       throw new HttpError(404, '找不到指定的名片');
     }
-    const payload = updateGiftSchema.parse(req.body);
-    const updated = await giftService.updateGift(id, giftId, payload);
-    if (!updated) {
+    if (outcome.status === 'not_found_gift') {
       throw new HttpError(404, '找不到指定的收送禮紀錄');
     }
-    res.json(updated);
+    res.json(outcome.gift);
   })
 );
 
 /**
- * DELETE /api/cards/:id/gifts/:giftId
+ * DELETE /api/cards/:id/gifts/:giftId（單輪 CTE 原子驗權刪除）
  */
 cardsRouter.delete(
   '/:id/gifts/:giftId',
@@ -350,12 +346,11 @@ cardsRouter.delete(
     const userId = req.authUser!.id;
     const { id } = uuidParamSchema.parse({ id: req.params.id });
     const { id: giftId } = uuidParamSchema.parse({ id: req.params.giftId });
-    const card = await cardService.getCardById(userId, id);
-    if (!card) {
+    const outcome = await giftService.deleteGiftForUser(userId, id, giftId);
+    if (outcome === 'not_found_card') {
       throw new HttpError(404, '找不到指定的名片');
     }
-    const deleted = await giftService.deleteGift(id, giftId);
-    if (!deleted) {
+    if (outcome === 'not_found_gift') {
       throw new HttpError(404, '找不到指定的收送禮紀錄');
     }
     res.status(204).send();

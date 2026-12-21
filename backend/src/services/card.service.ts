@@ -77,6 +77,24 @@ interface RawCardRow {
   ref_id?: string | null;
   ref_full_name?: string | null;
   ref_company_name?: string | null;
+  total_count?: string;
+}
+
+export interface ListCardsOptions {
+  includeImages?: boolean;
+  includeTags?: boolean;
+  includeNotes?: boolean;
+  includeGifts?: boolean;
+  includeIdentities?: boolean;
+}
+
+export function chunkArray<T>(items: T[], chunkSize: number): T[][] {
+  const safeSize = Math.max(1, Math.floor(chunkSize));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
+  }
+  return chunks;
 }
 
 function toIsoString(val: Date | string | null | undefined): string {
@@ -202,28 +220,106 @@ interface RawIdentityRow {
   comp_updated_at?: Date | string | null;
 }
 
-const IDENTITY_SELECT_SQL = `
-  SELECT
-    ci.*,
-    comp.id AS comp_id,
-    comp.tax_id AS comp_tax_id,
-    comp.official_name AS comp_official_name,
-    comp.entity_type AS comp_entity_type,
-    comp.registration_status AS comp_registration_status,
-    comp.representative AS comp_representative,
-    comp.authorized_capital AS comp_authorized_capital,
-    comp.paid_in_capital AS comp_paid_in_capital,
-    comp.established_date AS comp_established_date,
-    comp.registered_address AS comp_registered_address,
-    comp.business_items AS comp_business_items,
-    comp.match_status AS comp_match_status,
-    NULL::jsonb AS comp_raw_gov_data,
-    comp.last_synced_at AS comp_last_synced_at,
-    comp.created_at AS comp_created_at,
-    comp.updated_at AS comp_updated_at
-  FROM card_identities ci
-  LEFT JOIN companies comp ON ci.company_id = comp.id
+const NOTE_COLUMNS_SQL = `
+  id, card_id, note_type, content, event_date, next_followup_date, created_at, updated_at
 `;
+
+interface RawNoteRow {
+  id: string;
+  card_id: string;
+  note_type: CardNote['note_type'];
+  content: string;
+  event_date: Date | string;
+  next_followup_date: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface RawGiftRow {
+  id: string;
+  card_id: string;
+  direction: CardGift['direction'];
+  occasion: string;
+  gift_name: string;
+  quantity: number;
+  estimated_value: number | string | null;
+  gift_date: Date | string;
+  photo_url: string | null;
+  notes: string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+function mapNoteRow(row: RawNoteRow): CardNote {
+  return {
+    id: row.id,
+    card_id: row.card_id,
+    note_type: row.note_type,
+    content: row.content,
+    event_date: toDateOnlyString(row.event_date) ?? new Date().toISOString().slice(0, 10),
+    next_followup_date: toDateOnlyString(row.next_followup_date),
+    created_at: toIsoString(row.created_at),
+    updated_at: toIsoString(row.updated_at),
+  };
+}
+
+function mapGiftRow(row: RawGiftRow): CardGift {
+  return {
+    id: row.id,
+    card_id: row.card_id,
+    direction: row.direction,
+    occasion: row.occasion,
+    gift_name: row.gift_name,
+    quantity: Number(row.quantity ?? 1),
+    estimated_value: toNullableNumber(row.estimated_value),
+    gift_date: toDateOnlyString(row.gift_date) ?? new Date().toISOString().slice(0, 10),
+    photo_url: row.photo_url,
+    notes: row.notes,
+    created_at: toIsoString(row.created_at),
+    updated_at: toIsoString(row.updated_at),
+  };
+}
+
+function buildGiftColumnsSql(includeImages: boolean): string {
+  return `
+    id, card_id, direction, occasion, gift_name,
+    quantity, estimated_value, gift_date,
+    ${includeImages ? 'photo_url' : 'NULL::text AS photo_url'},
+    notes, created_at, updated_at
+  `;
+}
+
+function buildIdentitySelectSql(includeImages: boolean): string {
+  return `
+    SELECT
+      ci.id, ci.card_id, ci.company_id, ci.company_name, ci.company_tax_id,
+      ci.titles, ci.department, ci.phones, ci.emails, ci.website, ci.address,
+      ${includeImages ? 'ci.front_image_url, ci.back_image_url' : 'NULL::text AS front_image_url, NULL::text AS back_image_url'},
+      ci.industry_category,
+      ${includeImages ? 'ci.candidate_companies' : "'[]'::jsonb AS candidate_companies"},
+      ci.is_historical, ci.sort_order, ci.created_at, ci.updated_at,
+      comp.id AS comp_id,
+      comp.tax_id AS comp_tax_id,
+      comp.official_name AS comp_official_name,
+      comp.entity_type AS comp_entity_type,
+      comp.registration_status AS comp_registration_status,
+      comp.representative AS comp_representative,
+      comp.authorized_capital AS comp_authorized_capital,
+      comp.paid_in_capital AS comp_paid_in_capital,
+      comp.established_date AS comp_established_date,
+      comp.registered_address AS comp_registered_address,
+      comp.business_items AS comp_business_items,
+      comp.match_status AS comp_match_status,
+      NULL::jsonb AS comp_raw_gov_data,
+      comp.last_synced_at AS comp_last_synced_at,
+      comp.created_at AS comp_created_at,
+      comp.updated_at AS comp_updated_at
+    FROM card_identities ci
+    LEFT JOIN companies comp ON ci.company_id = comp.id
+  `;
+}
+
+const IDENTITY_SELECT_SQL = buildIdentitySelectSql(true);
 
 function mapCompanyFromJoined(row: {
   comp_id?: string | null;
@@ -289,32 +385,65 @@ function mapIdentityRow(row: RawIdentityRow): CardIdentityRecord {
   };
 }
 
-const CARD_SELECT_SQL = `
-  SELECT
-    c.*,
-    comp.id AS comp_id,
-    comp.tax_id AS comp_tax_id,
-    comp.official_name AS comp_official_name,
-    comp.entity_type AS comp_entity_type,
-    comp.registration_status AS comp_registration_status,
-    comp.representative AS comp_representative,
-    comp.authorized_capital AS comp_authorized_capital,
-    comp.paid_in_capital AS comp_paid_in_capital,
-    comp.established_date AS comp_established_date,
-    comp.registered_address AS comp_registered_address,
-    comp.business_items AS comp_business_items,
-    comp.match_status AS comp_match_status,
-    NULL::jsonb AS comp_raw_gov_data,
-    comp.last_synced_at AS comp_last_synced_at,
-    comp.created_at AS comp_created_at,
-    comp.updated_at AS comp_updated_at,
-    ref.id AS ref_id,
-    ref.full_name AS ref_full_name,
-    ref.company_name AS ref_company_name
-  FROM cards c
-  LEFT JOIN companies comp ON c.company_id = comp.id
-  LEFT JOIN cards ref ON c.referrer_id = ref.id
+const CARD_BASE_COLUMNS_SQL = `
+  id, company_id, referrer_id, full_name, english_name, nickname,
+  titles, department, company_name, company_tax_id,
+  phones, emails, social_links, website, address,
+  front_image_url, back_image_url, crop_corners,
+  met_at, industry_category, candidate_companies,
+  raw_ocr_text, ai_confidence, is_starred, needs_review,
+  birthday, birthday_year_known, personal_preferences, memo,
+  synced_to_phone_at, created_at, updated_at
 `;
+
+function buildCardSelectSql(includeImages = true, includeTotalCount = false): string {
+  return `
+    SELECT
+      c.id, c.company_id, c.referrer_id, c.full_name, c.english_name, c.nickname,
+      c.titles, c.department, c.company_name, c.company_tax_id,
+      c.phones, c.emails, c.social_links, c.website, c.address,
+      ${
+        includeImages
+          ? 'c.front_image_url, c.back_image_url, c.crop_corners'
+          : 'NULL::text AS front_image_url, NULL::text AS back_image_url, NULL::jsonb AS crop_corners'
+      },
+      c.met_at, c.industry_category,
+      ${
+        includeImages
+          ? 'c.candidate_companies, c.raw_ocr_text'
+          : "'[]'::jsonb AS candidate_companies, NULL::text AS raw_ocr_text"
+      },
+      c.ai_confidence, c.is_starred, c.needs_review,
+      c.birthday, c.birthday_year_known, c.personal_preferences, c.memo,
+      c.synced_to_phone_at, c.created_at, c.updated_at,
+      comp.id AS comp_id,
+      comp.tax_id AS comp_tax_id,
+      comp.official_name AS comp_official_name,
+      comp.entity_type AS comp_entity_type,
+      comp.registration_status AS comp_registration_status,
+      comp.representative AS comp_representative,
+      comp.authorized_capital AS comp_authorized_capital,
+      comp.paid_in_capital AS comp_paid_in_capital,
+      comp.established_date AS comp_established_date,
+      comp.registered_address AS comp_registered_address,
+      comp.business_items AS comp_business_items,
+      comp.match_status AS comp_match_status,
+      NULL::jsonb AS comp_raw_gov_data,
+      comp.last_synced_at AS comp_last_synced_at,
+      comp.created_at AS comp_created_at,
+      comp.updated_at AS comp_updated_at,
+      ref.id AS ref_id,
+      ref.full_name AS ref_full_name,
+      ref.company_name AS ref_company_name${
+        includeTotalCount ? ',\n      COUNT(*) OVER()::text AS total_count' : ''
+      }
+    FROM cards c
+    LEFT JOIN companies comp ON c.company_id = comp.id
+    LEFT JOIN cards ref ON c.referrer_id = ref.id
+  `;
+}
+
+const CARD_SELECT_SQL = buildCardSelectSql(true, false);
 
 function mapCardRow(
   row: RawCardRow,
@@ -473,116 +602,88 @@ async function upsertCompanyInTx(
 }
 
 export class CardService {
-  private async hydrateRelations(rows: RawCardRow[]): Promise<CardRecord[]> {
+  private async hydrateRelations(
+    rows: RawCardRow[],
+    options: ListCardsOptions = {}
+  ): Promise<CardRecord[]> {
     if (rows.length === 0) return [];
     const cardIds = rows.map((r) => r.id);
+    const includeImages = options.includeImages !== false;
+    const includeTags = options.includeTags !== false;
+    const includeNotes = options.includeNotes !== false;
+    const includeGifts = options.includeGifts !== false;
+    const includeIdentities = options.includeIdentities !== false;
 
-    const [tagsRes, notesRes, giftsRes, identitiesRes] = await Promise.all([
-      query<{ card_id: string; id: string; name: string; color: string }>(
-        `
-        SELECT ct.card_id, t.id, t.name, t.color
-        FROM card_tags ct
-        JOIN tags t ON ct.tag_id = t.id
-        WHERE ct.card_id = ANY($1::uuid[])
-        ORDER BY t.name ASC
-        `,
-        [cardIds]
-      ),
-      query<{
-        id: string;
-        card_id: string;
-        note_type: CardNote['note_type'];
-        content: string;
-        event_date: Date | string;
-        next_followup_date: Date | string | null;
-        created_at: Date | string;
-        updated_at: Date | string;
-      }>(
-        `
-        SELECT *
-        FROM card_notes
-        WHERE card_id = ANY($1::uuid[])
-        ORDER BY event_date DESC, created_at DESC
-        `,
-        [cardIds]
-      ),
-      query<{
-        id: string;
-        card_id: string;
-        direction: CardGift['direction'];
-        occasion: string;
-        gift_name: string;
-        quantity: number;
-        estimated_value: number | string | null;
-        gift_date: Date | string;
-        photo_url: string | null;
-        notes: string | null;
-        created_at: Date | string;
-        updated_at: Date | string;
-      }>(
-        `
-        SELECT *
-        FROM card_gifts
-        WHERE card_id = ANY($1::uuid[])
-        ORDER BY gift_date DESC, created_at DESC
-        `,
-        [cardIds]
-      ),
-      query<RawIdentityRow>(
-        `
-        ${IDENTITY_SELECT_SQL}
-        WHERE ci.card_id = ANY($1::uuid[])
-        ORDER BY ci.is_historical ASC, ci.sort_order ASC, ci.created_at DESC
-        `,
-        [cardIds]
-      ),
+    const [tagsRows, notesRows, giftsRows, identitiesRows] = await Promise.all([
+      includeTags
+        ? query<{ card_id: string; id: string; name: string; color: string }>(
+            `
+            SELECT ct.card_id, t.id, t.name, t.color
+            FROM card_tags ct
+            JOIN tags t ON ct.tag_id = t.id
+            WHERE ct.card_id = ANY($1::uuid[])
+            ORDER BY t.name ASC
+            `,
+            [cardIds]
+          ).then((r) => r.rows)
+        : Promise.resolve([]),
+      includeNotes
+        ? query<RawNoteRow>(
+            `
+            SELECT ${NOTE_COLUMNS_SQL}
+            FROM card_notes
+            WHERE card_id = ANY($1::uuid[])
+            ORDER BY event_date DESC, created_at DESC
+            `,
+            [cardIds]
+          ).then((r) => r.rows)
+        : Promise.resolve([]),
+      includeGifts
+        ? query<RawGiftRow>(
+            `
+            SELECT ${buildGiftColumnsSql(includeImages)}
+            FROM card_gifts
+            WHERE card_id = ANY($1::uuid[])
+            ORDER BY gift_date DESC, created_at DESC
+            `,
+            [cardIds]
+          ).then((r) => r.rows)
+        : Promise.resolve([]),
+      includeIdentities
+        ? query<RawIdentityRow>(
+            `
+            ${buildIdentitySelectSql(includeImages)}
+            WHERE ci.card_id = ANY($1::uuid[])
+            ORDER BY ci.is_historical ASC, ci.sort_order ASC, ci.created_at DESC
+            `,
+            [cardIds]
+          ).then((r) => r.rows)
+        : Promise.resolve([]),
     ]);
 
     const tagsMap = new Map<string, TagRecord[]>();
-    for (const row of tagsRes.rows) {
+    for (const row of tagsRows) {
       const list = tagsMap.get(row.card_id) ?? [];
       list.push({ id: row.id, name: row.name, color: row.color });
       tagsMap.set(row.card_id, list);
     }
 
     const notesMap = new Map<string, CardNote[]>();
-    for (const row of notesRes.rows) {
+    for (const row of notesRows) {
       const list = notesMap.get(row.card_id) ?? [];
-      list.push({
-        id: row.id,
-        card_id: row.card_id,
-        note_type: row.note_type,
-        content: row.content,
-        event_date: toDateOnlyString(row.event_date) ?? new Date().toISOString().slice(0, 10),
-        next_followup_date: toDateOnlyString(row.next_followup_date),
-        created_at: toIsoString(row.created_at),
-        updated_at: toIsoString(row.updated_at),
-      });
+      list.push(mapNoteRow(row));
       notesMap.set(row.card_id, list);
     }
 
     const giftsMap = new Map<string, CardGift[]>();
-    for (const row of giftsRes.rows) {
+    for (const row of giftsRows) {
       const list = giftsMap.get(row.card_id) ?? [];
-      list.push({
-        id: row.id,
-        card_id: row.card_id,
-        direction: row.direction,
-        occasion: row.occasion,
-        gift_name: row.gift_name,
-        quantity: Number(row.quantity ?? 1),
-        estimated_value: toNullableNumber(row.estimated_value),
-        gift_date: toDateOnlyString(row.gift_date) ?? new Date().toISOString().slice(0, 10),
-        photo_url: row.photo_url,
-        notes: row.notes,
-        created_at: toIsoString(row.created_at),
-        updated_at: toIsoString(row.updated_at),
-      });
+      list.push(mapGiftRow(row));
       giftsMap.set(row.card_id, list);
     }
 
     const identitiesMap = new Map<string, CardIdentityRecord[]>();
-    for (const row of identitiesRes.rows) {
+    for (const row of identitiesRows) {
       const list = identitiesMap.get(row.card_id) ?? [];
       list.push(mapIdentityRow(row));
       identitiesMap.set(row.card_id, list);
@@ -709,7 +810,8 @@ export class CardService {
    */
   public async listCards(
     userId: string,
-    filters: ListCardsQuery & { unsynced_only?: boolean }
+    filters: ListCardsQuery & { unsynced_only?: boolean },
+    options: ListCardsOptions = {}
   ): Promise<{
     items: CardRecord[];
     total: number;
@@ -790,23 +892,30 @@ export class CardService {
     }
 
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-
-    const countRes = await query<{ total: string }>(
-      `SELECT COUNT(*)::text AS total FROM cards c LEFT JOIN companies comp ON c.company_id = comp.id ${whereSql}`,
-      values
-    );
+    const includeImages = options.includeImages !== false;
 
     const limitIdx = values.length + 1;
     const offsetIdx = values.length + 2;
     const listRes = await query<RawCardRow>(
-      `${CARD_SELECT_SQL} ${whereSql} ORDER BY ${orderBySql} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      `${buildCardSelectSql(includeImages, true)} ${whereSql} ORDER BY ${orderBySql} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
       [...values, filters.limit, filters.offset]
     );
 
-    const items = await this.hydrateRelations(listRes.rows);
+    let total = 0;
+    if (listRes.rows.length > 0) {
+      total = Number(listRes.rows[0].total_count ?? listRes.rows.length);
+    } else if (filters.offset > 0) {
+      const countRes = await query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total FROM cards c LEFT JOIN companies comp ON c.company_id = comp.id ${whereSql}`,
+        values
+      );
+      total = Number(countRes.rows[0]?.total ?? 0);
+    }
+
+    const items = await this.hydrateRelations(listRes.rows, options);
     return {
       items,
-      total: Number(countRes.rows[0]?.total ?? 0),
+      total,
     };
   }
 
@@ -827,40 +936,18 @@ export class CardService {
         `,
         [id]
       ),
-      query<{
-        id: string;
-        card_id: string;
-        note_type: CardNote['note_type'];
-        content: string;
-        event_date: Date | string;
-        next_followup_date: Date | string | null;
-        created_at: Date | string;
-        updated_at: Date | string;
-      }>(
+      query<RawNoteRow>(
         `
-        SELECT *
+        SELECT ${NOTE_COLUMNS_SQL}
         FROM card_notes
         WHERE card_id = $1::uuid
         ORDER BY event_date DESC, created_at DESC
         `,
         [id]
       ),
-      query<{
-        id: string;
-        card_id: string;
-        direction: CardGift['direction'];
-        occasion: string;
-        gift_name: string;
-        quantity: number;
-        estimated_value: number | string | null;
-        gift_date: Date | string;
-        photo_url: string | null;
-        notes: string | null;
-        created_at: Date | string;
-        updated_at: Date | string;
-      }>(
+      query<RawGiftRow>(
         `
-        SELECT *
+        SELECT ${buildGiftColumnsSql(true)}
         FROM card_gifts
         WHERE card_id = $1::uuid
         ORDER BY gift_date DESC, created_at DESC
@@ -883,42 +970,10 @@ export class CardService {
     const tagsMap = new Map<string, TagRecord[]>([
       [row.id, tagsRes.rows.map((r) => ({ id: r.id, name: r.name, color: r.color }))],
     ]);
-    const notesMap = new Map<string, CardNote[]>([
-      [
-        row.id,
-        notesRes.rows.map((r) => ({
-          id: r.id,
-          card_id: r.card_id,
-          note_type: r.note_type,
-          content: r.content,
-          event_date: toDateOnlyString(r.event_date) ?? new Date().toISOString().slice(0, 10),
-          next_followup_date: toDateOnlyString(r.next_followup_date),
-          created_at: toIsoString(r.created_at),
-          updated_at: toIsoString(r.updated_at),
-        })),
-      ],
-    ]);
-    const giftsMap = new Map<string, CardGift[]>([
-      [
-        row.id,
-        giftsRes.rows.map((r) => ({
-          id: r.id,
-          card_id: r.card_id,
-          direction: r.direction,
-          occasion: r.occasion,
-          gift_name: r.gift_name,
-          quantity: Number(r.quantity ?? 1),
-          estimated_value: toNullableNumber(r.estimated_value),
-          gift_date: toDateOnlyString(r.gift_date) ?? new Date().toISOString().slice(0, 10),
-          photo_url: r.photo_url,
-          notes: r.notes,
-          created_at: toIsoString(r.created_at),
-          updated_at: toIsoString(r.updated_at),
-        })),
-      ],
-    ]);
+    const notesMap = new Map<string, CardNote[]>([[row.id, notesRes.rows.map(mapNoteRow)]]);
+    const giftsMap = new Map<string, CardGift[]>([[row.id, giftsRes.rows.map(mapGiftRow)]]);
     const identitiesMap = new Map<string, CardIdentityRecord[]>([
-      [row.id, identitiesRes.rows.map((r) => mapIdentityRow(r))],
+      [row.id, identitiesRes.rows.map(mapIdentityRow)],
     ]);
 
     return mapCardRow(row, tagsMap, notesMap, giftsMap, identitiesMap);
@@ -965,15 +1020,51 @@ export class CardService {
       matchStatus === 'ambiguous' ||
       duplicates.length > 0;
 
-    const cardId = await withTransaction(async (client) => {
+    const card = await withTransaction(async (client) => {
       let companyId: string | null = null;
+      let companyRecord: CompanyRecord | null = null;
       if (selectedCompany) {
         companyId = await upsertCompanyInTx(client, selectedCompany, matchStatus);
+        const compRes = await client.query<{
+          comp_id: string;
+          comp_tax_id: string | null;
+          comp_official_name: string;
+          comp_entity_type: CompanyRecord['entity_type'];
+          comp_registration_status: string | null;
+          comp_representative: string | null;
+          comp_authorized_capital: string | number | null;
+          comp_paid_in_capital: string | number | null;
+          comp_established_date: Date | string | null;
+          comp_registered_address: string | null;
+          comp_business_items: string[] | null;
+          comp_match_status: CompanyMatchStatus;
+          comp_last_synced_at: Date | string | null;
+          comp_created_at: Date | string;
+          comp_updated_at: Date | string;
+        }>(
+          `
+          SELECT
+            id AS comp_id, tax_id AS comp_tax_id, official_name AS comp_official_name,
+            entity_type AS comp_entity_type, registration_status AS comp_registration_status,
+            representative AS comp_representative, authorized_capital AS comp_authorized_capital,
+            paid_in_capital AS comp_paid_in_capital, established_date AS comp_established_date,
+            registered_address AS comp_registered_address, business_items AS comp_business_items,
+            match_status AS comp_match_status, last_synced_at AS comp_last_synced_at,
+            created_at AS comp_created_at, updated_at AS comp_updated_at
+          FROM companies
+          WHERE id = $1::uuid
+          LIMIT 1
+          `,
+          [companyId]
+        );
+        if (compRes.rows[0]) {
+          companyRecord = mapCompanyFromJoined(compRes.rows[0]);
+        }
       }
 
       const resolvedTaxId = input.company_tax_id ?? selectedCompany?.tax_id ?? null;
 
-      const cardRes = await client.query<{ id: string }>(
+      const cardRes = await client.query<RawCardRow>(
         `
         INSERT INTO cards (
           user_id, company_id, referrer_id, full_name, english_name, nickname,
@@ -992,7 +1083,7 @@ export class CardService {
           $22, $23, $24, $25,
           $26::date, $27, $28, $29
         )
-        RETURNING id
+        RETURNING ${CARD_BASE_COLUMNS_SQL}
         `,
         [
           userId,
@@ -1027,24 +1118,53 @@ export class CardService {
         ]
       );
 
-      const newCardId = cardRes.rows[0].id;
-
+      const insertedRow = cardRes.rows[0];
+      let insertedTags: TagRecord[] = [];
       if (input.tag_ids && input.tag_ids.length > 0) {
-        for (const tagId of input.tag_ids) {
-          await client.query(
-            `INSERT INTO card_tags (card_id, tag_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
-            [newCardId, tagId]
-          );
+        const tagRes = await client.query<{ id: string; name: string; color: string }>(
+          `
+          WITH inserted AS (
+            INSERT INTO card_tags (card_id, tag_id)
+            SELECT $1::uuid, t.id
+            FROM tags t
+            WHERE t.user_id = $2::uuid AND t.id = ANY($3::uuid[])
+            ON CONFLICT DO NOTHING
+            RETURNING tag_id
+          )
+          SELECT t.id, t.name, t.color
+          FROM inserted i
+          JOIN tags t ON t.id = i.tag_id
+          ORDER BY t.name ASC
+          `,
+          [insertedRow.id, userId, input.tag_ids]
+        );
+        insertedTags = tagRes.rows;
+      }
+
+      let referrer: CardRecord['referrer'] = null;
+      if (insertedRow.referrer_id) {
+        const refRes = await client.query<{
+          id: string;
+          full_name: string | null;
+          company_name: string | null;
+        }>(
+          `SELECT id, full_name, company_name FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+          [insertedRow.referrer_id, userId]
+        );
+        if (refRes.rows[0]) {
+          referrer = refRes.rows[0];
         }
       }
 
-      return newCardId;
+      const emptyNotes = new Map<string, CardNote[]>();
+      const emptyGifts = new Map<string, CardGift[]>();
+      const emptyIdentities = new Map<string, CardIdentityRecord[]>();
+      const tagsMap = new Map<string, TagRecord[]>([[insertedRow.id, insertedTags]]);
+      const built = mapCardRow(insertedRow, tagsMap, emptyNotes, emptyGifts, emptyIdentities);
+      built.company = companyRecord;
+      built.referrer = referrer;
+      return built;
     });
-
-    const card = await this.getCardById(userId, cardId);
-    if (!card) {
-      throw new Error('名片建檔後讀取失敗');
-    }
 
     return { card, duplicates };
   }
@@ -1178,8 +1298,11 @@ export class CardService {
     cardId: string,
     candidate: CandidateCompany
   ): Promise<CardRecord | null> {
-    const existing = await this.getCardById(userId, cardId);
-    if (!existing) return null;
+    const owned = await query<{ id: string }>(
+      `SELECT id FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [cardId, userId]
+    );
+    if (owned.rows.length === 0) return null;
 
     await withTransaction(async (client) => {
       const companyId = await upsertCompanyInTx(client, candidate, 'exact');
@@ -1202,7 +1325,18 @@ export class CardService {
    * 重新同步該名片的台灣經濟部商工登記情報
    */
   public async resyncCompany(userId: string, cardId: string): Promise<CardRecord | null> {
-    const existing = await this.getCardById(userId, cardId);
+    const existingRes = await query<{
+      id: string;
+      company_id: string | null;
+      company_tax_id: string | null;
+      company_name: string | null;
+      address: string | null;
+      full_name: string | null;
+    }>(
+      `SELECT id, company_id, company_tax_id, company_name, address, full_name FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [cardId, userId]
+    );
+    const existing = existingRes.rows[0];
     if (!existing) return null;
 
     const moea = await moeaGcisService.enrich({
@@ -1481,8 +1615,30 @@ export class CardService {
     }
 
     const allIds = [primaryCardId, ...cleanSecondaryIds];
-    const rowsRes = await query<RawCardRow>(
-      `SELECT * FROM cards WHERE user_id = $1::uuid AND id = ANY($2::uuid[])`,
+    // 僅讀取合併個人共用欄位所需之輕量欄位，避免把 Base64 圖片 TOAST 搬進 Node.js 記憶體
+    const rowsRes = await query<{
+      id: string;
+      english_name: string | null;
+      nickname: string | null;
+      birthday: Date | string | null;
+      birthday_year_known: boolean;
+      personal_preferences: string | null;
+      memo: string | null;
+      met_at: string | null;
+      is_starred: boolean;
+      phones: PhoneEntry[];
+      emails: string[];
+      social_links: SocialLinks;
+      raw_ocr_text: string | null;
+    }>(
+      `
+      SELECT
+        id, english_name, nickname, birthday, birthday_year_known,
+        personal_preferences, memo, met_at, is_starred,
+        phones, emails, social_links, raw_ocr_text
+      FROM cards
+      WHERE user_id = $1::uuid AND id = ANY($2::uuid[])
+      `,
       [userId, allIds]
     );
 
@@ -1496,58 +1652,38 @@ export class CardService {
     const validSecondaryIds = secondaries.map((s) => s.id);
 
     await withTransaction(async (client) => {
-      // 1. 將每張副卡本身轉為 card_identities，並繼承副卡原本底下的 card_identities
-      for (const sec of secondaries) {
-        const secTitles = Array.isArray(sec.titles) ? sec.titles : [];
-        const secPhones = Array.isArray(sec.phones) ? sec.phones : [];
-        const secEmails = Array.isArray(sec.emails) ? sec.emails : [];
-        const hasIdentityData = Boolean(
-          sec.company_name ||
-            sec.company_id ||
-            sec.front_image_url ||
-            sec.back_image_url ||
-            secTitles.length > 0 ||
-            sec.company_tax_id ||
-            sec.address ||
-            sec.website ||
-            secPhones.length > 0 ||
-            secEmails.length > 0
-        );
-
-        if (hasIdentityData) {
-          await client.query(
-            `
-            INSERT INTO card_identities (
-              card_id, company_id, company_name, company_tax_id,
-              titles, department, phones, emails, website, address,
-              front_image_url, back_image_url, industry_category,
-              candidate_companies, is_historical
-            ) VALUES (
-              $1::uuid, $2, $3, $4,
-              $5::jsonb, $6, $7::jsonb, $8::jsonb, $9, $10,
-              $11, $12, $13,
-              $14::jsonb, FALSE
-            )
-            `,
-            [
-              primaryCardId,
-              sec.company_id,
-              sec.company_name,
-              sec.company_tax_id,
-              JSON.stringify(secTitles),
-              sec.department,
-              JSON.stringify(secPhones),
-              JSON.stringify(secEmails),
-              sec.website,
-              sec.address,
-              sec.front_image_url,
-              sec.back_image_url,
-              sec.industry_category,
-              JSON.stringify(Array.isArray(sec.candidate_companies) ? sec.candidate_companies : []),
-            ]
-          );
-        }
-      }
+      // 1. 以單次 set-based INSERT...SELECT 將副卡直接於 DB 內轉入 card_identities（零圖檔搬運）
+      await client.query(
+        `
+        INSERT INTO card_identities (
+          card_id, company_id, company_name, company_tax_id,
+          titles, department, phones, emails, website, address,
+          front_image_url, back_image_url, industry_category,
+          candidate_companies, is_historical
+        )
+        SELECT
+          $1::uuid, company_id, company_name, company_tax_id,
+          titles, department, phones, emails, website, address,
+          front_image_url, back_image_url, industry_category,
+          candidate_companies, FALSE
+        FROM cards
+        WHERE user_id = $3::uuid
+          AND id = ANY($2::uuid[])
+          AND (
+            company_name IS NOT NULL
+            OR company_id IS NOT NULL
+            OR front_image_url IS NOT NULL
+            OR back_image_url IS NOT NULL
+            OR jsonb_array_length(titles) > 0
+            OR company_tax_id IS NOT NULL
+            OR address IS NOT NULL
+            OR website IS NOT NULL
+            OR jsonb_array_length(phones) > 0
+            OR jsonb_array_length(emails) > 0
+          )
+        `,
+        [primaryCardId, validSecondaryIds, userId]
+      );
 
       await client.query(
         `UPDATE card_identities SET card_id = $1::uuid WHERE card_id = ANY($2::uuid[])`,
@@ -1857,22 +1993,21 @@ export class CardService {
   }
 
   /**
-   * 刪除單一附屬身份名片
+   * 刪除單一附屬身份名片（單次原子 DELETE ... USING cards 驗權並刪除）
    */
   public async deleteIdentity(
     userId: string,
     cardId: string,
     identityId: string
   ): Promise<CardRecord | null> {
-    const owned = await query<{ id: string }>(
-      `SELECT id FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
-      [cardId, userId]
-    );
-    if (owned.rows.length === 0) return null;
-
     const delRes = await query(
-      `DELETE FROM card_identities WHERE id = $1::uuid AND card_id = $2::uuid`,
-      [identityId, cardId]
+      `
+      DELETE FROM card_identities ci
+      USING cards c
+      WHERE ci.id = $1::uuid AND ci.card_id = $2::uuid
+        AND c.id = ci.card_id AND c.user_id = $3::uuid
+      `,
+      [identityId, cardId, userId]
     );
     if ((delRes.rowCount ?? 0) === 0) return null;
     return this.getCardById(userId, cardId);
@@ -1893,22 +2028,33 @@ export class CardService {
   }
 
   /**
-   * 批次交易安全匯入（供 .vcf 舊名片搬家使用）
+   * 批次交易安全匯入（供 .vcf 舊名片搬家使用：分批 UNNEST 多列批次寫入，將 N×(1+T) 次 RTT 壓縮為每 200 筆 2 次）
    */
   public async importCardsBatch(
     userId: string,
     cardsToImport: CreateCardInput[],
     tagIds: string[] = []
   ): Promise<{ imported: number; skipped: number }> {
-    let imported = 0;
+    const validCards: CreateCardInput[] = [];
     let skipped = 0;
+    for (const item of cardsToImport) {
+      if (!item.full_name && !item.company_name && item.phones.length === 0) {
+        skipped += 1;
+      } else {
+        validCards.push(item);
+      }
+    }
+
+    if (validCards.length === 0) {
+      return { imported: 0, skipped };
+    }
+
+    const cleanTagIds = Array.from(new Set(tagIds));
+    const batches = chunkArray(validCards, 200);
+    let imported = 0;
 
     await withTransaction(async (client) => {
-      for (const item of cardsToImport) {
-        if (!item.full_name && !item.company_name && item.phones.length === 0) {
-          skipped += 1;
-          continue;
-        }
+      for (const batch of batches) {
         const inserted = await client.query<{ id: string }>(
           `
           INSERT INTO cards (
@@ -1916,42 +2062,64 @@ export class CardService {
             company_name, company_tax_id, phones, emails,
             social_links, website, address, met_at,
             raw_ocr_text, birthday, birthday_year_known, personal_preferences
-          ) VALUES (
-            $1::uuid, $2, $3, $4::jsonb, $5,
-            $6, $7, $8::jsonb, $9::jsonb,
-            $10::jsonb, $11, $12, $13,
-            $14, $15::date, $16, $17
+          )
+          SELECT
+            $1::uuid, u.full_name, u.english_name, u.titles, u.department,
+            u.company_name, u.company_tax_id, u.phones, u.emails,
+            u.social_links, u.website, u.address, u.met_at,
+            u.raw_ocr_text, u.birthday, u.birthday_year_known, u.personal_preferences
+          FROM UNNEST(
+            $2::text[], $3::text[], $4::jsonb[], $5::text[],
+            $6::text[], $7::text[], $8::jsonb[], $9::jsonb[],
+            $10::jsonb[], $11::text[], $12::text[], $13::text[],
+            $14::text[], $15::date[], $16::boolean[], $17::text[]
+          ) AS u(
+            full_name, english_name, titles, department,
+            company_name, company_tax_id, phones, emails,
+            social_links, website, address, met_at,
+            raw_ocr_text, birthday, birthday_year_known, personal_preferences
           )
           RETURNING id
           `,
           [
             userId,
-            item.full_name ?? null,
-            item.english_name ?? null,
-            JSON.stringify(item.titles ?? []),
-            item.department ?? null,
-            item.company_name ?? null,
-            item.company_tax_id ?? null,
-            JSON.stringify(item.phones ?? []),
-            JSON.stringify(item.emails ?? []),
-            JSON.stringify(item.social_links ?? { line: null, linkedin: null, wechat: null }),
-            item.website ?? null,
-            item.address ?? null,
-            item.met_at ?? null,
-            item.raw_ocr_text ?? null,
-            item.birthday ?? null,
-            item.birthday_year_known ?? true,
-            item.personal_preferences ?? null,
+            batch.map((i) => i.full_name ?? null),
+            batch.map((i) => i.english_name ?? null),
+            batch.map((i) => JSON.stringify(i.titles ?? [])),
+            batch.map((i) => i.department ?? null),
+            batch.map((i) => i.company_name ?? null),
+            batch.map((i) => i.company_tax_id ?? null),
+            batch.map((i) => JSON.stringify(i.phones ?? [])),
+            batch.map((i) => JSON.stringify(i.emails ?? [])),
+            batch.map((i) =>
+              JSON.stringify(i.social_links ?? { line: null, linkedin: null, wechat: null })
+            ),
+            batch.map((i) => i.website ?? null),
+            batch.map((i) => i.address ?? null),
+            batch.map((i) => i.met_at ?? null),
+            batch.map((i) => i.raw_ocr_text ?? null),
+            batch.map((i) => i.birthday ?? null),
+            batch.map((i) => i.birthday_year_known ?? true),
+            batch.map((i) => i.personal_preferences ?? null),
           ]
         );
-        const newId = inserted.rows[0].id;
-        for (const tagId of tagIds) {
+
+        const insertedIds = inserted.rows.map((r) => r.id);
+        imported += insertedIds.length;
+
+        if (cleanTagIds.length > 0 && insertedIds.length > 0) {
           await client.query(
-            `INSERT INTO card_tags (card_id, tag_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
-            [newId, tagId]
+            `
+            INSERT INTO card_tags (card_id, tag_id)
+            SELECT cid, t.id
+            FROM UNNEST($1::uuid[]) AS cid
+            CROSS JOIN tags t
+            WHERE t.user_id = $2::uuid AND t.id = ANY($3::uuid[])
+            ON CONFLICT DO NOTHING
+            `,
+            [insertedIds, userId, cleanTagIds]
           );
         }
-        imported += 1;
       }
     });
 
@@ -1961,35 +2129,43 @@ export class CardService {
   // --- 互動跟進紀錄 (card_notes) ---
 
   public async addNote(cardId: string, input: CreateNoteInput): Promise<CardNote> {
-    const res = await query<{
-      id: string;
-      card_id: string;
-      note_type: CardNote['note_type'];
-      content: string;
-      event_date: Date | string;
-      next_followup_date: Date | string | null;
-      created_at: Date | string;
-      updated_at: Date | string;
-    }>(
+    const res = await query<RawNoteRow>(
       `
       INSERT INTO card_notes (card_id, note_type, content, event_date, next_followup_date)
       VALUES ($1::uuid, $2, $3, COALESCE($4::date, CURRENT_DATE), $5::date)
-      RETURNING *
+      RETURNING ${NOTE_COLUMNS_SQL}
       `,
       [cardId, input.note_type, input.content, input.event_date ?? null, input.next_followup_date ?? null]
     );
+    return mapNoteRow(res.rows[0]);
+  }
 
-    const row = res.rows[0];
-    return {
-      id: row.id,
-      card_id: row.card_id,
-      note_type: row.note_type,
-      content: row.content,
-      event_date: toDateOnlyString(row.event_date) ?? new Date().toISOString().slice(0, 10),
-      next_followup_date: toDateOnlyString(row.next_followup_date),
-      created_at: toIsoString(row.created_at),
-      updated_at: toIsoString(row.updated_at),
-    };
+  /**
+   * 單輪原子 SQL：同時確認名片歸屬 userId 並新增互動紀錄（省去前置 5 表 getCardById 與 1 次 RTT）
+   */
+  public async addNoteForUser(
+    userId: string,
+    cardId: string,
+    input: CreateNoteInput
+  ): Promise<CardNote | null> {
+    const res = await query<RawNoteRow>(
+      `
+      INSERT INTO card_notes (card_id, note_type, content, event_date, next_followup_date)
+      SELECT c.id, $3, $4, COALESCE($5::date, CURRENT_DATE), $6::date
+      FROM cards c
+      WHERE c.id = $1::uuid AND c.user_id = $2::uuid
+      RETURNING ${NOTE_COLUMNS_SQL}
+      `,
+      [
+        cardId,
+        userId,
+        input.note_type,
+        input.content,
+        input.event_date ?? null,
+        input.next_followup_date ?? null,
+      ]
+    );
+    return res.rows[0] ? mapNoteRow(res.rows[0]) : null;
   }
 
   public async deleteNote(cardId: string, noteId: string): Promise<boolean> {
@@ -1998,6 +2174,36 @@ export class CardService {
       [noteId, cardId]
     );
     return (res.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * 單輪 CTE 原子刪除：一次確認名片歸屬並刪除互動紀錄
+   */
+  public async deleteNoteForUser(
+    userId: string,
+    cardId: string,
+    noteId: string
+  ): Promise<'deleted' | 'not_found_card' | 'not_found_note'> {
+    const res = await query<{ card_exists: boolean; deleted: boolean }>(
+      `
+      WITH target_card AS (
+        SELECT id FROM cards WHERE id = $1::uuid AND user_id = $2::uuid
+      ),
+      deleted_note AS (
+        DELETE FROM card_notes n
+        USING target_card tc
+        WHERE n.id = $3::uuid AND n.card_id = tc.id
+        RETURNING n.id
+      )
+      SELECT
+        EXISTS (SELECT 1 FROM target_card) AS card_exists,
+        EXISTS (SELECT 1 FROM deleted_note) AS deleted
+      `,
+      [cardId, userId, noteId]
+    );
+    const row = res.rows[0];
+    if (!row?.card_exists) return 'not_found_card';
+    return row.deleted ? 'deleted' : 'not_found_note';
   }
 
   // --- 標籤系統 (tags & card_tags，依用戶隔離) ---

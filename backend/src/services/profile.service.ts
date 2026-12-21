@@ -62,7 +62,15 @@ function mapProfileRow(row: RawProfileRow): MyProfile {
   };
 }
 
-function generateSlug(input: CreateProfileInput): string {
+const PROFILE_COLUMNS_SQL = `
+  id, slug, identity_label, theme_preset, custom_bg_color, custom_bg_image_url,
+  avatar_url, card_front_image_url, card_back_image_url,
+  full_name, english_name, title, company_name, company_tax_id,
+  phones, emails, website, address, social_links, bio,
+  is_default, is_public, sort_order, created_at, updated_at
+`;
+
+export function generateProfileSlug(input: { english_name?: string | null; identity_label?: string | null }): string {
   const base = (input.english_name || input.identity_label || 'card')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -120,7 +128,7 @@ export function profileToVCard(profile: MyProfile): string {
 export class ProfileService {
   public async listProfiles(userId: string): Promise<MyProfile[]> {
     const res = await query<RawProfileRow>(
-      `SELECT * FROM my_profiles WHERE user_id = $1::uuid ORDER BY is_default DESC, sort_order ASC, created_at ASC`,
+      `SELECT ${PROFILE_COLUMNS_SQL} FROM my_profiles WHERE user_id = $1::uuid ORDER BY is_default DESC, sort_order ASC, created_at ASC`,
       [userId]
     );
     return res.rows.map(mapProfileRow);
@@ -128,7 +136,7 @@ export class ProfileService {
 
   public async getPublicProfileBySlug(slug: string): Promise<MyProfile | null> {
     const res = await query<RawProfileRow>(
-      `SELECT * FROM my_profiles WHERE slug = $1 AND is_public = TRUE LIMIT 1`,
+      `SELECT ${PROFILE_COLUMNS_SQL} FROM my_profiles WHERE slug = $1 AND is_public = TRUE LIMIT 1`,
       [slug]
     );
     return res.rows[0] ? mapProfileRow(res.rows[0]) : null;
@@ -136,11 +144,11 @@ export class ProfileService {
 
   public async createProfile(userId: string, input: CreateProfileInput): Promise<MyProfile> {
     return withTransaction(async (client) => {
-      const existingCount = await client.query<{ cnt: string }>(
-        `SELECT COUNT(*)::text AS cnt FROM my_profiles WHERE user_id = $1::uuid`,
+      const existingCount = await client.query<{ has_any: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM my_profiles WHERE user_id = $1::uuid) AS has_any`,
         [userId]
       );
-      const shouldBeDefault = input.is_default || Number(existingCount.rows[0]?.cnt ?? 0) === 0;
+      const shouldBeDefault = input.is_default || !existingCount.rows[0]?.has_any;
 
       if (shouldBeDefault) {
         await client.query(
@@ -149,7 +157,7 @@ export class ProfileService {
         );
       }
 
-      const slug = input.slug || generateSlug(input);
+      const slug = input.slug || generateProfileSlug(input);
       const res = await client.query<RawProfileRow>(
         `
         INSERT INTO my_profiles (
@@ -165,7 +173,7 @@ export class ProfileService {
           $15::jsonb, $16::jsonb, $17, $18, $19::jsonb, $20,
           $21, $22, $23
         )
-        RETURNING *
+        RETURNING ${PROFILE_COLUMNS_SQL}
         `,
         [
           userId,
@@ -202,61 +210,68 @@ export class ProfileService {
     id: string,
     input: UpdateProfileInput
   ): Promise<MyProfile | null> {
-    return withTransaction(async (client) => {
-      if (input.is_default) {
-        await client.query(
-          `UPDATE my_profiles SET is_default = FALSE WHERE user_id = $1::uuid AND id <> $2::uuid`,
-          [userId, id]
-        );
-      }
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    const push = (col: string, val: unknown, isJsonb = false) => {
+      values.push(isJsonb && val !== null ? JSON.stringify(val) : val);
+      fields.push(`${col} = $${values.length}${isJsonb ? '::jsonb' : ''}`);
+    };
 
-      const fields: string[] = [];
-      const values: unknown[] = [];
-      const push = (col: string, val: unknown, isJsonb = false) => {
-        values.push(isJsonb && val !== null ? JSON.stringify(val) : val);
-        fields.push(`${col} = $${values.length}${isJsonb ? '::jsonb' : ''}`);
-      };
+    if (input.slug !== undefined) push('slug', input.slug);
+    if (input.identity_label !== undefined) push('identity_label', input.identity_label);
+    if (input.theme_preset !== undefined) push('theme_preset', input.theme_preset);
+    if (input.custom_bg_color !== undefined) push('custom_bg_color', input.custom_bg_color);
+    if (input.custom_bg_image_url !== undefined) {
+      push('custom_bg_image_url', input.custom_bg_image_url);
+    }
+    if (input.avatar_url !== undefined) push('avatar_url', input.avatar_url);
+    if (input.card_front_image_url !== undefined) {
+      push('card_front_image_url', input.card_front_image_url);
+    }
+    if (input.card_back_image_url !== undefined) {
+      push('card_back_image_url', input.card_back_image_url);
+    }
+    if (input.full_name !== undefined) push('full_name', input.full_name);
+    if (input.english_name !== undefined) push('english_name', input.english_name);
+    if (input.title !== undefined) push('title', input.title);
+    if (input.company_name !== undefined) push('company_name', input.company_name);
+    if (input.company_tax_id !== undefined) push('company_tax_id', input.company_tax_id);
+    if (input.phones !== undefined) push('phones', input.phones, true);
+    if (input.emails !== undefined) push('emails', input.emails, true);
+    if (input.website !== undefined) push('website', input.website);
+    if (input.address !== undefined) push('address', input.address);
+    if (input.social_links !== undefined) push('social_links', input.social_links, true);
+    if (input.bio !== undefined) push('bio', input.bio);
+    if (input.is_default !== undefined) push('is_default', input.is_default);
+    if (input.is_public !== undefined) push('is_public', input.is_public);
+    if (input.sort_order !== undefined) push('sort_order', input.sort_order);
 
-      if (input.slug !== undefined) push('slug', input.slug);
-      if (input.identity_label !== undefined) push('identity_label', input.identity_label);
-      if (input.theme_preset !== undefined) push('theme_preset', input.theme_preset);
-      if (input.custom_bg_color !== undefined) push('custom_bg_color', input.custom_bg_color);
-      if (input.custom_bg_image_url !== undefined) {
-        push('custom_bg_image_url', input.custom_bg_image_url);
-      }
-      if (input.avatar_url !== undefined) push('avatar_url', input.avatar_url);
-      if (input.card_front_image_url !== undefined) {
-        push('card_front_image_url', input.card_front_image_url);
-      }
-      if (input.card_back_image_url !== undefined) {
-        push('card_back_image_url', input.card_back_image_url);
-      }
-      if (input.full_name !== undefined) push('full_name', input.full_name);
-      if (input.english_name !== undefined) push('english_name', input.english_name);
-      if (input.title !== undefined) push('title', input.title);
-      if (input.company_name !== undefined) push('company_name', input.company_name);
-      if (input.company_tax_id !== undefined) push('company_tax_id', input.company_tax_id);
-      if (input.phones !== undefined) push('phones', input.phones, true);
-      if (input.emails !== undefined) push('emails', input.emails, true);
-      if (input.website !== undefined) push('website', input.website);
-      if (input.address !== undefined) push('address', input.address);
-      if (input.social_links !== undefined) push('social_links', input.social_links, true);
-      if (input.bio !== undefined) push('bio', input.bio);
-      if (input.is_default !== undefined) push('is_default', input.is_default);
-      if (input.is_public !== undefined) push('is_public', input.is_public);
-      if (input.sort_order !== undefined) push('sort_order', input.sort_order);
-
+    // 未切換預設名片時走單次原子查詢快速路徑（省去 BEGIN/COMMIT 2 輪 RTT）
+    if (!input.is_default) {
       if (fields.length === 0) {
-        const cur = await client.query<RawProfileRow>(
-          `SELECT * FROM my_profiles WHERE id = $1::uuid AND user_id = $2::uuid`,
+        const cur = await query<RawProfileRow>(
+          `SELECT ${PROFILE_COLUMNS_SQL} FROM my_profiles WHERE id = $1::uuid AND user_id = $2::uuid`,
           [id, userId]
         );
         return cur.rows[0] ? mapProfileRow(cur.rows[0]) : null;
       }
+      values.push(id, userId);
+      const res = await query<RawProfileRow>(
+        `UPDATE my_profiles SET ${fields.join(', ')} WHERE id = $${values.length - 1}::uuid AND user_id = $${values.length}::uuid RETURNING ${PROFILE_COLUMNS_SQL}`,
+        values
+      );
+      return res.rows[0] ? mapProfileRow(res.rows[0]) : null;
+    }
+
+    return withTransaction(async (client) => {
+      await client.query(
+        `UPDATE my_profiles SET is_default = FALSE WHERE user_id = $1::uuid AND id <> $2::uuid AND is_default = TRUE`,
+        [userId, id]
+      );
 
       values.push(id, userId);
       const res = await client.query<RawProfileRow>(
-        `UPDATE my_profiles SET ${fields.join(', ')} WHERE id = $${values.length - 1}::uuid AND user_id = $${values.length}::uuid RETURNING *`,
+        `UPDATE my_profiles SET ${fields.join(', ')} WHERE id = $${values.length - 1}::uuid AND user_id = $${values.length}::uuid RETURNING ${PROFILE_COLUMNS_SQL}`,
         values
       );
       return res.rows[0] ? mapProfileRow(res.rows[0]) : null;

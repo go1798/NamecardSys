@@ -54,7 +54,12 @@ exportRouter.get(
     ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
-    const { items } = await cardService.listCards(userId, filters);
+    const { items } = await cardService.listCards(userId, filters, {
+      includeImages: false,
+      includeNotes: false,
+      includeGifts: false,
+      includeIdentities: false,
+    });
     const content = cardsToVCardBatch(items);
     const dateStamp = new Date().toISOString().slice(0, 10);
     const suffix = filters.unsynced_only ? '-new' : '';
@@ -128,7 +133,10 @@ exportRouter.get(
     ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
-    const { items } = await cardService.listCards(userId, filters);
+    const { items } = await cardService.listCards(userId, filters, {
+      includeImages: false,
+      includeIdentities: false,
+    });
     const buffer = await generateExcelBackup(items);
     const dateStamp = new Date().toISOString().slice(0, 10);
 
@@ -165,7 +173,12 @@ exportRouter.get(
       .default('google')
       .parse(req.query.format);
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
-    const { items } = await cardService.listCards(userId, filters);
+    const { items } = await cardService.listCards(userId, filters, {
+      includeImages: false,
+      includeNotes: false,
+      includeGifts: false,
+      includeIdentities: false,
+    });
     const csv = generateCsvByFormat(formatParsed as CsvExportFormat, items);
     const dateStamp = new Date().toISOString().slice(0, 10);
 

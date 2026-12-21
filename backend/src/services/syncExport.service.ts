@@ -1,14 +1,20 @@
+import crypto from 'node:crypto';
 import { z } from 'zod';
+import { withTransaction } from '../db/pool.js';
 import type { CardRecord, MyProfile, TagRecord } from '../types/index.js';
-import { cardService } from './card.service.js';
-import { giftService } from './gift.service.js';
-import { profileService } from './profile.service.js';
+import { cardService, chunkArray } from './card.service.js';
+import { generateProfileSlug, profileService } from './profile.service.js';
 import {
   createCardSchema,
   createGiftSchema,
   createNoteSchema,
   createProfileSchema,
   createTagSchema,
+  type CreateCardInput,
+  type CreateGiftInput,
+  type CreateNoteInput,
+  type CreateProfileInput,
+  type CreateTagInput,
 } from '../schemas/validation.js';
 
 export type CsvExportFormat = 'google' | 'outlook' | 'crm';
@@ -297,60 +303,47 @@ export async function restoreFullAccountJsonBackup(
 }> {
   const backup = jsonBackupSchema.parse(rawPayload);
 
-  // 1. 還原標籤（以名稱對映新舊 ID）
-  const existingTags = await cardService.listTags(userId);
-  const tagNameToId = new Map<string, string>(existingTags.map((t) => [t.name, t.id]));
-  let importedTags = 0;
-
+  // 1. 於記憶體前置完成全部 Zod 驗證與資料清理（零 DB 鎖定時間）
+  const parsedTagsMap = new Map<string, CreateTagInput>();
   for (const rawTag of backup.tags) {
     const parsed = createTagSchema.safeParse({
       name: rawTag.name,
       color: rawTag.color || '#3B82F6',
     });
-    if (!parsed.success) continue;
-    if (!tagNameToId.has(parsed.data.name)) {
-      const created = await cardService.createTag(userId, parsed.data);
-      tagNameToId.set(created.name, created.id);
-      importedTags += 1;
+    if (parsed.success && !parsedTagsMap.has(parsed.data.name)) {
+      parsedTagsMap.set(parsed.data.name, parsed.data);
     }
   }
 
-  // 2. 還原個人數位名片
-  const existingProfiles = await profileService.listProfiles(userId);
-  const existingProfileLabels = new Set(
-    existingProfiles.map((p) => `${p.identity_label}::${p.full_name}`)
-  );
-  let importedProfiles = 0;
-
+  const parsedProfiles: Array<{ key: string; data: CreateProfileInput }> = [];
+  const seenProfileKeys = new Set<string>();
   for (const rawProfile of backup.my_profiles) {
     const key = `${String(rawProfile.identity_label || '')}::${String(rawProfile.full_name || '')}`;
-    if (existingProfileLabels.has(key)) continue;
+    if (seenProfileKeys.has(key)) continue;
     const { slug: _ignoredSlug, id: _id, created_at: _c, updated_at: _u, ...rest } = rawProfile;
     const parsed = createProfileSchema.safeParse(rest);
-    if (!parsed.success) continue;
-    try {
-      await profileService.createProfile(userId, parsed.data);
-      existingProfileLabels.add(key);
-      importedProfiles += 1;
-    } catch {
-      // 略過重複或格式異常
+    if (parsed.success) {
+      seenProfileKeys.add(key);
+      parsedProfiles.push({ key, data: parsed.data });
     }
   }
 
-  // 3. 還原名片、互動備忘與收送禮紀錄
-  let importedCards = 0;
-  let importedNotes = 0;
-  let importedGifts = 0;
+  interface PreparedCardBundle {
+    id: string;
+    card: CreateCardInput;
+    tagNames: string[];
+    notes: CreateNoteInput[];
+    gifts: CreateGiftInput[];
+  }
+
+  const preparedCards: PreparedCardBundle[] = [];
   let skippedCards = 0;
 
   for (const rawCard of backup.cards) {
     const rawTags = Array.isArray(rawCard.tags) ? (rawCard.tags as Array<{ name?: string }>) : [];
-    const mappedTagIds: string[] = [];
-    for (const rt of rawTags) {
-      if (rt?.name && tagNameToId.has(rt.name)) {
-        mappedTagIds.push(tagNameToId.get(rt.name)!);
-      }
-    }
+    const tagNames = rawTags
+      .map((rt) => (typeof rt?.name === 'string' ? rt.name.trim() : ''))
+      .filter(Boolean);
 
     const parsedCard = createCardSchema.safeParse({
       full_name: rawCard.full_name,
@@ -378,7 +371,7 @@ export async function restoreFullAccountJsonBackup(
         typeof rawCard.birthday_year_known === 'boolean' ? rawCard.birthday_year_known : true,
       personal_preferences: rawCard.personal_preferences,
       memo: rawCard.memo,
-      tag_ids: mappedTagIds,
+      tag_ids: [],
       skip_moea_lookup: true,
     });
 
@@ -387,59 +380,332 @@ export async function restoreFullAccountJsonBackup(
       continue;
     }
 
-    try {
-      const { card } = await cardService.createCard(userId, parsedCard.data);
-      importedCards += 1;
-
-      if (Array.isArray(rawCard.notes)) {
-        for (const rawNote of rawCard.notes as Array<Record<string, unknown>>) {
-          const parsedNote = createNoteSchema.safeParse({
-            note_type: rawNote.note_type || 'general',
-            content: rawNote.content,
-            event_date:
-              typeof rawNote.event_date === 'string' ? rawNote.event_date.slice(0, 10) : undefined,
-            next_followup_date:
-              typeof rawNote.next_followup_date === 'string'
-                ? rawNote.next_followup_date.slice(0, 10)
-                : null,
-          });
-          if (parsedNote.success) {
-            await cardService.addNote(card.id, parsedNote.data);
-            importedNotes += 1;
-          }
-        }
+    const notes: CreateNoteInput[] = [];
+    if (Array.isArray(rawCard.notes)) {
+      for (const rawNote of rawCard.notes as Array<Record<string, unknown>>) {
+        const parsedNote = createNoteSchema.safeParse({
+          note_type: rawNote.note_type || 'general',
+          content: rawNote.content,
+          event_date:
+            typeof rawNote.event_date === 'string' ? rawNote.event_date.slice(0, 10) : undefined,
+          next_followup_date:
+            typeof rawNote.next_followup_date === 'string'
+              ? rawNote.next_followup_date.slice(0, 10)
+              : null,
+        });
+        if (parsedNote.success) notes.push(parsedNote.data);
       }
-
-      if (Array.isArray(rawCard.gifts)) {
-        for (const rawGift of rawCard.gifts as Array<Record<string, unknown>>) {
-          const parsedGift = createGiftSchema.safeParse({
-            direction: rawGift.direction,
-            occasion: rawGift.occasion || '其他',
-            gift_name: rawGift.gift_name,
-            quantity: rawGift.quantity ?? 1,
-            estimated_value: rawGift.estimated_value ?? null,
-            gift_date:
-              typeof rawGift.gift_date === 'string' ? rawGift.gift_date.slice(0, 10) : undefined,
-            photo_url: rawGift.photo_url ?? null,
-            notes: rawGift.notes ?? null,
-          });
-          if (parsedGift.success) {
-            await giftService.addGift(card.id, parsedGift.data);
-            importedGifts += 1;
-          }
-        }
-      }
-    } catch {
-      skippedCards += 1;
     }
+
+    const gifts: CreateGiftInput[] = [];
+    if (Array.isArray(rawCard.gifts)) {
+      for (const rawGift of rawCard.gifts as Array<Record<string, unknown>>) {
+        const parsedGift = createGiftSchema.safeParse({
+          direction: rawGift.direction,
+          occasion: rawGift.occasion || '其他',
+          gift_name: rawGift.gift_name,
+          quantity: rawGift.quantity ?? 1,
+          estimated_value: rawGift.estimated_value ?? null,
+          gift_date:
+            typeof rawGift.gift_date === 'string' ? rawGift.gift_date.slice(0, 10) : undefined,
+          photo_url: rawGift.photo_url ?? null,
+          notes: rawGift.notes ?? null,
+        });
+        if (parsedGift.success) gifts.push(parsedGift.data);
+      }
+    }
+
+    preparedCards.push({
+      id: crypto.randomUUID(),
+      card: parsedCard.data,
+      tagNames,
+      notes,
+      gifts,
+    });
   }
 
-  return {
-    imported_tags: importedTags,
-    imported_profiles: importedProfiles,
-    imported_cards: importedCards,
-    imported_notes: importedNotes,
-    imported_gifts: importedGifts,
-    skipped_cards: skippedCards,
-  };
+  // 2. 單一交易內使用 UNNEST 分批多列寫入（將原本 N×M 數千次循序 RTT 壓縮為個位數查詢）
+  return withTransaction(async (client) => {
+    // 2a. 標籤批次還原
+    const existingTagsRes = await client.query<{ id: string; name: string }>(
+      `SELECT id, name FROM tags WHERE user_id = $1::uuid`,
+      [userId]
+    );
+    const tagNameToId = new Map<string, string>(existingTagsRes.rows.map((t) => [t.name, t.id]));
+    const newTags = Array.from(parsedTagsMap.values()).filter((t) => !tagNameToId.has(t.name));
+    let importedTags = 0;
+
+    if (newTags.length > 0) {
+      const insTags = await client.query<{ id: string; name: string }>(
+        `
+        INSERT INTO tags (user_id, name, color)
+        SELECT $1::uuid, u.name, u.color
+        FROM UNNEST($2::text[], $3::text[]) AS u(name, color)
+        ON CONFLICT DO NOTHING
+        RETURNING id, name
+        `,
+        [userId, newTags.map((t) => t.name), newTags.map((t) => t.color)]
+      );
+      for (const row of insTags.rows) {
+        tagNameToId.set(row.name, row.id);
+      }
+      importedTags = insTags.rows.length;
+    }
+
+    // 2b. 個人數位名片批次還原
+    const existingProfilesRes = await client.query<{
+      identity_label: string;
+      full_name: string;
+      is_default: boolean;
+    }>(
+      `SELECT identity_label, full_name, is_default FROM my_profiles WHERE user_id = $1::uuid`,
+      [userId]
+    );
+    const existingProfileLabels = new Set(
+      existingProfilesRes.rows.map((p) => `${p.identity_label}::${p.full_name}`)
+    );
+    const hasDefaultProfile = existingProfilesRes.rows.some((p) => p.is_default);
+    const newProfiles = parsedProfiles.filter((p) => !existingProfileLabels.has(p.key));
+    let importedProfiles = 0;
+
+    if (newProfiles.length > 0) {
+      let defaultAssigned = hasDefaultProfile;
+      const resolvedDefaults = newProfiles.map((p) => {
+        if (!defaultAssigned && p.data.is_default) {
+          defaultAssigned = true;
+          return true;
+        }
+        return false;
+      });
+      if (!defaultAssigned) {
+        resolvedDefaults[0] = true;
+      }
+
+      const insProfiles = await client.query<{ id: string }>(
+        `
+        INSERT INTO my_profiles (
+          user_id, slug, identity_label, theme_preset, custom_bg_color, custom_bg_image_url,
+          avatar_url, card_front_image_url, card_back_image_url,
+          full_name, english_name, title, company_name, company_tax_id,
+          phones, emails, website, address, social_links, bio,
+          is_default, is_public, sort_order
+        )
+        SELECT
+          $1::uuid, u.slug, u.identity_label, u.theme_preset, u.custom_bg_color, u.custom_bg_image_url,
+          u.avatar_url, u.card_front_image_url, u.card_back_image_url,
+          u.full_name, u.english_name, u.title, u.company_name, u.company_tax_id,
+          u.phones, u.emails, u.website, u.address, u.social_links, u.bio,
+          u.is_default, u.is_public, u.sort_order
+        FROM UNNEST(
+          $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+          $7::text[], $8::text[], $9::text[],
+          $10::text[], $11::text[], $12::text[], $13::text[], $14::text[],
+          $15::jsonb[], $16::jsonb[], $17::text[], $18::text[], $19::jsonb[], $20::text[],
+          $21::boolean[], $22::boolean[], $23::int[]
+        ) AS u(
+          slug, identity_label, theme_preset, custom_bg_color, custom_bg_image_url,
+          avatar_url, card_front_image_url, card_back_image_url,
+          full_name, english_name, title, company_name, company_tax_id,
+          phones, emails, website, address, social_links, bio,
+          is_default, is_public, sort_order
+        )
+        ON CONFLICT (slug) DO NOTHING
+        RETURNING id
+        `,
+        [
+          userId,
+          newProfiles.map((p) => generateProfileSlug(p.data)),
+          newProfiles.map((p) => p.data.identity_label),
+          newProfiles.map((p) => p.data.theme_preset),
+          newProfiles.map((p) => p.data.custom_bg_color ?? null),
+          newProfiles.map((p) => p.data.custom_bg_image_url ?? null),
+          newProfiles.map((p) => p.data.avatar_url ?? null),
+          newProfiles.map((p) => p.data.card_front_image_url ?? null),
+          newProfiles.map((p) => p.data.card_back_image_url ?? null),
+          newProfiles.map((p) => p.data.full_name),
+          newProfiles.map((p) => p.data.english_name ?? null),
+          newProfiles.map((p) => p.data.title ?? null),
+          newProfiles.map((p) => p.data.company_name ?? null),
+          newProfiles.map((p) => p.data.company_tax_id ?? null),
+          newProfiles.map((p) => JSON.stringify(p.data.phones ?? [])),
+          newProfiles.map((p) => JSON.stringify(p.data.emails ?? [])),
+          newProfiles.map((p) => p.data.website ?? null),
+          newProfiles.map((p) => p.data.address ?? null),
+          newProfiles.map((p) =>
+            JSON.stringify(p.data.social_links ?? { line: null, linkedin: null, wechat: null })
+          ),
+          newProfiles.map((p) => p.data.bio ?? null),
+          resolvedDefaults,
+          newProfiles.map((p) => p.data.is_public ?? true),
+          newProfiles.map((p) => p.data.sort_order ?? 0),
+        ]
+      );
+      importedProfiles = insProfiles.rows.length;
+    }
+
+    // 2c. 名片主檔分批寫入（每批 200 筆，使用預生成 UUID 精確對映標籤／互動／禮品）
+    let importedCards = 0;
+    const allCardTags: Array<{ cardId: string; tagId: string }> = [];
+    const allNotes: Array<{ cardId: string; note: CreateNoteInput }> = [];
+    const allGifts: Array<{ cardId: string; gift: CreateGiftInput }> = [];
+
+    for (const batch of chunkArray(preparedCards, 200)) {
+      await client.query(
+        `
+        INSERT INTO cards (
+          id, user_id, full_name, english_name, nickname,
+          titles, department, company_name, company_tax_id,
+          phones, emails, social_links, website, address,
+          front_image_url, back_image_url, met_at, industry_category,
+          raw_ocr_text, ai_confidence, is_starred, needs_review,
+          birthday, birthday_year_known, personal_preferences, memo
+        )
+        SELECT
+          u.id, $1::uuid, u.full_name, u.english_name, u.nickname,
+          u.titles, u.department, u.company_name, u.company_tax_id,
+          u.phones, u.emails, u.social_links, u.website, u.address,
+          u.front_image_url, u.back_image_url, u.met_at, u.industry_category,
+          u.raw_ocr_text, u.ai_confidence, u.is_starred, u.needs_review,
+          u.birthday, u.birthday_year_known, u.personal_preferences, u.memo
+        FROM UNNEST(
+          $2::uuid[], $3::text[], $4::text[], $5::text[],
+          $6::jsonb[], $7::text[], $8::text[], $9::text[],
+          $10::jsonb[], $11::jsonb[], $12::jsonb[], $13::text[], $14::text[],
+          $15::text[], $16::text[], $17::text[], $18::text[],
+          $19::text[], $20::numeric[], $21::boolean[], $22::boolean[],
+          $23::date[], $24::boolean[], $25::text[], $26::text[]
+        ) AS u(
+          id, full_name, english_name, nickname,
+          titles, department, company_name, company_tax_id,
+          phones, emails, social_links, website, address,
+          front_image_url, back_image_url, met_at, industry_category,
+          raw_ocr_text, ai_confidence, is_starred, needs_review,
+          birthday, birthday_year_known, personal_preferences, memo
+        )
+        `,
+        [
+          userId,
+          batch.map((b) => b.id),
+          batch.map((b) => b.card.full_name ?? null),
+          batch.map((b) => b.card.english_name ?? null),
+          batch.map((b) => b.card.nickname ?? null),
+          batch.map((b) => JSON.stringify(b.card.titles ?? [])),
+          batch.map((b) => b.card.department ?? null),
+          batch.map((b) => b.card.company_name ?? null),
+          batch.map((b) => b.card.company_tax_id ?? null),
+          batch.map((b) => JSON.stringify(b.card.phones ?? [])),
+          batch.map((b) => JSON.stringify(b.card.emails ?? [])),
+          batch.map((b) =>
+            JSON.stringify(b.card.social_links ?? { line: null, linkedin: null, wechat: null })
+          ),
+          batch.map((b) => b.card.website ?? null),
+          batch.map((b) => b.card.address ?? null),
+          batch.map((b) => b.card.front_image_url ?? null),
+          batch.map((b) => b.card.back_image_url ?? null),
+          batch.map((b) => b.card.met_at ?? null),
+          batch.map((b) => b.card.industry_category ?? null),
+          batch.map((b) => b.card.raw_ocr_text ?? null),
+          batch.map((b) => b.card.ai_confidence ?? null),
+          batch.map((b) => Boolean(b.card.is_starred)),
+          batch.map((b) =>
+            Boolean(
+              b.card.needs_review ||
+                (b.card.ai_confidence !== null && b.card.ai_confidence < 0.75)
+            )
+          ),
+          batch.map((b) => b.card.birthday ?? null),
+          batch.map((b) => b.card.birthday_year_known ?? true),
+          batch.map((b) => b.card.personal_preferences ?? null),
+          batch.map((b) => b.card.memo ?? null),
+        ]
+      );
+      importedCards += batch.length;
+
+      for (const b of batch) {
+        for (const tName of b.tagNames) {
+          const tagId = tagNameToId.get(tName);
+          if (tagId) allCardTags.push({ cardId: b.id, tagId });
+        }
+        for (const note of b.notes) allNotes.push({ cardId: b.id, note });
+        for (const gift of b.gifts) allGifts.push({ cardId: b.id, gift });
+      }
+    }
+
+    // 2d. 標籤關聯、互動紀錄、收送禮紀錄分批 UNNEST 寫入
+    for (const batch of chunkArray(allCardTags, 500)) {
+      await client.query(
+        `
+        INSERT INTO card_tags (card_id, tag_id)
+        SELECT u.card_id, u.tag_id
+        FROM UNNEST($1::uuid[], $2::uuid[]) AS u(card_id, tag_id)
+        ON CONFLICT DO NOTHING
+        `,
+        [batch.map((x) => x.cardId), batch.map((x) => x.tagId)]
+      );
+    }
+
+    let importedNotes = 0;
+    for (const batch of chunkArray(allNotes, 500)) {
+      await client.query(
+        `
+        INSERT INTO card_notes (card_id, note_type, content, event_date, next_followup_date)
+        SELECT u.card_id, u.note_type, u.content, COALESCE(u.event_date, CURRENT_DATE), u.next_followup_date
+        FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::date[], $5::date[]) AS u(
+          card_id, note_type, content, event_date, next_followup_date
+        )
+        `,
+        [
+          batch.map((x) => x.cardId),
+          batch.map((x) => x.note.note_type),
+          batch.map((x) => x.note.content),
+          batch.map((x) => x.note.event_date ?? null),
+          batch.map((x) => x.note.next_followup_date ?? null),
+        ]
+      );
+      importedNotes += batch.length;
+    }
+
+    let importedGifts = 0;
+    for (const batch of chunkArray(allGifts, 500)) {
+      await client.query(
+        `
+        INSERT INTO card_gifts (
+          card_id, direction, occasion, gift_name,
+          quantity, estimated_value, gift_date, photo_url, notes
+        )
+        SELECT
+          u.card_id, u.direction, u.occasion, u.gift_name,
+          u.quantity, u.estimated_value, COALESCE(u.gift_date, CURRENT_DATE), u.photo_url, u.notes
+        FROM UNNEST(
+          $1::uuid[], $2::text[], $3::text[], $4::text[],
+          $5::int[], $6::int[], $7::date[], $8::text[], $9::text[]
+        ) AS u(
+          card_id, direction, occasion, gift_name,
+          quantity, estimated_value, gift_date, photo_url, notes
+        )
+        `,
+        [
+          batch.map((x) => x.cardId),
+          batch.map((x) => x.gift.direction),
+          batch.map((x) => x.gift.occasion),
+          batch.map((x) => x.gift.gift_name),
+          batch.map((x) => x.gift.quantity ?? 1),
+          batch.map((x) => x.gift.estimated_value ?? null),
+          batch.map((x) => x.gift.gift_date ?? null),
+          batch.map((x) => x.gift.photo_url ?? null),
+          batch.map((x) => x.gift.notes ?? null),
+        ]
+      );
+      importedGifts += batch.length;
+    }
+
+    return {
+      imported_tags: importedTags,
+      imported_profiles: importedProfiles,
+      imported_cards: importedCards,
+      imported_notes: importedNotes,
+      imported_gifts: importedGifts,
+      skipped_cards: skippedCards,
+    };
+  });
 }
