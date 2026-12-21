@@ -54,7 +54,11 @@ export function WealthNetworkView({
     birthdayWindow.upcoming.length +
     birthdayWindow.past.length;
 
-  // 2. 禮尚往來（篩選＋快速新增）
+  // 2. 禮尚往來（即時查詢＋篩選＋快速新增／編輯；手機預設收合、電腦預設展開）
+  const [giftPanelExpanded, setGiftPanelExpanded] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  const [giftQuery, setGiftQuery] = useState('');
   const [giftYear, setGiftYear] = useState<string>(String(new Date().getFullYear()));
   const [giftOccasion, setGiftOccasion] = useState<string>('全部');
   const [giftDir, setGiftDir] = useState<'all' | GiftDirection>('all');
@@ -71,8 +75,6 @@ export function WealthNetworkView({
   const [savingGift, setSavingGift] = useState(false);
   // 預設金額隱藏（每次開啟皆安全隱藏，點按後才顯示）
   const [hideGiftAmounts, setHideGiftAmounts] = useState<boolean>(true);
-  // 預設僅顯示最近 2 筆禮尚往來紀錄
-  const [showAllGifts, setShowAllGifts] = useState(false);
   // 自訂場合管理
   const [managingOccasions, setManagingOccasions] = useState(false);
   const [newOccasionDraft, setNewOccasionDraft] = useState('');
@@ -107,13 +109,28 @@ export function WealthNetworkView({
   }, [allGifts]);
 
   const filteredGifts = useMemo(() => {
+    const kw = giftQuery.trim().toLowerCase();
     return allGifts.filter((g) => {
       if (giftYear !== '全部' && !g.gift_date.startsWith(giftYear)) return false;
       if (giftOccasion !== '全部' && g.occasion !== giftOccasion) return false;
       if (giftDir !== 'all' && g.direction !== giftDir) return false;
+      if (kw) {
+        const haystack = [
+          g.card_full_name,
+          g.card_company_name,
+          g.gift_name,
+          g.occasion,
+          g.notes,
+          g.gift_date,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(kw)) return false;
+      }
       return true;
     });
-  }, [allGifts, giftYear, giftOccasion, giftDir]);
+  }, [allGifts, giftYear, giftOccasion, giftDir, giftQuery]);
 
   const giftStats = useMemo(() => {
     let sentCount = 0;
@@ -147,8 +164,6 @@ export function WealthNetworkView({
     return occasions;
   }, [occasions, newOccasion]);
 
-  const visibleFilteredGifts = showAllGifts ? filteredGifts : filteredGifts.slice(0, 2);
-
   const resetGiftForm = () => {
     setEditingGift(null);
     setNewDir('sent');
@@ -161,6 +176,7 @@ export function WealthNetworkView({
   };
 
   const startEditGift = (g: CardGift) => {
+    setGiftPanelExpanded(true);
     setEditingGift({ cardId: g.card_id, giftId: g.id });
     setGiftCardId(g.card_id);
     setNewDir(g.direction);
@@ -360,80 +376,262 @@ export function WealthNetworkView({
         )}
       </section>
 
-      {/* 2. 禮尚往來（收送禮往來總覽＋快速新增） */}
+      {/* 2. 商工登記快查（移至禮尚往來上方，方便即時查驗公司與商號） */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#18181b]">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="mb-3 flex items-center gap-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/15 text-teal-500">
+            <Building2 className="h-4 w-4" />
+          </div>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">商工登記快查</h2>
+        </div>
+
+        <form onSubmit={handleQuickMoeaLookup} className="flex gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
+            <input
+              type="text"
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+              placeholder="輸入 8 碼統一編號或公司／行號名稱..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white dark:placeholder:text-zinc-500"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={searching || !queryText.trim()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
+          >
+            {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : '查詢'}
+          </button>
+        </form>
+
+        {lookupError && (
+          <p className="mt-2.5 text-xs text-amber-600 dark:text-amber-400">{lookupError}</p>
+        )}
+
+        {lookupResult && (
+          <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs dark:border-white/10 dark:bg-[#111114]">
+            {lookupResult.selected ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-slate-900 dark:text-white">
+                    {lookupResult.selected.official_name}
+                  </span>
+                  {lookupResult.selected.tax_id && (
+                    <span className="rounded bg-indigo-500/15 px-2 py-0.5 font-mono font-semibold text-indigo-600 dark:text-indigo-300">
+                      統編 {lookupResult.selected.tax_id}
+                    </span>
+                  )}
+                </div>
+                <p className="text-slate-600 dark:text-zinc-300">
+                  代表人：{lookupResult.selected.representative || '未揭露'} · 狀態：
+                  {lookupResult.selected.registration_status || '未知'}
+                </p>
+                <p className="text-slate-600 dark:text-zinc-300">
+                  資本額：
+                  {formatCapitalInWan(
+                    lookupResult.selected.paid_in_capital ??
+                      lookupResult.selected.authorized_capital
+                  )}{' '}
+                  · 設立日：{lookupResult.selected.established_date || '未知'}
+                  {computeCompanyAge(lookupResult.selected.established_date)
+                    ? `（${computeCompanyAge(lookupResult.selected.established_date)}）`
+                    : ''}
+                </p>
+
+                {lookupResult.selected.business_items.length > 0 && (
+                  <div className="pt-1">
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="font-semibold text-slate-600 dark:text-zinc-400">營業項目</span>
+                      {lookupResult.selected.business_items.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setItemsExpanded((v) => !v)}
+                          className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-indigo-500 cursor-pointer"
+                        >
+                          {itemsExpanded ? (
+                            <>
+                              收合 <ChevronUp className="h-3 w-3" />
+                            </>
+                          ) : (
+                            <>
+                              展開全部 ({lookupResult.selected.business_items.length}){' '}
+                              <ChevronDown className="h-3 w-3" />
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      className={
+                        itemsExpanded
+                          ? 'flex flex-wrap gap-1.5'
+                          : 'flex items-center gap-1.5 overflow-hidden'
+                      }
+                    >
+                      {(itemsExpanded
+                        ? lookupResult.selected.business_items
+                        : lookupResult.selected.business_items.slice(0, 2)
+                      ).map((item, idx) => (
+                        <span
+                          key={idx}
+                          className={`rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 ${
+                            itemsExpanded ? '' : 'truncate max-w-[48%]'
+                          }`}
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-slate-500 dark:text-zinc-400">查無符合條件的台灣商工登記資料。</p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 3. 禮尚往來（手機預設下拉收合／電腦預設展開＋即時搜尋＋滑動捲動列表） */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#18181b]">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setGiftPanelExpanded((v) => !v)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setGiftPanelExpanded((v) => !v);
+            }
+          }}
+          className={`flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
+            giftPanelExpanded ? 'mb-3 pb-3 border-b border-slate-100 dark:border-white/10' : ''
+          }`}
+        >
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
               <Gift className="h-4 w-4" />
             </div>
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">禮尚往來</h2>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">禮尚往來</h2>
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                {giftPanelExpanded ? '輸入關鍵字查詢或滑動瀏覽紀錄' : '點擊展開查詢與管理收送禮紀錄'}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <select
-              value={giftYear}
-              onChange={(e) => setGiftYear(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-            >
-              {availableYears.map((y) => (
-                <option key={y} value={y}>
-                  {y === '全部' ? '所有年份' : `${y} 年`}
-                </option>
-              ))}
-            </select>
-            <select
-              value={giftOccasion}
-              onChange={(e) => setGiftOccasion(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-            >
-              {filterOccasionOptions.map((o) => (
-                <option key={o} value={o}>
-                  {o === '全部' ? '全部場合' : o}
-                </option>
-              ))}
-            </select>
-            <select
-              value={giftDir}
-              onChange={(e) => setGiftDir(e.target.value as 'all' | GiftDirection)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-            >
-              <option value="all">送出＋收到</option>
-              <option value="sent">僅送出</option>
-              <option value="received">僅收到</option>
-            </select>
+          <div className="flex items-center gap-1.5 text-xs">
+            {giftPanelExpanded && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleHideGiftAmounts();
+                }}
+                title={hideGiftAmounts ? '顯示禮品金額' : '隱藏禮品金額'}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 cursor-pointer"
+              >
+                {hideGiftAmounts ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+                {hideGiftAmounts ? '顯示金額' : '隱藏金額'}
+              </button>
+            )}
             <button
               type="button"
-              onClick={toggleHideGiftAmounts}
-              title={hideGiftAmounts ? '顯示禮品金額' : '隱藏禮品金額'}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 cursor-pointer"
-            >
-              {hideGiftAmounts ? (
-                <EyeOff className="h-3.5 w-3.5" />
-              ) : (
-                <Eye className="h-3.5 w-3.5" />
-              )}
-              {hideGiftAmounts ? '顯示金額' : '隱藏金額'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (showQuickGift) {
+              onClick={(e) => {
+                e.stopPropagation();
+                if (giftPanelExpanded && showQuickGift) {
                   resetGiftForm();
                   setShowQuickGift(false);
                 } else {
                   resetGiftForm();
                   if (!giftCardId && cards[0]) setGiftCardId(cards[0].id);
+                  setGiftPanelExpanded(true);
                   setShowQuickGift(true);
                 }
               }}
               className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
             >
-              {showQuickGift ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-              {showQuickGift ? '收合' : '記一筆'}
+              {giftPanelExpanded && showQuickGift ? (
+                <X className="h-3.5 w-3.5" />
+              ) : (
+                <Plus className="h-3.5 w-3.5" />
+              )}
+              {giftPanelExpanded && showQuickGift ? '收合' : '記一筆'}
             </button>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-zinc-300">
+              {giftPanelExpanded ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </span>
           </div>
         </div>
+
+        {giftPanelExpanded && (
+          <>
+            {/* 禮尚往來即時查詢＋多維度篩選列 */}
+            <div className="mb-3 space-y-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
+                <input
+                  type="text"
+                  value={giftQuery}
+                  onChange={(e) => setGiftQuery(e.target.value)}
+                  placeholder="搜尋對象姓名、公司、禮品名稱、場合或備註..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white dark:placeholder:text-zinc-500"
+                />
+                {giftQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setGiftQuery('')}
+                    aria-label="清除搜尋"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <select
+                  value={giftYear}
+                  onChange={(e) => setGiftYear(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+                >
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>
+                      {y === '全部' ? '所有年份' : `${y} 年`}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={giftOccasion}
+                  onChange={(e) => setGiftOccasion(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+                >
+                  {filterOccasionOptions.map((o) => (
+                    <option key={o} value={o}>
+                      {o === '全部' ? '全部場合' : o}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={giftDir}
+                  onChange={(e) => setGiftDir(e.target.value as 'all' | GiftDirection)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+                >
+                  <option value="all">送出＋收到</option>
+                  <option value="sent">僅送出</option>
+                  <option value="received">僅收到</option>
+                </select>
+              </div>
+            </div>
 
         {/* 快速新增／編輯收送禮 */}
         {showQuickGift && (
@@ -645,17 +843,13 @@ export function WealthNetworkView({
 
         <div className="mb-3 grid grid-cols-2 gap-2.5 text-xs">
           <div className="rounded-xl bg-rose-500/10 px-3 py-2">
-            <span className="font-semibold text-rose-600 dark:text-rose-300">
-              送出 {giftStats.sentCount} 筆
-            </span>
+            <span className="font-semibold text-rose-600 dark:text-rose-300">送出合計</span>
             <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
               {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.sentSum.toLocaleString()}`}
             </p>
           </div>
           <div className="rounded-xl bg-indigo-500/10 px-3 py-2">
-            <span className="font-semibold text-indigo-600 dark:text-indigo-300">
-              收到 {giftStats.recCount} 筆
-            </span>
+            <span className="font-semibold text-indigo-600 dark:text-indigo-300">收到合計</span>
             <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
               {hideGiftAmounts ? 'NT$ ••••' : `NT$ ${giftStats.recSum.toLocaleString()}`}
             </p>
@@ -664,213 +858,76 @@ export function WealthNetworkView({
 
         {filteredGifts.length === 0 ? (
           <p className="py-4 text-center text-xs text-slate-400 dark:text-zinc-500">
-            此篩選條件下尚無禮尚往來紀錄。
+            此查詢條件下尚無禮尚往來紀錄。
           </p>
         ) : (
-          <>
-            <div className="divide-y divide-slate-100 dark:divide-white/5">
-              {visibleFilteredGifts.map((g) => (
-                <div
-                  key={g.id}
-                  className="flex items-center justify-between gap-2 py-2.5"
+          <div className="max-h-80 md:max-h-[460px] divide-y divide-slate-100 overflow-y-auto overscroll-contain pr-1 dark:divide-white/5">
+            {filteredGifts.map((g) => (
+              <div
+                key={g.id}
+                className="flex items-center justify-between gap-2 py-2.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectCard(g.card_id, false)}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left hover:opacity-80 cursor-pointer"
                 >
+                  {g.photo_url && (
+                    <img
+                      src={g.photo_url}
+                      alt=""
+                      className="h-10 w-10 shrink-0 rounded-lg object-cover border border-black/10 dark:border-white/10"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                          g.direction === 'sent'
+                            ? 'bg-rose-500/15 text-rose-500'
+                            : 'bg-indigo-500/15 text-indigo-500'
+                        }`}
+                      >
+                        {g.direction === 'sent' ? '送出' : '收到'}
+                      </span>
+                      <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                        {g.card_full_name}
+                      </span>
+                      <span className="shrink-0 text-[11px] text-slate-400 dark:text-zinc-500">
+                        · {g.occasion}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-zinc-300">
+                      {g.gift_name}
+                    </p>
+                  </div>
+                </button>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <div className="text-right">
+                    {g.estimated_value !== null && (
+                      <p className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
+                        {hideGiftAmounts ? 'NT$ ••••' : `$${g.estimated_value.toLocaleString()}`}
+                      </p>
+                    )}
+                    <p className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">
+                      {g.gift_date}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => onSelectCard(g.card_id, false)}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left hover:opacity-80 cursor-pointer"
+                    onClick={() => startEditGift(g)}
+                    title="修改此筆禮品紀錄"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-500/15 hover:text-indigo-500 cursor-pointer"
                   >
-                    {g.photo_url && (
-                      <img
-                        src={g.photo_url}
-                        alt=""
-                        className="h-10 w-10 shrink-0 rounded-lg object-cover border border-black/10 dark:border-white/10"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                            g.direction === 'sent'
-                              ? 'bg-rose-500/15 text-rose-500'
-                              : 'bg-indigo-500/15 text-indigo-500'
-                          }`}
-                        >
-                          {g.direction === 'sent' ? '送出' : '收到'}
-                        </span>
-                        <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                          {g.card_full_name}
-                        </span>
-                        <span className="shrink-0 text-[11px] text-slate-400 dark:text-zinc-500">
-                          · {g.occasion}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-zinc-300">
-                        {g.gift_name}
-                      </p>
-                    </div>
+                    <Pencil className="h-3.5 w-3.5" />
                   </button>
-
-                  <div className="flex shrink-0 items-center gap-2">
-                    <div className="text-right">
-                      {g.estimated_value !== null && (
-                        <p className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
-                          {hideGiftAmounts ? 'NT$ ••••' : `$${g.estimated_value.toLocaleString()}`}
-                        </p>
-                      )}
-                      <p className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">
-                        {g.gift_date}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => startEditGift(g)}
-                      title="修改此筆禮品紀錄"
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-500/15 hover:text-indigo-500 cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
                 </div>
-              ))}
-            </div>
-
-            {filteredGifts.length > 2 && (
-              <button
-                type="button"
-                onClick={() => setShowAllGifts((v) => !v)}
-                className="mt-2 flex w-full items-center justify-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/70 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-300 dark:hover:bg-white/10 cursor-pointer"
-              >
-                {showAllGifts ? (
-                  <>
-                    收合至最近 2 筆
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  </>
-                ) : (
-                  <>
-                    展開全部紀錄（共 {filteredGifts.length} 筆）
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </>
-                )}
-              </button>
-            )}
-          </>
-        )}
-      </section>
-
-      {/* 3. 商工登記快查 */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#18181b]">
-        <div className="mb-3 flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/15 text-teal-500">
-            <Building2 className="h-4 w-4" />
-          </div>
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">商工登記快查</h2>
-        </div>
-
-        <form onSubmit={handleQuickMoeaLookup} className="flex gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-            <input
-              type="text"
-              value={queryText}
-              onChange={(e) => setQueryText(e.target.value)}
-              placeholder="輸入 8 碼統一編號或公司／行號名稱..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#111114] dark:text-white dark:placeholder:text-zinc-500"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={searching || !queryText.trim()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
-          >
-            {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : '查詢'}
-          </button>
-        </form>
-
-        {lookupError && (
-          <p className="mt-2.5 text-xs text-amber-600 dark:text-amber-400">{lookupError}</p>
-        )}
-
-        {lookupResult && (
-          <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs dark:border-white/10 dark:bg-[#111114]">
-            {lookupResult.selected ? (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-slate-900 dark:text-white">
-                    {lookupResult.selected.official_name}
-                  </span>
-                  {lookupResult.selected.tax_id && (
-                    <span className="rounded bg-indigo-500/15 px-2 py-0.5 font-mono font-semibold text-indigo-600 dark:text-indigo-300">
-                      統編 {lookupResult.selected.tax_id}
-                    </span>
-                  )}
-                </div>
-                <p className="text-slate-600 dark:text-zinc-300">
-                  代表人：{lookupResult.selected.representative || '未揭露'} · 狀態：
-                  {lookupResult.selected.registration_status || '未知'}
-                </p>
-                <p className="text-slate-600 dark:text-zinc-300">
-                  資本額：
-                  {formatCapitalInWan(
-                    lookupResult.selected.paid_in_capital ??
-                      lookupResult.selected.authorized_capital
-                  )}{' '}
-                  · 設立日：{lookupResult.selected.established_date || '未知'}
-                  {computeCompanyAge(lookupResult.selected.established_date)
-                    ? `（${computeCompanyAge(lookupResult.selected.established_date)}）`
-                    : ''}
-                </p>
-
-                {lookupResult.selected.business_items.length > 0 && (
-                  <div className="pt-1">
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="font-semibold text-slate-600 dark:text-zinc-400">營業項目</span>
-                      {lookupResult.selected.business_items.length > 2 && (
-                        <button
-                          type="button"
-                          onClick={() => setItemsExpanded((v) => !v)}
-                          className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-indigo-500 cursor-pointer"
-                        >
-                          {itemsExpanded ? (
-                            <>
-                              收合 <ChevronUp className="h-3 w-3" />
-                            </>
-                          ) : (
-                            <>
-                              展開全部 ({lookupResult.selected.business_items.length}){' '}
-                              <ChevronDown className="h-3 w-3" />
-                            </>
-                          )}
-                        </button>
-                      )}
-                    </div>
-                    <div
-                      className={
-                        itemsExpanded
-                          ? 'flex flex-wrap gap-1.5'
-                          : 'flex items-center gap-1.5 overflow-hidden'
-                      }
-                    >
-                      {(itemsExpanded
-                        ? lookupResult.selected.business_items
-                        : lookupResult.selected.business_items.slice(0, 2)
-                      ).map((item, idx) => (
-                        <span
-                          key={idx}
-                          className={`rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 ${
-                            itemsExpanded ? '' : 'truncate max-w-[48%]'
-                          }`}
-                        >
-                          {item}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
-            ) : (
-              <p className="text-slate-500 dark:text-zinc-400">查無符合條件的台灣商工登記資料。</p>
-            )}
+            ))}
           </div>
+        )}
+          </>
         )}
       </section>
     </div>

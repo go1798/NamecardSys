@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -92,6 +92,13 @@ export function CardDetail({
   const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rotatingImage, setRotatingImage] = useState(false);
+  const [heroSwipeOffset, setHeroSwipeOffset] = useState(0);
+  const heroTouchRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
+  const justSwipedRef = useRef(false);
 
   const [editDraft, setEditDraft] = useState({
     full_name: card.full_name ?? '',
@@ -239,6 +246,36 @@ export function CardDetail({
     }
   };
 
+  const handleHeroTouchStart = (e: React.TouchEvent) => {
+    if (!card.front_image_url || !card.back_image_url) return;
+    const t = e.touches[0];
+    heroTouchRef.current = { x: t.clientX, y: t.clientY, active: true };
+    setHeroSwipeOffset(0);
+  };
+
+  const handleHeroTouchMove = (e: React.TouchEvent) => {
+    if (!heroTouchRef.current.active || !card.back_image_url) return;
+    const t = e.touches[0];
+    const dx = t.clientX - heroTouchRef.current.x;
+    const dy = t.clientY - heroTouchRef.current.y;
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+      setHeroSwipeOffset(Math.max(-90, Math.min(90, dx * 0.65)));
+    }
+  };
+
+  const handleHeroTouchEnd = () => {
+    if (!heroTouchRef.current.active) return;
+    heroTouchRef.current.active = false;
+    if (Math.abs(heroSwipeOffset) >= 28 && card.back_image_url) {
+      justSwipedRef.current = true;
+      setPreviewSide((s) => (s === 'front' ? 'back' : 'front'));
+      window.setTimeout(() => {
+        justSwipedRef.current = false;
+      }, 200);
+    }
+    setHeroSwipeOffset(0);
+  };
+
   const handleRotateSavedImage90 = async () => {
     if (!activeImageUrl || rotatingImage) return;
     setRotatingImage(true);
@@ -269,20 +306,46 @@ export function CardDetail({
   return (
     <main className="h-full overflow-y-auto bg-[#f5f5f7] px-4 pt-4 pb-28 sm:px-6 sm:pt-6 dark:bg-[#0b0b0d]">
       <div className="mx-auto max-w-3xl space-y-4">
-        {/* 高清名片正反面預覽 Hero（點擊放大燈箱） */}
+        {/* 高清名片正反面預覽 Hero（支援左右手勢滑動切換正反面＋點擊放大燈箱） */}
         {activeImageUrl && (
-          <div className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-zinc-950 shadow-sm dark:border-white/10">
+          <div
+            onTouchStart={handleHeroTouchStart}
+            onTouchMove={handleHeroTouchMove}
+            onTouchEnd={handleHeroTouchEnd}
+            className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-zinc-950 shadow-sm touch-pan-y dark:border-white/10"
+          >
             <button
               type="button"
-              onClick={() => setLightboxOpen(true)}
+              onClick={() => {
+                if (justSwipedRef.current) return;
+                setLightboxOpen(true);
+              }}
               className="group relative block w-full aspect-[5/3] max-h-[280px] cursor-zoom-in"
             >
               <img
                 src={activeImageUrl}
                 alt={card.full_name || '名片原圖'}
-                className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.01]"
+                style={{
+                  transform: heroSwipeOffset ? `translateX(${heroSwipeOffset}px)` : undefined,
+                  transition: heroSwipeOffset ? 'none' : 'transform 200ms ease-out',
+                }}
+                className="h-full w-full object-contain group-hover:scale-[1.01]"
               />
             </button>
+            {card.front_image_url && card.back_image_url && (
+              <div className="pointer-events-none absolute left-1/2 bottom-3 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 backdrop-blur">
+                <span
+                  className={`h-1.5 rounded-full transition-all ${
+                    previewSide === 'front' ? 'w-4 bg-white' : 'w-1.5 bg-white/45'
+                  }`}
+                />
+                <span
+                  className={`h-1.5 rounded-full transition-all ${
+                    previewSide === 'back' ? 'w-4 bg-white' : 'w-1.5 bg-white/45'
+                  }`}
+                />
+              </div>
+            )}
             <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
               <button
                 type="button"
