@@ -2,7 +2,9 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   callGeminiWithRetry,
+  COOLDOWN_TIMEOUT_MS,
   DEFAULT_GEMINI_FALLBACK_MODELS,
+  getGeminiModelCooldownRemainingMs,
   isTransientGeminiError,
   resetGeminiModelCooldowns,
   toFriendlyGeminiError,
@@ -10,6 +12,8 @@ import {
 import {
   buildFastVisionThinkingConfig,
   normalizeExtractedCard,
+  resolveNamecardTimeoutMs,
+  resolveVisionMaxOutputTokens,
 } from '../services/geminiVision.service.js';
 import { HttpError } from '../middleware/errorHandler.js';
 
@@ -213,7 +217,7 @@ describe('geminiRetry', () => {
     assert.equal(calls, 1);
   });
 
-  it('單次呼叫逾時（attemptTimeoutMs）會立即標記冷卻並切換至下一個快速備援模型', async () => {
+  it('單次呼叫逾時（attemptTimeoutMs）會套用 60 秒短冷卻並切換至下一個快速備援模型', async () => {
     const calledModels: string[] = [];
     const result = await callGeminiWithRetry(
       async (model) => {
@@ -236,18 +240,61 @@ describe('geminiRetry', () => {
 
     assert.equal(result, 'fast:fast-model');
     assert.deepEqual(calledModels, ['slow-model', 'fast-model']);
+    const remaining = getGeminiModelCooldownRemainingMs('slow-model');
+    assert.ok(remaining > 0 && remaining <= COOLDOWN_TIMEOUT_MS);
   });
 
-  it('buildFastVisionThinkingConfig 僅對 Gemini 2.5 Flash 系列關閉思考，並於略過 raw_ocr_text 時自動組裝搜尋索引', () => {
+  it('多模型皆失敗時會回報完整備援鏈精簡診斷碼，且 408 回傳專屬逾時提示（504）', async () => {
+    await assert.rejects(
+      () =>
+        callGeminiWithRetry(
+          async (model) => {
+            if (model === 'gemini-2.5-flash-lite') {
+              throw new Error('429 RESOURCE_EXHAUSTED');
+            }
+            if (model === 'gemini-2.5-flash') {
+              throw new Error('503 UNAVAILABLE high demand');
+            }
+            await new Promise((r) => setTimeout(r, 100));
+            return 'late';
+          },
+          {
+            primaryModel: 'gemini-2.5-flash-lite',
+            fallbackModels: ['gemini-2.5-flash', 'gemini-3-flash-preview'],
+            includeDefaultFallbacks: false,
+            maxAttemptsPerModel: 1,
+            attemptTimeoutMs: 25,
+            contextLabel: '名片 AI 辨識',
+            sleep: noopSleep,
+          }
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.statusCode, 504);
+        assert.match(err.message, /名片 AI 辨識回應逾時/);
+        assert.match(
+          err.message,
+          /\[2\.5-flash-lite:429, 2\.5-flash:503, 3-flash-preview:408\]/
+        );
+        return true;
+      }
+    );
+  });
+
+  it('buildFastVisionThinkingConfig、單雙面逾時與 maxOutputTokens 設定正確，並自動組裝搜尋索引', () => {
     assert.deepEqual(buildFastVisionThinkingConfig('gemini-2.5-flash-lite'), {
       thinkingBudget: 0,
-      includeThoughts: false,
     });
     assert.deepEqual(buildFastVisionThinkingConfig('gemini-2.5-flash'), {
       thinkingBudget: 0,
-      includeThoughts: false,
     });
     assert.equal(buildFastVisionThinkingConfig('gemini-2.0-flash'), undefined);
+    assert.equal(buildFastVisionThinkingConfig('gemini-3-flash-preview'), undefined);
+
+    assert.equal(resolveVisionMaxOutputTokens('gemini-2.5-flash-lite'), 2048);
+    assert.equal(resolveVisionMaxOutputTokens('gemini-3-flash-preview'), undefined);
+    assert.equal(resolveNamecardTimeoutMs(false), 18_000);
+    assert.equal(resolveNamecardTimeoutMs(true), 24_000);
 
     const card = normalizeExtractedCard({
       full_name: '林劍鑫',

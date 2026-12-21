@@ -5,9 +5,27 @@ import { GoogleGenAI, Type, type Schema, type ThinkingConfig } from '@google/gen
  */
 export function buildFastVisionThinkingConfig(model: string): ThinkingConfig | undefined {
   if (/gemini-2\.5-flash/i.test(model)) {
-    return { thinkingBudget: 0, includeThoughts: false };
+    return { thinkingBudget: 0 };
   }
   return undefined;
+}
+
+/**
+ * 思考模型（如 gemini-3 系列）的思考過程會共用 maxOutputTokens，改交由模型預設避免 JSON 截斷；
+ * 無思考模型給予充裕的 2048 tokens，兼顧速度與雙面密集資訊完整度。
+ */
+export function resolveVisionMaxOutputTokens(model: string): number | undefined {
+  if (/gemini-3/i.test(model)) {
+    return undefined;
+  }
+  return 2048;
+}
+
+/**
+ * 依單／雙面名片動態調整單次模型辨識逾時（單面 18 秒、正反雙面 24 秒）
+ */
+export function resolveNamecardTimeoutMs(hasBackImage: boolean): number {
+  return hasBackImage ? 24_000 : 18_000;
 }
 import { env } from '../config/env.js';
 import type { ExtractedCardData, PhoneEntry } from '../types/index.js';
@@ -337,16 +355,19 @@ export class GeminiVisionService {
     const candidates = resolveGeminiModelChain(primaryModel, undefined, true);
     let primaryErrText = '';
     let primaryStatus: number | null = null;
+    const probeFailures: Array<{ model: string; status: string }> = [];
 
     for (const candidateModel of candidates) {
       const startedAt = Date.now();
       try {
+        const thinkingConfig = buildFastVisionThinkingConfig(candidateModel);
         await ai.models.generateContent({
           model: candidateModel,
           contents: 'OK',
           config: {
-            maxOutputTokens: 8,
+            ...(/gemini-3/i.test(candidateModel) ? {} : { maxOutputTokens: 16 }),
             temperature: 0,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
           },
         });
         clearGeminiModelCooldown(candidateModel);
@@ -370,6 +391,7 @@ export class GeminiVisionService {
       } catch (err) {
         const raw = err instanceof Error ? err.message : String(err);
         const status = extractGeminiHttpStatus(err);
+        probeFailures.push({ model: candidateModel, status: status ? String(status) : 'ERR' });
         if (candidateModel === primaryModel) {
           primaryErrText = raw;
           primaryStatus = status;
@@ -393,6 +415,11 @@ export class GeminiVisionService {
       }
     }
 
+    const failureDetail =
+      probeFailures.length > 0
+        ? ` [${probeFailures.map((f) => `${f.model.replace(/^gemini-/i, '')}:${f.status}`).join(', ')}]`
+        : '';
+
     const lower = primaryErrText.toLowerCase();
     if (
       primaryStatus === 429 ||
@@ -406,7 +433,7 @@ export class GeminiVisionService {
         status: 'quota_exceeded',
         model: primaryModel,
         latencyMs: 0,
-        message: `所有模型免費額度目前暫時達上限（429 · 已測試 ${candidates.length} 個模型）`,
+        message: `所有模型免費額度目前暫時達上限（429 · 已測試 ${candidates.length} 個模型）${failureDetail}`,
         resetHint:
           '每分鐘上限約 60 秒後恢復；若為每日上限則於台灣時間下午 15:00～16:00 重置。期間掃描名片可直接改用「本機免額度辨識」。',
       };
@@ -424,7 +451,7 @@ export class GeminiVisionService {
         status: 'overloaded',
         model: primaryModel,
         latencyMs: 0,
-        message: `Google 伺服器目前全線尖峰忙碌中（503 · 已測試 ${candidates.length} 個模型，非額度用滿）`,
+        message: `Google 伺服器目前全線尖峰忙碌中（503 · 已測試 ${candidates.length} 個模型，非額度用滿）${failureDetail}`,
         resetHint: '建議先點擊「本機免額度辨識」立即建檔，待幾分鐘後再試 AI 辨識。',
       };
     }
@@ -435,7 +462,7 @@ export class GeminiVisionService {
         status: 'model_error',
         model: primaryModel,
         latencyMs: 0,
-        message: `模型 ${primaryModel} 與備援清單目前皆無法存取（404），請更新 GEMINI_MODEL 設定`,
+        message: `模型 ${primaryModel} 與備援清單目前皆無法存取（404），請更新 GEMINI_MODEL 設定${failureDetail}`,
       };
     }
 
@@ -444,7 +471,7 @@ export class GeminiVisionService {
       status: 'error',
       model: primaryModel,
       latencyMs: 0,
-      message: `Google AI 暫時無回應（${primaryStatus ?? 'ERR'}），請稍候幾秒後再測試`,
+      message: `Google AI 暫時無回應（${primaryStatus ?? 'ERR'}），請稍候幾秒後再測試${failureDetail}`,
     };
   }
 
@@ -491,16 +518,19 @@ export class GeminiVisionService {
       });
     }
 
+    const attemptTimeoutMs = resolveNamecardTimeoutMs(Boolean(backImage));
+
     const response = await callGeminiWithRetry(
       (model) => {
         const thinkingConfig = buildFastVisionThinkingConfig(model);
+        const maxOutputTokens = resolveVisionMaxOutputTokens(model);
         return ai.models.generateContent({
           model,
           contents: [{ role: 'user', parts }],
           config: {
             systemInstruction: SYSTEM_PROMPT,
             temperature: 0.1,
-            maxOutputTokens: 1024,
+            ...(maxOutputTokens ? { maxOutputTokens } : {}),
             responseMimeType: 'application/json',
             responseSchema: NAMECARD_RESPONSE_SCHEMA,
             ...(thinkingConfig ? { thinkingConfig } : {}),
@@ -510,7 +540,7 @@ export class GeminiVisionService {
       {
         contextLabel: '名片 AI 辨識',
         maxAttemptsPerModel: 1,
-        attemptTimeoutMs: 10_000,
+        attemptTimeoutMs,
       }
     );
 
