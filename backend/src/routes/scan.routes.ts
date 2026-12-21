@@ -80,14 +80,22 @@ scanRouter.post(
       console.warn('[Scan] Failed to record AI scan usage:', err instanceof Error ? err.message : err);
     });
 
-    // 3. 平行執行：台灣經濟部商工雙軌補齊 + 入庫前去重偵測
+    // 3. 若前端指定 defer_moea=true（兩階段快速辨識），略過同步等待經濟部 API，先秒回名片欄位再由前端背景補查商工！
+    const deferMoea = req.body?.defer_moea === 'true' || req.body?.defer_moea === true;
+
     const [moea, duplicates] = await Promise.all([
-      moeaGcisService.enrich({
-        taxId: extracted.company_tax_id,
-        companyName: extracted.company_name,
-        address: extracted.address,
-        fullName: extracted.full_name,
-      }),
+      deferMoea
+        ? Promise.resolve({
+            match_status: 'unmatched' as const,
+            selected: null,
+            candidates: [],
+          })
+        : moeaGcisService.enrich({
+            taxId: extracted.company_tax_id,
+            companyName: extracted.company_name,
+            address: extracted.address,
+            fullName: extracted.full_name,
+          }),
       cardService.findDuplicates({
         userId,
         fullName: extracted.full_name,
@@ -102,6 +110,7 @@ scanRouter.post(
       back_image_url: backStored?.url ?? null,
       extracted,
       moea,
+      moea_deferred: deferMoea,
       duplicates,
     });
   })

@@ -613,7 +613,8 @@ export const apiClient = {
   async analyzeScan(
     frontBlob: Blob,
     backBlob?: Blob | null,
-    lang?: string
+    lang?: string,
+    options?: { deferMoea?: boolean }
   ): Promise<AnalyzeScanResponse> {
     const form = new FormData();
     const frontExt = frontBlob.type === 'image/jpeg' ? 'jpg' : 'webp';
@@ -624,6 +625,9 @@ export const apiClient = {
     }
     if (lang && lang !== 'auto') {
       form.append('lang', lang);
+    }
+    if (options?.deferMoea) {
+      form.append('defer_moea', 'true');
     }
     return apiFetch('/scan/analyze', {
       method: 'POST',

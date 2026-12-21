@@ -19,6 +19,7 @@ import type {
   DuplicateMatch,
   MoeaEnrichmentResult,
   PhoneEntry,
+  SocialLinks,
   TagRecord,
 } from '../types';
 import { apiClient, type CreateCardPayload } from '../services/api';
@@ -31,6 +32,7 @@ import { formatCapitalInWan } from '../utils/format';
 import { runLocalBusinessCardOcr, type LocalOcrProgress } from '../utils/localCardOcr';
 import { PerspectiveCropper } from './PerspectiveCropper';
 import { LiveCameraScanner, type LiveCapturePayload } from './LiveCameraScanner';
+import { SocialLinksEditor } from './SocialLinksEditor';
 
 interface ScanModalProps {
   isOpen: boolean;
@@ -122,12 +124,14 @@ export function ScanModal({
   const [email, setEmail] = useState('');
   const [website, setWebsite] = useState('');
   const [address, setAddress] = useState('');
-  const [lineId, setLineId] = useState('');
-  const [wechatId, setWechatId] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
-  const [linkedin, setLinkedin] = useState('');
-  const [facebook, setFacebook] = useState('');
-  const [instagram, setInstagram] = useState('');
+  const [socialLinks, setSocialLinks] = useState<SocialLinks>({
+    line: null,
+    wechat: null,
+    whatsapp: null,
+    linkedin: null,
+    facebook: null,
+    instagram: null,
+  });
   const [metAt, setMetAt] = useState('');
   const [industry, setIndustry] = useState('');
   const [rawOcrText, setRawOcrText] = useState<string | null>(null);
@@ -162,12 +166,14 @@ export function ScanModal({
     setEmail('');
     setWebsite('');
     setAddress('');
-    setLineId('');
-    setWechatId('');
-    setWhatsapp('');
-    setLinkedin('');
-    setFacebook('');
-    setInstagram('');
+    setSocialLinks({
+      line: null,
+      wechat: null,
+      whatsapp: null,
+      linkedin: null,
+      facebook: null,
+      instagram: null,
+    });
     setMetAt('');
     setIndustry('');
     setRawOcrText(null);
@@ -316,10 +322,12 @@ export function ScanModal({
     }
 
     try {
+      // 第一階段：秒顯辨識結果（deferMoea: true 不讓經濟部 API 拖慢初始辨識等待時間）
       const res = await apiClient.analyzeScan(
         frontWarped.result.blob,
         backWarped?.result.blob ?? null,
-        ocrLanguage
+        ocrLanguage,
+        { deferMoea: true }
       );
 
       // 第二層自動轉正：依 Gemini Vision 判讀的文字朝向，將豎著拍或倒拍的名片自動旋轉成正向！
@@ -365,12 +373,14 @@ export function ScanModal({
       setEmail(res.extracted.emails[0] ?? '');
       setWebsite(res.extracted.website ?? '');
       setAddress(res.extracted.address ?? '');
-      setLineId(res.extracted.social_links?.line ?? '');
-      setWechatId(res.extracted.social_links?.wechat ?? '');
-      setWhatsapp(res.extracted.social_links?.whatsapp ?? '');
-      setLinkedin(res.extracted.social_links?.linkedin ?? '');
-      setFacebook(res.extracted.social_links?.facebook ?? '');
-      setInstagram(res.extracted.social_links?.instagram ?? '');
+      setSocialLinks({
+        line: res.extracted.social_links?.line ?? null,
+        wechat: res.extracted.social_links?.wechat ?? null,
+        whatsapp: res.extracted.social_links?.whatsapp ?? null,
+        linkedin: res.extracted.social_links?.linkedin ?? null,
+        facebook: res.extracted.social_links?.facebook ?? null,
+        instagram: res.extracted.social_links?.instagram ?? null,
+      });
       setIndustry(res.extracted.industry_category ?? '');
       setRawOcrText(res.extracted.raw_ocr_text);
       setAiConfidence(res.extracted.ai_confidence);
@@ -379,6 +389,34 @@ export function ScanModal({
       setSelectedCompany(res.moea.selected);
       setDuplicates(res.duplicates);
       setStep('review');
+
+      // 第二階段：若辨識出統編或公司／商號名稱，改於背景靜默補查台灣經濟部商工情報（不阻擋核對與編輯）
+      if (
+        !res.moea.selected &&
+        (res.extracted.company_tax_id || res.extracted.company_name)
+      ) {
+        setLookingUpMoea(true);
+        void apiClient
+          .moeaLookup({
+            tax_id: res.extracted.company_tax_id,
+            company_name: res.extracted.company_name,
+            address: res.extracted.address,
+            full_name: res.extracted.full_name,
+          })
+          .then((moea) => {
+            setMoeaResult(moea);
+            setSelectedCompany(moea.selected);
+            if (moea.selected?.tax_id) {
+              setTaxId((prev) => prev || moea.selected!.tax_id || '');
+            }
+          })
+          .catch(() => {
+            // 商工背景查詢失敗不干擾已辨識出的名片資料
+          })
+          .finally(() => {
+            setLookingUpMoea(false);
+          });
+      }
     } catch (err) {
       setErrorMsg(formatFriendlyScanError(err));
       setFrontImageUrl(frontWarped.result.dataUrl);
@@ -431,9 +469,14 @@ export function ScanModal({
       setEmail(parsed.emails[0] ?? '');
       setWebsite(parsed.website ?? '');
       setAddress(parsed.address ?? '');
-      setLineId(parsed.social_links?.line ?? '');
-      setWechatId(parsed.social_links?.wechat ?? '');
-      setLinkedin(parsed.social_links?.linkedin ?? '');
+      setSocialLinks({
+        line: parsed.social_links?.line ?? null,
+        wechat: parsed.social_links?.wechat ?? null,
+        whatsapp: null,
+        linkedin: parsed.social_links?.linkedin ?? null,
+        facebook: null,
+        instagram: null,
+      });
       setRawOcrText(parsed.raw_ocr_text || null);
       setAiConfidence(parsed.ai_confidence);
       setNeedsReview(true);
@@ -523,12 +566,12 @@ export function ScanModal({
         phones,
         emails: email.trim() ? [email.trim()] : [],
         social_links: {
-          line: lineId.trim() || null,
-          wechat: wechatId.trim() || null,
-          whatsapp: whatsapp.trim() || null,
-          linkedin: linkedin.trim() || null,
-          facebook: facebook.trim() || null,
-          instagram: instagram.trim() || null,
+          line: socialLinks.line?.trim() || null,
+          wechat: socialLinks.wechat?.trim() || null,
+          whatsapp: socialLinks.whatsapp?.trim() || null,
+          linkedin: socialLinks.linkedin?.trim() || null,
+          facebook: socialLinks.facebook?.trim() || null,
+          instagram: socialLinks.instagram?.trim() || null,
         },
         website: website.trim() || null,
         address: address.trim() || null,
@@ -880,12 +923,12 @@ export function ScanModal({
                     {analyzing ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Gemini Vision AI 辨識＋商工查詢中...
+                        AI 快速辨識名片中...
                       </>
                     ) : (
                       <>
                         <Sparkles className="h-4 w-4" />
-                        啟動 AI 結構化辨識與商工補齊
+                        啟動 AI 結構化辨識
                       </>
                     )}
                   </button>
@@ -910,72 +953,80 @@ export function ScanModal({
           {/* 步驟 3：核對 AI 辨識結果、去重警告與商工資訊 */}
           {step === 'review' && (
             <form onSubmit={handleSave} className="space-y-4">
-              {/* 已拉平名片縮圖預覽＋一鍵旋轉 90°（存檔前最後確認方向） */}
+              {/* 已拉平名片縮圖預覽：正面／背面旋轉各自放於圖片正下方，下方同一排為重新辨識與本機辨識 */}
               {frontImageUrl && (
-                <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/[0.03]">
-                  <img
-                    src={frontImageUrl}
-                    alt="正面名片預覽"
-                    className="h-24 w-40 rounded-xl border border-black/10 bg-zinc-900 object-contain dark:border-white/10"
-                  />
-                  {backImageUrl && (
-                    <img
-                      src={backImageUrl}
-                      alt="背面名片預覽"
-                      className="h-24 w-40 rounded-xl border border-black/10 bg-zinc-900 object-contain dark:border-white/10"
-                    />
-                  )}
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleRotateSide90('front')}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-                    >
-                      <RotateCw className="h-3.5 w-3.5" />
-                      正面旋轉 90°
-                    </button>
-                    {backImageUrl && (
+                <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/[0.03]">
+                  <div
+                    className={`grid gap-3 ${
+                      backImageUrl ? 'grid-cols-2' : 'grid-cols-1 max-w-[220px] mx-auto'
+                    }`}
+                  >
+                    <div className="flex flex-col items-center gap-2">
+                      <img
+                        src={frontImageUrl}
+                        alt="正面名片預覽"
+                        className="h-24 w-full rounded-xl border border-black/10 bg-zinc-900 object-contain dark:border-white/10"
+                      />
                       <button
                         type="button"
-                        onClick={() => void handleRotateSide90('back')}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-white/10 dark:text-zinc-200 cursor-pointer"
+                        onClick={() => void handleRotateSide90('front')}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
                       >
                         <RotateCw className="h-3.5 w-3.5" />
-                        背面旋轉 90°
+                        正面旋轉 90°
                       </button>
-                    )}
-                    {frontWarped && (
-                      <>
+                    </div>
+
+                    {backImageUrl && (
+                      <div className="flex flex-col items-center gap-2">
+                        <img
+                          src={backImageUrl}
+                          alt="背面名片預覽"
+                          className="h-24 w-full rounded-xl border border-black/10 bg-zinc-900 object-contain dark:border-white/10"
+                        />
                         <button
                           type="button"
-                          onClick={() => void handleAnalyzeWithAi()}
-                          disabled={analyzing || runningLocalOcr}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-60 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200 cursor-pointer"
+                          onClick={() => void handleRotateSide90('back')}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-white/10 dark:text-zinc-200 cursor-pointer"
                         >
-                          {analyzing ? (
-                            <>
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              AI 辨識中...
-                            </>
-                          ) : (
-                            <>
-                              <Sparkles className="h-3.5 w-3.5" />
-                              重新 AI 辨識
-                            </>
-                          )}
+                          <RotateCw className="h-3.5 w-3.5" />
+                          背面旋轉 90°
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleLocalFreeOcr()}
-                          disabled={analyzing || runningLocalOcr}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-60 dark:text-emerald-300 cursor-pointer"
-                        >
-                          <Cpu className="h-3.5 w-3.5" />
-                          {runningLocalOcr ? '本機辨識中...' : '本機免額度辨識'}
-                        </button>
-                      </>
+                      </div>
                     )}
                   </div>
+
+                  {frontWarped && (
+                    <div className="grid grid-cols-2 gap-2 border-t border-slate-200/80 pt-2.5 dark:border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => void handleAnalyzeWithAi()}
+                        disabled={analyzing || runningLocalOcr}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-60 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200 cursor-pointer"
+                      >
+                        {analyzing ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            AI 辨識中...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="h-3.5 w-3.5" />
+                            重新 AI 辨識
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleLocalFreeOcr()}
+                        disabled={analyzing || runningLocalOcr}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-60 dark:text-emerald-300 cursor-pointer"
+                      >
+                        <Cpu className="h-3.5 w-3.5" />
+                        {runningLocalOcr ? '本機辨識中...' : '本機免額度辨識'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1000,6 +1051,14 @@ export function ScanModal({
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+
+              {/* 背景商工補查提示（不阻擋核對與儲存） */}
+              {lookingUpMoea && !selectedCompany && (
+                <div className="flex items-center gap-2 rounded-xl border border-teal-500/30 bg-teal-500/10 px-3.5 py-2 text-xs font-medium text-teal-800 dark:text-teal-200">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-teal-600 dark:text-teal-300" />
+                  <span>正在背景補查台灣經濟部商工與商號登記情報（您可先核對或編輯資料）...</span>
                 </div>
               )}
 
@@ -1160,57 +1219,9 @@ export function ScanModal({
                     className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                   />
                 </label>
-                <label className="block text-xs">
-                  <span className="font-semibold text-slate-600">LINE ID</span>
-                  <input
-                    value={lineId}
-                    onChange={(e) => setLineId(e.target.value)}
-                    placeholder="例：@company 或 ID"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                  />
-                </label>
-                <label className="block text-xs">
-                  <span className="font-semibold text-slate-600">WeChat（微信）</span>
-                  <input
-                    value={wechatId}
-                    onChange={(e) => setWechatId(e.target.value)}
-                    placeholder="微信號"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                  />
-                </label>
-                <label className="block text-xs">
-                  <span className="font-semibold text-slate-600">WhatsApp</span>
-                  <input
-                    value={whatsapp}
-                    onChange={(e) => setWhatsapp(e.target.value)}
-                    placeholder="號碼或連結"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                  />
-                </label>
-                <label className="block text-xs">
-                  <span className="font-semibold text-slate-600">LinkedIn / FB / IG</span>
-                  <input
-                    value={linkedin || facebook || instagram}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (/facebook\.com|fb\.com/i.test(val)) {
-                        setFacebook(val);
-                        setLinkedin('');
-                        setInstagram('');
-                      } else if (/instagram\.com|^@/i.test(val)) {
-                        setInstagram(val);
-                        setLinkedin('');
-                        setFacebook('');
-                      } else {
-                        setLinkedin(val);
-                        setFacebook('');
-                        setInstagram('');
-                      }
-                    }}
-                    placeholder="LinkedIn / Facebook / IG"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                  />
-                </label>
+
+                {/* 單欄選擇式社群聯絡編輯器（6 種社群軟體代表圖示） */}
+                <SocialLinksEditor value={socialLinks} onChange={setSocialLinks} />
               </div>
 
               {/* 選擇標籤 */}

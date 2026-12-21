@@ -185,83 +185,79 @@ export function GiftPhotoValuator({
             </span>
           </div>
 
-          <div className="min-w-0 flex-1 space-y-1.5 text-xs">
-            {!analysis && !error && !analyzing && (
-              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                已自動壓縮為極輕量 WebP（約 {storedKb} KB）入庫！點上方「<strong>✨ AI 辨識品名與查價</strong>」將以高清原圖辨識並搜尋台灣市價。
-              </p>
-            )}
-
-            {analyzing && (
-              <p className="flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-300">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                正在辨識禮盒品牌規格並搜尋台灣最新售價...
-              </p>
-            )}
-
-            {error && <p className="font-semibold text-rose-500">{error}</p>}
-
-            {analysis && (
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      analysis.used_web_search
-                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                        : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                    }`}
-                  >
-                    {analysis.used_web_search ? (
-                      <>
-                        <Globe className="h-3 w-3" />
-                        Google 聯網查價
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-3 w-3" />
-                        AI 行情估算
-                      </>
-                    )}
-                  </span>
-                  {analysis.price_range && (
-                    <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
-                      {analysis.price_range}
-                    </span>
-                  )}
-                </div>
-
-                <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                  已自動填入表單（可隨時修改）· {analysis.price_source}
+          {(analyzing || error || analysis) && (
+            <div className="min-w-0 flex-1 space-y-1.5 text-xs">
+              {analyzing && (
+                <p className="flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-300">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  正在辨識禮盒品牌規格並搜尋台灣最新售價...
                 </p>
+              )}
 
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <a
-                    href={`https://www.google.com/search?tbm=shop&q=${encodeURIComponent(
-                      analysis.google_shopping_query
-                    )}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 hover:bg-sky-500/20 dark:text-sky-300"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    Google 購物比價
-                  </a>
+              {error && <p className="font-semibold text-rose-500">{error}</p>}
 
-                  {analysis.sources.slice(0, 2).map((src, idx) => (
+              {analysis && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        analysis.used_web_search
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                          : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                      }`}
+                    >
+                      {analysis.used_web_search ? (
+                        <>
+                          <Globe className="h-3 w-3" />
+                          Google 聯網查價
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3 w-3" />
+                          AI 行情估算
+                        </>
+                      )}
+                    </span>
+                    {analysis.price_range && (
+                      <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
+                        {analysis.price_range}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    已自動填入表單（可隨時修改）· {analysis.price_source}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <a
-                      key={idx}
-                      href={src.url}
+                      href={`https://www.google.com/search?tbm=shop&q=${encodeURIComponent(
+                        analysis.google_shopping_query
+                      )}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="max-w-[140px] truncate text-[10px] text-slate-400 underline hover:text-indigo-500"
+                      className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 hover:bg-sky-500/20 dark:text-sky-300"
                     >
-                      {src.title}
+                      <ExternalLink className="h-3 w-3" />
+                      Google 購物比價
                     </a>
-                  ))}
+
+                    {analysis.sources.slice(0, 2).map((src, idx) => (
+                      <a
+                        key={idx}
+                        href={src.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="max-w-[140px] truncate text-[10px] text-slate-400 underline hover:text-indigo-500"
+                      >
+                        {src.title}
+                      </a>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

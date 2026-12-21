@@ -17,7 +17,6 @@ import {
   Pencil,
   Phone,
   RotateCw,
-  Share2,
   Sparkles,
   Star,
   Tag,
@@ -25,7 +24,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type { CandidateCompany, CardRecord, NoteType, TagRecord } from '../types';
+import type { CandidateCompany, CardRecord, NoteType, SocialLinks, TagRecord } from '../types';
 import type { CreateGiftPayload, UpdateGiftPayload } from '../services/api';
 import { getGoogleMapsUrl, normalizeWebsiteUrl, PHONE_TYPE_LABEL } from '../utils/format';
 import { formatBirthdayDisplay } from '../utils/birthday';
@@ -34,6 +33,7 @@ import { ImageLightbox } from './ImageLightbox';
 import { MoeaCompanyCard } from './MoeaCompanyCard';
 import { NotesTimeline } from './NotesTimeline';
 import { GiftsSection } from './GiftsSection';
+import { SocialBrandIcon, SocialLinksEditor } from './SocialLinksEditor';
 
 interface CardDetailProps {
   card: CardRecord;
@@ -110,12 +110,14 @@ export function CardDetail({
     birthday_year_known: card.birthday_year_known ?? true,
     personal_preferences: card.personal_preferences ?? '',
     memo: card.memo ?? '',
-    social_line: card.social_links?.line ?? '',
-    social_wechat: card.social_links?.wechat ?? '',
-    social_linkedin: card.social_links?.linkedin ?? '',
-    social_facebook: card.social_links?.facebook ?? '',
-    social_instagram: card.social_links?.instagram ?? '',
-    social_whatsapp: card.social_links?.whatsapp ?? '',
+    social_links: {
+      line: card.social_links?.line ?? null,
+      wechat: card.social_links?.wechat ?? null,
+      linkedin: card.social_links?.linkedin ?? null,
+      facebook: card.social_links?.facebook ?? null,
+      instagram: card.social_links?.instagram ?? null,
+      whatsapp: card.social_links?.whatsapp ?? null,
+    } as SocialLinks,
   });
 
   useEffect(() => {
@@ -143,12 +145,14 @@ export function CardDetail({
       birthday_year_known: card.birthday_year_known ?? true,
       personal_preferences: card.personal_preferences ?? '',
       memo: card.memo ?? '',
-      social_line: card.social_links?.line ?? '',
-      social_wechat: card.social_links?.wechat ?? '',
-      social_linkedin: card.social_links?.linkedin ?? '',
-      social_facebook: card.social_links?.facebook ?? '',
-      social_instagram: card.social_links?.instagram ?? '',
-      social_whatsapp: card.social_links?.whatsapp ?? '',
+      social_links: {
+        line: card.social_links?.line ?? null,
+        wechat: card.social_links?.wechat ?? null,
+        linkedin: card.social_links?.linkedin ?? null,
+        facebook: card.social_links?.facebook ?? null,
+        instagram: card.social_links?.instagram ?? null,
+        whatsapp: card.social_links?.whatsapp ?? null,
+      },
     });
     setEditing(true);
   };
@@ -181,12 +185,12 @@ export function CardDetail({
         personal_preferences: editDraft.personal_preferences.trim() || null,
         memo: editDraft.memo.trim() || null,
         social_links: {
-          line: editDraft.social_line.trim() || null,
-          wechat: editDraft.social_wechat.trim() || null,
-          linkedin: editDraft.social_linkedin.trim() || null,
-          facebook: editDraft.social_facebook.trim() || null,
-          instagram: editDraft.social_instagram.trim() || null,
-          whatsapp: editDraft.social_whatsapp.trim() || null,
+          line: editDraft.social_links.line?.trim() || null,
+          wechat: editDraft.social_links.wechat?.trim() || null,
+          linkedin: editDraft.social_links.linkedin?.trim() || null,
+          facebook: editDraft.social_links.facebook?.trim() || null,
+          instagram: editDraft.social_links.instagram?.trim() || null,
+          whatsapp: editDraft.social_links.whatsapp?.trim() || null,
         },
       });
       setEditing(false);
@@ -603,66 +607,11 @@ export function CardDetail({
                   className={inputCls}
                 />
               </label>
-              {/* 即時通訊與社群聯絡欄位 */}
-              <div className="sm:col-span-2 pt-2 border-t border-slate-100 dark:border-white/10">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
-                  即時通訊與社群聯絡
-                </p>
-              </div>
-              <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">LINE ID</span>
-                <input
-                  value={editDraft.social_line}
-                  onChange={(e) => setEditDraft({ ...editDraft, social_line: e.target.value })}
-                  placeholder="例：@company 或 ID"
-                  className={inputCls}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">WeChat（微信）</span>
-                <input
-                  value={editDraft.social_wechat}
-                  onChange={(e) => setEditDraft({ ...editDraft, social_wechat: e.target.value })}
-                  placeholder="微信號"
-                  className={inputCls}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">WhatsApp</span>
-                <input
-                  value={editDraft.social_whatsapp}
-                  onChange={(e) => setEditDraft({ ...editDraft, social_whatsapp: e.target.value })}
-                  placeholder="手機號碼或連結"
-                  className={inputCls}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">LinkedIn</span>
-                <input
-                  value={editDraft.social_linkedin}
-                  onChange={(e) => setEditDraft({ ...editDraft, social_linkedin: e.target.value })}
-                  placeholder="個人檔案連結或帳號"
-                  className={inputCls}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">Facebook</span>
-                <input
-                  value={editDraft.social_facebook}
-                  onChange={(e) => setEditDraft({ ...editDraft, social_facebook: e.target.value })}
-                  placeholder="粉專／個人連結或帳號"
-                  className={inputCls}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">Instagram</span>
-                <input
-                  value={editDraft.social_instagram}
-                  onChange={(e) => setEditDraft({ ...editDraft, social_instagram: e.target.value })}
-                  placeholder="例：@username"
-                  className={inputCls}
-                />
-              </label>
+              {/* 單欄選擇式社群聯絡編輯器（含各軟體代表圖示） */}
+              <SocialLinksEditor
+                value={editDraft.social_links}
+                onChange={(next) => setEditDraft({ ...editDraft, social_links: next })}
+              />
 
               <label className="block text-xs sm:col-span-2">
                 <span className="font-medium text-slate-500 dark:text-zinc-400">備註</span>
@@ -825,10 +774,10 @@ export function CardDetail({
                   <button
                     type="button"
                     onClick={() => void handleCopySocial('line', card.social_links.line!)}
-                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-300 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#06C755]/15 px-2.5 py-0.5 font-semibold text-[#059642] hover:bg-[#06C755]/25 dark:text-[#4ade80] cursor-pointer"
                     title="點擊複製 LINE ID"
                   >
-                    <Share2 className="h-3 w-3" />
+                    <SocialBrandIcon platform="line" className="h-3.5 w-3.5 shrink-0" />
                     LINE: {card.social_links.line}
                     {copiedSocialKey === 'line' && <Check className="h-3 w-3" />}
                   </button>
@@ -837,9 +786,10 @@ export function CardDetail({
                   <button
                     type="button"
                     onClick={() => void handleCopySocial('wechat', card.social_links.wechat!)}
-                    className="inline-flex items-center gap-1 rounded-full bg-green-500/15 px-2.5 py-0.5 font-semibold text-green-600 hover:bg-green-500/25 dark:text-green-300 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#07C160]/15 px-2.5 py-0.5 font-semibold text-[#069449] hover:bg-[#07C160]/25 dark:text-[#34d399] cursor-pointer"
                     title="點擊複製 WeChat ID"
                   >
+                    <SocialBrandIcon platform="wechat" className="h-3.5 w-3.5 shrink-0" />
                     WeChat: {card.social_links.wechat}
                     {copiedSocialKey === 'wechat' && <Check className="h-3 w-3" />}
                   </button>
@@ -848,9 +798,10 @@ export function CardDetail({
                   <button
                     type="button"
                     onClick={() => void handleCopySocial('whatsapp', card.social_links.whatsapp!)}
-                    className="inline-flex items-center gap-1 rounded-full bg-teal-500/15 px-2.5 py-0.5 font-semibold text-teal-600 hover:bg-teal-500/25 dark:text-teal-300 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366]/15 px-2.5 py-0.5 font-semibold text-[#15803d] hover:bg-[#25D366]/25 dark:text-[#4ade80] cursor-pointer"
                     title="點擊複製 WhatsApp"
                   >
+                    <SocialBrandIcon platform="whatsapp" className="h-3.5 w-3.5 shrink-0" />
                     WhatsApp: {card.social_links.whatsapp}
                     {copiedSocialKey === 'whatsapp' && <Check className="h-3 w-3" />}
                   </button>
@@ -860,8 +811,9 @@ export function CardDetail({
                     href={normalizeWebsiteUrl(card.social_links.linkedin)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 font-semibold text-sky-600 dark:text-sky-300 hover:underline"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66C2]/15 px-2.5 py-0.5 font-semibold text-[#0A66C2] dark:text-[#60a5fa] hover:underline"
                   >
+                    <SocialBrandIcon platform="linkedin" className="h-3.5 w-3.5 shrink-0" />
                     LinkedIn
                   </a>
                 )}
@@ -875,8 +827,9 @@ export function CardDetail({
                     }
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full bg-blue-500/15 px-2.5 py-0.5 font-semibold text-blue-600 dark:text-blue-300 hover:underline"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1877F2]/15 px-2.5 py-0.5 font-semibold text-[#1877F2] dark:text-[#60a5fa] hover:underline"
                   >
+                    <SocialBrandIcon platform="facebook" className="h-3.5 w-3.5 shrink-0" />
                     Facebook
                   </a>
                 )}
@@ -890,8 +843,9 @@ export function CardDetail({
                     }
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full bg-pink-500/15 px-2.5 py-0.5 font-semibold text-pink-600 dark:text-pink-300 hover:underline"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#E1306C]/15 px-2.5 py-0.5 font-semibold text-[#db2777] dark:text-[#f472b6] hover:underline"
                   >
+                    <SocialBrandIcon platform="instagram" className="h-3.5 w-3.5 shrink-0" />
                     IG: {card.social_links.instagram}
                   </a>
                 )}

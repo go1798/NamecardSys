@@ -80,7 +80,7 @@ export function LiveCameraScanner({
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [autoCapture, setAutoCapture] = useState(true);
-  const [guideOrientation, setGuideOrientation] = useState<'auto' | 'landscape' | 'portrait'>('landscape');
+  const [guideOrientation, setGuideOrientation] = useState<'auto' | 'landscape' | 'portrait'>('auto');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [statusHint, setStatusHint] = useState('正在啟動相機...');
