@@ -58,9 +58,15 @@ export function createApp(): express.Express {
     })
   );
 
+  // 路由級 Body Size 分流：僅對完整帳號還原與批次 VCF 匯入開放 50mb，其餘一般 API 限制 5mb 防止記憶體尖峰
+  const largeJsonParser = express.json({ limit: '50mb' });
+  app.use('/api/export/json-restore', largeJsonParser);
+  app.use('/api/cards/import-vcf', largeJsonParser);
+  app.use('/api/gifts/analyze-photo', express.json({ limit: '12mb' }));
+
   // Render 前端已有 Cloudflare 自動邊緣壓縮，停用主執行緒同步 Gzip 以釋放免費版 CPU 並避免寫入卡頓
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+  app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
   // 本機儲存圖片靜態路由
   const uploadDir = path.resolve(process.cwd(), env.LOCAL_UPLOAD_DIR);

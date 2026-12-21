@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { Writable } from 'node:stream';
 import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import type { CardRecord, MyProfile, TagRecord } from '../types/index.js';
@@ -232,6 +233,148 @@ export function generateCrmLeadsCsv(cards: CardRecord[]): string {
   return toCsvLines(headers, rows);
 }
 
+export function getCsvHeaders(format: CsvExportFormat): string[] {
+  switch (format) {
+    case 'google':
+      return [
+        'Name',
+        'Given Name',
+        'Additional Name',
+        'Family Name',
+        'Organization 1 - Name',
+        'Organization 1 - Title',
+        'Organization 1 - Department',
+        'E-mail 1 - Type',
+        'E-mail 1 - Value',
+        'Phone 1 - Type',
+        'Phone 1 - Value',
+        'Phone 2 - Type',
+        'Phone 2 - Value',
+        'Address 1 - Formatted',
+        'Website 1 - Value',
+        'Birthday',
+        'Group Membership',
+        'Notes',
+      ];
+    case 'outlook':
+      return [
+        'First Name',
+        'Last Name',
+        'Company',
+        'Department',
+        'Job Title',
+        'Mobile Phone',
+        'Business Phone',
+        'Business Fax',
+        'E-mail Address',
+        'E-mail 2 Address',
+        'Business Street',
+        'Web Page',
+        'Birthday',
+        'Categories',
+        'Notes',
+      ];
+    case 'crm':
+      return [
+        'Full Name',
+        'English Name',
+        'Company',
+        'Tax ID',
+        'Title',
+        'Department',
+        'Email',
+        'Mobile Phone',
+        'Office Phone',
+        'Website',
+        'Address',
+        'Industry',
+        'Lead Source',
+        'Tags',
+        'Registered Capital (TWD)',
+        'Representative',
+        'Description',
+      ];
+  }
+}
+
+export function cardToCsvRow(format: CsvExportFormat, card: CardRecord): unknown[] {
+  if (format === 'google') {
+    const { first, last } = splitName(card.full_name, card.english_name);
+    const displayName =
+      [card.full_name, card.english_name].filter(Boolean).join(' ') ||
+      card.company_name ||
+      '未命名聯絡人';
+    const mobile = card.phones.find((p) => p.type === 'mobile');
+    const office =
+      card.phones.find((p) => p.type === 'office') || card.phones.find((p) => p !== mobile);
+    const groups = ['* myContacts', ...(card.tags || []).map((t) => t.name)].join(' ::: ');
+    return [
+      displayName,
+      first,
+      '',
+      last,
+      card.company?.official_name || card.company_name || '',
+      card.titles.join(', '),
+      card.department || '',
+      card.emails[0] ? 'Work' : '',
+      card.emails[0] || '',
+      mobile ? 'Mobile' : office ? 'Work' : '',
+      formatPhone(mobile || office),
+      mobile && office ? 'Work' : '',
+      mobile && office ? formatPhone(office) : '',
+      card.address || card.company?.registered_address || '',
+      card.website || '',
+      card.birthday || '',
+      groups,
+      buildContactNote(card),
+    ];
+  }
+  if (format === 'outlook') {
+    const { first, last } = splitName(card.full_name, card.english_name);
+    const mobile = card.phones.find((p) => p.type === 'mobile');
+    const office = card.phones.find((p) => p.type === 'office');
+    const fax = card.phones.find((p) => p.type === 'fax');
+    return [
+      first || card.full_name || card.english_name || '',
+      last,
+      card.company?.official_name || card.company_name || '',
+      card.department || '',
+      card.titles.join(', '),
+      formatPhone(mobile),
+      formatPhone(office),
+      formatPhone(fax),
+      card.emails[0] || '',
+      card.emails[1] || '',
+      card.address || card.company?.registered_address || '',
+      card.website || '',
+      card.birthday || '',
+      (card.tags || []).map((t) => t.name).join(';'),
+      buildContactNote(card),
+    ];
+  }
+  const mobile = card.phones.find((p) => p.type === 'mobile');
+  const office = card.phones.find((p) => p.type === 'office');
+  return [
+    card.full_name || '',
+    card.english_name || '',
+    card.company?.official_name || card.company_name || '',
+    card.company_tax_id || card.company?.tax_id || '',
+    card.titles.join(', '),
+    card.department || '',
+    card.emails[0] || '',
+    formatPhone(mobile),
+    formatPhone(office),
+    card.website || '',
+    card.address || card.company?.registered_address || '',
+    card.industry_category || '',
+    card.met_at || 'Business Card Scan',
+    (card.tags || []).map((t) => t.name).join('; '),
+    card.company?.paid_in_capital ?? card.company?.authorized_capital ?? '',
+    card.company?.representative || '',
+    buildContactNote(card),
+  ];
+}
+
 export function generateCsvByFormat(format: CsvExportFormat, cards: CardRecord[]): string {
   switch (format) {
     case 'google':
@@ -241,6 +384,46 @@ export function generateCsvByFormat(format: CsvExportFormat, cards: CardRecord[]
     case 'crm':
       return generateCrmLeadsCsv(cards);
   }
+}
+
+export async function writeStreamChunk(writable: Writable, chunk: string): Promise<void> {
+  if (!writable.write(chunk)) {
+    await new Promise<void>((resolve, reject) => {
+      const onDrain = () => {
+        writable.off('error', onError);
+        resolve();
+      };
+      const onError = (err: Error) => {
+        writable.off('drain', onDrain);
+        reject(err);
+      };
+      writable.once('drain', onDrain);
+      writable.once('error', onError);
+    });
+  }
+}
+
+/**
+ * 串流匯出 CSV（支援萬筆以上資料，記憶體常駐 O(batchSize)）
+ */
+export async function streamCsvExport(
+  format: CsvExportFormat,
+  batches: AsyncIterable<CardRecord[]>,
+  writable: Writable
+): Promise<{ totalCards: number }> {
+  const headerLine = '\uFEFF' + getCsvHeaders(format).map(csvEscape).join(',') + '\r\n';
+  await writeStreamChunk(writable, headerLine);
+
+  let totalCards = 0;
+  for await (const batch of batches) {
+    if (batch.length === 0) continue;
+    const chunk =
+      batch.map((card) => cardToCsvRow(format, card).map(csvEscape).join(',')).join('\r\n') +
+      '\r\n';
+    await writeStreamChunk(writable, chunk);
+    totalCards += batch.length;
+  }
+  return { totalCards };
 }
 
 export interface AccountJsonBackup {
@@ -253,23 +436,14 @@ export interface AccountJsonBackup {
 }
 
 export async function buildFullAccountJsonBackup(userId: string): Promise<AccountJsonBackup> {
-  const [{ items: cards }, tags, my_profiles] = await Promise.all([
-    cardService.listCards(userId, { limit: 200, offset: 0 }),
+  const [tags, my_profiles] = await Promise.all([
     cardService.listTags(userId),
     profileService.listProfiles(userId),
   ]);
 
-  // 若超過 200 張名片則分頁補齊所有名片
-  let allCards = [...cards];
-  if (cards.length === 200) {
-    let offset = 200;
-    while (offset < 2000) {
-      const next = await cardService.listCards(userId, { limit: 200, offset });
-      if (next.items.length === 0) break;
-      allCards = allCards.concat(next.items);
-      if (next.items.length < 200) break;
-      offset += 200;
-    }
+  const allCards: CardRecord[] = [];
+  for await (const batch of cardService.iterateCardsKeyset(userId, {}, { batchSize: 100 })) {
+    allCards.push(...batch);
   }
 
   return {
@@ -280,6 +454,40 @@ export async function buildFullAccountJsonBackup(userId: string): Promise<Accoun
     my_profiles,
     cards: allCards,
   };
+}
+
+/**
+ * 串流輸出完整帳號 JSON 備份（零整包記憶體組裝，避免含圖備份造成三倍 RAM 尖峰與 OOM）
+ */
+export async function streamFullAccountJsonBackup(
+  userId: string,
+  writable: Writable
+): Promise<{ cardsCount: number }> {
+  const [tags, my_profiles] = await Promise.all([
+    cardService.listTags(userId),
+    profileService.listProfiles(userId),
+  ]);
+
+  const prefix =
+    `{"app":"NamecardSys","version":"3.0","exported_at":${JSON.stringify(new Date().toISOString())},` +
+    `"tags":${JSON.stringify(tags)},"my_profiles":${JSON.stringify(my_profiles)},"cards":[`;
+  await writeStreamChunk(writable, prefix);
+
+  let cardsCount = 0;
+  for await (const batch of cardService.iterateCardsKeyset(
+    userId,
+    {},
+    { batchSize: 100, includeImages: true }
+  )) {
+    for (const card of batch) {
+      const piece = (cardsCount > 0 ? ',' : '') + JSON.stringify(card);
+      await writeStreamChunk(writable, piece);
+      cardsCount += 1;
+    }
+  }
+
+  await writeStreamChunk(writable, ']}');
+  return { cardsCount };
 }
 
 const jsonBackupSchema = z.object({

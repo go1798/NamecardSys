@@ -19,6 +19,14 @@ export function errorHandler(
   res: Response,
   _next: NextFunction
 ): void {
+  if (res.headersSent) {
+    console.error('[Stream Error After Headers Sent]', err);
+    if (!res.writableEnded) {
+      res.end();
+    }
+    return;
+  }
+
   if (err instanceof ZodError) {
     res.status(400).json({
       error: '輸入資料驗證失敗',
@@ -58,6 +66,10 @@ export function errorHandler(
     }
     if (pgCode === '22P02') {
       res.status(400).json({ error: '輸入格式不正確' });
+      return;
+    }
+    if (pgCode === '57014') {
+      res.status(504).json({ error: '資料庫查詢逾時，請縮小篩選範圍後再試' });
       return;
     }
   }

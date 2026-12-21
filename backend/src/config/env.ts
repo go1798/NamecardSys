@@ -11,6 +11,8 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .default('postgresql://namecard:namecard_secret@localhost:5432/namecard_sys'),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(3000).max(120000).default(15000),
   GEMINI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_FALLBACK_MODEL: z.string().optional().default(''),

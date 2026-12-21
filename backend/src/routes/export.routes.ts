@@ -6,11 +6,12 @@ import { listCardsQuerySchema, uuidParamSchema } from '../schemas/validation.js'
 import { cardService } from '../services/card.service.js';
 import { auditService } from '../services/audit.service.js';
 import { cardsToVCardBatch, cardToVCard } from '../services/vcard.service.js';
-import { generateExcelBackup } from '../services/excel.service.js';
+import { streamExcelBackup } from '../services/excel.service.js';
 import {
-  buildFullAccountJsonBackup,
-  generateCsvByFormat,
   restoreFullAccountJsonBackup,
+  streamCsvExport,
+  streamFullAccountJsonBackup,
+  writeStreamChunk,
   type CsvExportFormat,
 } from '../services/syncExport.service.js';
 
@@ -46,7 +47,7 @@ exportRouter.post(
 
 /**
  * GET /api/export/vcf
- * 批次匯出篩選後的名片為 vCard 3.0 (.vcf)，支援 unsynced_only=true 增量匯出
+ * 批次串流匯出篩選後的名片為 vCard 3.0 (.vcf)，支援 unsynced_only=true 增量匯出（Keyset 分頁無 200 筆上限）
  */
 exportRouter.get(
   '/vcf',
@@ -54,30 +55,36 @@ exportRouter.get(
     ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
-    const { items } = await cardService.listCards(userId, filters, {
-      includeImages: false,
-      includeNotes: false,
-      includeGifts: false,
-      includeIdentities: false,
-    });
-    const content = cardsToVCardBatch(items);
     const dateStamp = new Date().toISOString().slice(0, 10);
     const suffix = filters.unsynced_only ? '-new' : '';
-
-    void auditService.record({
-      userId,
-      userEmail: req.authUser!.email,
-      action: 'export_vcf',
-      detail: { count: items.length, unsynced_only: Boolean(filters.unsynced_only) },
-      req,
-    });
 
     res.setHeader('Content-Type', 'text/vcard; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="ncs-cards${suffix}-${dateStamp}.vcf"`
     );
-    res.send(content);
+
+    let totalCards = 0;
+    for await (const batch of cardService.iterateCardsKeyset(userId, filters, {
+      batchSize: 200,
+      includeImages: false,
+      includeNotes: false,
+      includeGifts: false,
+      includeIdentities: false,
+    })) {
+      if (batch.length === 0) continue;
+      await writeStreamChunk(res, cardsToVCardBatch(batch));
+      totalCards += batch.length;
+    }
+    res.end();
+
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: 'export_vcf',
+      detail: { count: totalCards, unsynced_only: Boolean(filters.unsynced_only) },
+      req,
+    });
   })
 );
 
@@ -125,7 +132,7 @@ exportRouter.get(
 
 /**
  * GET /api/export/xlsx
- * 匯出多工作表 Excel 備份檔
+ * 串流匯出多工作表 Excel 備份檔（WorkbookWriter + Keyset 分頁，無 200 筆上限且不佔滿 RAM）
  */
 exportRouter.get(
   '/xlsx',
@@ -133,20 +140,7 @@ exportRouter.get(
     ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
-    const { items } = await cardService.listCards(userId, filters, {
-      includeImages: false,
-      includeIdentities: false,
-    });
-    const buffer = await generateExcelBackup(items);
     const dateStamp = new Date().toISOString().slice(0, 10);
-
-    void auditService.record({
-      userId,
-      userEmail: req.authUser!.email,
-      action: 'export_xlsx',
-      detail: { count: items.length },
-      req,
-    });
 
     res.setHeader(
       'Content-Type',
@@ -156,7 +150,21 @@ exportRouter.get(
       'Content-Disposition',
       `attachment; filename="ncs-backup-${dateStamp}.xlsx"`
     );
-    res.send(buffer);
+
+    const batches = cardService.iterateCardsKeyset(userId, filters, {
+      batchSize: 200,
+      includeImages: false,
+      includeIdentities: false,
+    });
+    const { totalCards } = await streamExcelBackup(batches, res);
+
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: 'export_xlsx',
+      detail: { count: totalCards },
+      req,
+    });
   })
 );
 
@@ -173,29 +181,31 @@ exportRouter.get(
       .default('google')
       .parse(req.query.format);
     const filters = listCardsQuerySchema.parse({ ...req.query, limit: 200, offset: 0 });
-    const { items } = await cardService.listCards(userId, filters, {
-      includeImages: false,
-      includeNotes: false,
-      includeGifts: false,
-      includeIdentities: false,
-    });
-    const csv = generateCsvByFormat(formatParsed as CsvExportFormat, items);
     const dateStamp = new Date().toISOString().slice(0, 10);
-
-    void auditService.record({
-      userId,
-      userEmail: req.authUser!.email,
-      action: `export_csv_${formatParsed}`,
-      detail: { count: items.length },
-      req,
-    });
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="ncs-${formatParsed}-${dateStamp}.csv"`
     );
-    res.send(csv);
+
+    const batches = cardService.iterateCardsKeyset(userId, filters, {
+      batchSize: 200,
+      includeImages: false,
+      includeNotes: false,
+      includeGifts: false,
+      includeIdentities: false,
+    });
+    const { totalCards } = await streamCsvExport(formatParsed as CsvExportFormat, batches, res);
+    res.end();
+
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: `export_csv_${formatParsed}`,
+      detail: { count: totalCards },
+      req,
+    });
   })
 );
 
@@ -207,23 +217,24 @@ exportRouter.get(
   asyncHandler(async (req, res) => {
     ensureBatchExportAllowed(req);
     const userId = req.authUser!.id;
-    const backup = await buildFullAccountJsonBackup(userId);
     const dateStamp = new Date().toISOString().slice(0, 10);
-
-    void auditService.record({
-      userId,
-      userEmail: req.authUser!.email,
-      action: 'export_json_backup',
-      detail: { cards: backup.cards.length },
-      req,
-    });
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="ncs-full-backup-${dateStamp}.json"`
     );
-    res.send(JSON.stringify(backup, null, 2));
+
+    const { cardsCount } = await streamFullAccountJsonBackup(userId, res);
+    res.end();
+
+    void auditService.record({
+      userId,
+      userEmail: req.authUser!.email,
+      action: 'export_json_backup',
+      detail: { cards: cardsCount },
+      req,
+    });
   })
 );
 

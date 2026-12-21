@@ -3,9 +3,13 @@ import { env } from '../config/env.js';
 
 export const pool = new Pool({
   connectionString: env.DATABASE_URL,
-  max: 20,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
+  max: env.DB_POOL_MAX,
+  idleTimeoutMillis: 20_000,
+  connectionTimeoutMillis: 8_000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
+  statement_timeout: env.DB_STATEMENT_TIMEOUT_MS,
+  query_timeout: env.DB_STATEMENT_TIMEOUT_MS + 2_000,
   ssl:
     env.DATABASE_URL.includes('sslmode=require') ||
     env.DATABASE_URL.includes('neon.tech') ||
@@ -36,7 +40,14 @@ export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>)
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackErr) {
+      console.error(
+        '[DB Transaction Rollback Error]',
+        rollbackErr instanceof Error ? rollbackErr.message : rollbackErr
+      );
+    }
     throw error;
   } finally {
     client.release();

@@ -78,6 +78,7 @@ interface RawCardRow {
   ref_full_name?: string | null;
   ref_company_name?: string | null;
   total_count?: string;
+  updated_at_us?: string;
 }
 
 export interface ListCardsOptions {
@@ -86,6 +87,11 @@ export interface ListCardsOptions {
   includeNotes?: boolean;
   includeGifts?: boolean;
   includeIdentities?: boolean;
+}
+
+export interface KeysetIterateOptions extends ListCardsOptions {
+  batchSize?: number;
+  maxTotal?: number;
 }
 
 export function chunkArray<T>(items: T[], chunkSize: number): T[][] {
@@ -396,7 +402,11 @@ const CARD_BASE_COLUMNS_SQL = `
   synced_to_phone_at, created_at, updated_at
 `;
 
-function buildCardSelectSql(includeImages = true, includeTotalCount = false): string {
+function buildCardSelectSql(
+  includeImages = true,
+  includeTotalCount = false,
+  includeCursorTimestamp = false
+): string {
   return `
     SELECT
       c.id, c.company_id, c.referrer_id, c.full_name, c.english_name, c.nickname,
@@ -436,6 +446,10 @@ function buildCardSelectSql(includeImages = true, includeTotalCount = false): st
       ref.full_name AS ref_full_name,
       ref.company_name AS ref_company_name${
         includeTotalCount ? ',\n      COUNT(*) OVER()::text AS total_count' : ''
+      }${
+        includeCursorTimestamp
+          ? `,\n      to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at_us`
+          : ''
       }
     FROM cards c
     LEFT JOIN companies comp ON c.company_id = comp.id
@@ -805,17 +819,18 @@ export class CardService {
     return scored.map((s) => s.match);
   }
 
-  /**
-   * 多維度 pg_trgm 模糊搜尋與篩選（嚴格依 user_id 隔離）
-   */
-  public async listCards(
+  private buildListCardsFilterSql(
     userId: string,
-    filters: ListCardsQuery & { unsynced_only?: boolean },
-    options: ListCardsOptions = {}
-  ): Promise<{
-    items: CardRecord[];
-    total: number;
-  }> {
+    filters: Pick<
+      ListCardsQuery & { unsynced_only?: boolean },
+      'q' | 'starred' | 'needs_review' | 'tag_id' | 'unsynced_only'
+    >
+  ): {
+    whereClauses: string[];
+    values: unknown[];
+    orderBySql: string;
+    hasSearchQuery: boolean;
+  } {
     const whereClauses: string[] = ['c.user_id = $1::uuid'];
     const values: unknown[] = [userId];
 
@@ -840,9 +855,11 @@ export class CardService {
       );
     }
 
-    let orderBySql = 'c.is_starred DESC, c.updated_at DESC';
+    let orderBySql = 'c.is_starred DESC, c.updated_at DESC, c.id DESC';
+    let hasSearchQuery = false;
 
     if (filters.q && filters.q.trim().length > 0) {
+      hasSearchQuery = true;
       const q = filters.q.trim();
       values.push(q);
       const qIdx = values.length;
@@ -887,10 +904,26 @@ export class CardService {
           COALESCE(similarity(c.met_at, $${qIdx}), 0)
         ) DESC,
         c.is_starred DESC,
-        c.updated_at DESC
+        c.updated_at DESC,
+        c.id DESC
       `;
     }
 
+    return { whereClauses, values, orderBySql, hasSearchQuery };
+  }
+
+  /**
+   * 多維度 pg_trgm 模糊搜尋與篩選（嚴格依 user_id 隔離）
+   */
+  public async listCards(
+    userId: string,
+    filters: ListCardsQuery & { unsynced_only?: boolean },
+    options: ListCardsOptions = {}
+  ): Promise<{
+    items: CardRecord[];
+    total: number;
+  }> {
+    const { whereClauses, values, orderBySql } = this.buildListCardsFilterSql(userId, filters);
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
     const includeImages = options.includeImages !== false;
 
@@ -917,6 +950,93 @@ export class CardService {
       items,
       total,
     };
+  }
+
+  /**
+   * 大資料集微秒精準 Keyset 分頁批次迭代器（供串流匯出 VCF / CSV / XLSX / JSON 備份使用，記憶體常駐 O(batchSize)）
+   */
+  public async *iterateCardsKeyset(
+    userId: string,
+    filters: Pick<
+      ListCardsQuery & { unsynced_only?: boolean },
+      'q' | 'starred' | 'needs_review' | 'tag_id' | 'unsynced_only'
+    > = {},
+    options: KeysetIterateOptions = {}
+  ): AsyncGenerator<CardRecord[], void, undefined> {
+    const batchSize = Math.max(20, Math.min(500, options.batchSize ?? 200));
+    const maxTotal = Math.max(batchSize, options.maxTotal ?? 50_000);
+    const includeImages = options.includeImages !== false;
+
+    const { whereClauses, values, orderBySql, hasSearchQuery } = this.buildListCardsFilterSql(
+      userId,
+      filters
+    );
+
+    let yieldedTotal = 0;
+
+    if (hasSearchQuery) {
+      // 有關鍵字搜尋時保留 similarity 排序，改用分批 OFFSET 串流
+      const whereSql = `WHERE ${whereClauses.join(' AND ')}`;
+      let offset = 0;
+      while (yieldedTotal < maxTotal) {
+        const remaining = maxTotal - yieldedTotal;
+        const pageSize = Math.min(batchSize, remaining);
+        const limitIdx = values.length + 1;
+        const offsetIdx = values.length + 2;
+        const pageRes = await query<RawCardRow>(
+          `${buildCardSelectSql(includeImages, false, false)} ${whereSql} ORDER BY ${orderBySql} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+          [...values, pageSize, offset]
+        );
+        if (pageRes.rows.length === 0) break;
+        const hydrated = await this.hydrateRelations(pageRes.rows, options);
+        yield hydrated;
+        yieldedTotal += pageRes.rows.length;
+        if (pageRes.rows.length < pageSize) break;
+        offset += pageRes.rows.length;
+      }
+      return;
+    }
+
+    // 標準匯出／備份：使用 PostgreSQL 原生三元組 Keyset 游標 (is_starred, updated_at, id)，O(log N) 永不隨頁數變慢
+    let cursor: { isStarred: boolean; updatedAtUs: string; id: string } | null = null;
+    while (yieldedTotal < maxTotal) {
+      const remaining = maxTotal - yieldedTotal;
+      const pageSize = Math.min(batchSize, remaining);
+      const pageClauses = [...whereClauses];
+      const pageValues = [...values];
+
+      if (cursor) {
+        pageValues.push(cursor.isStarred, cursor.updatedAtUs, cursor.id);
+        const sIdx = pageValues.length - 2;
+        const uIdx = pageValues.length - 1;
+        const idIdx = pageValues.length;
+        pageClauses.push(
+          `(c.is_starred, c.updated_at, c.id) < ($${sIdx}::boolean, $${uIdx}::timestamptz, $${idIdx}::uuid)`
+        );
+      }
+
+      const limitIdx = pageValues.length + 1;
+      pageValues.push(pageSize);
+      const whereSql = `WHERE ${pageClauses.join(' AND ')}`;
+
+      const pageRes = await query<RawCardRow>(
+        `${buildCardSelectSql(includeImages, false, true)} ${whereSql} ORDER BY c.is_starred DESC, c.updated_at DESC, c.id DESC LIMIT $${limitIdx}`,
+        pageValues
+      );
+
+      if (pageRes.rows.length === 0) break;
+      const lastRow = pageRes.rows[pageRes.rows.length - 1];
+      cursor = {
+        isStarred: Boolean(lastRow.is_starred),
+        updatedAtUs: lastRow.updated_at_us ?? toIsoString(lastRow.updated_at),
+        id: lastRow.id,
+      };
+
+      const hydrated = await this.hydrateRelations(pageRes.rows, options);
+      yield hydrated;
+      yieldedTotal += pageRes.rows.length;
+      if (pageRes.rows.length < pageSize) break;
+    }
   }
 
   public async getCardById(userId: string, id: string): Promise<CardRecord | null> {
