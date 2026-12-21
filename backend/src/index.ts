@@ -105,14 +105,8 @@ const app = createApp();
 
 if (env.NODE_ENV !== 'test') {
   const startServer = async () => {
-    if (env.AUTO_MIGRATE) {
-      try {
-        await applySchema();
-      } catch (err) {
-        console.error('[NamecardSys] AUTO_MIGRATE failed (server will still start):', err);
-      }
-    }
-
+    // 先開始監聽，讓 Render health check (/api/health) 立即通過；
+    // migration 改背景執行，避免資料庫連線卡住時伺服器永遠不 listen 導致部署逾時。
     const server = app.listen(env.PORT, () => {
       console.log(`[NamecardSys] API server listening on http://localhost:${env.PORT}`);
       console.log(`[NamecardSys] Storage driver: ${env.STORAGE_DRIVER}`);
@@ -128,6 +122,15 @@ if (env.NODE_ENV !== 'test') {
 
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+
+    if (env.AUTO_MIGRATE) {
+      console.log('[NamecardSys] AUTO_MIGRATE starting in background...');
+      applySchema()
+        .then(() => console.log('[NamecardSys] AUTO_MIGRATE completed.'))
+        .catch((err) => {
+          console.error('[NamecardSys] AUTO_MIGRATE failed (server keeps running):', err);
+        });
+    }
   };
 
   void startServer();
