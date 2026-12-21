@@ -8,49 +8,44 @@ import {
   EyeOff,
   Gift,
   Loader2,
+  Pencil,
   Phone,
   Plus,
   Search,
+  Settings2,
   Sparkles,
   X,
 } from 'lucide-react';
 import type {
+  CardGift,
   CardRecord,
   GiftDirection,
   GiftPhotoAnalysisResult,
   MoeaEnrichmentResult,
 } from '../types';
-import { apiClient, type CreateGiftPayload } from '../services/api';
+import { apiClient, type CreateGiftPayload, type UpdateGiftPayload } from '../services/api';
 import { computeCompanyAge, formatCapitalInWan } from '../utils/format';
 import { getBirthdayWindow } from '../utils/birthday';
+import { useGiftOccasions } from '../utils/giftOccasions';
 import { GiftPhotoValuator } from './GiftPhotoValuator';
 
 interface WealthNetworkViewProps {
   cards: CardRecord[];
   isDemoMode: boolean;
   onAddGift: (cardId: string, payload: CreateGiftPayload) => Promise<void>;
+  onUpdateGift: (cardId: string, giftId: string, payload: UpdateGiftPayload) => Promise<void>;
   onSelectCard: (cardId: string, openGiftForm?: boolean) => void;
 }
-
-const GIFT_OCCASIONS = [
-  '全部',
-  '春節',
-  '端午',
-  '中秋',
-  '生日',
-  '開幕／升遷',
-  '拜訪伴手禮',
-  '婚喪喜慶',
-  '其他',
-];
 
 export function WealthNetworkView({
   cards,
   isDemoMode,
   onAddGift,
+  onUpdateGift,
   onSelectCard,
 }: WealthNetworkViewProps) {
   const todayStr = new Date().toISOString().slice(0, 10);
+  const { occasions, addOccasion, removeOccasion } = useGiftOccasions();
 
   // 1. 生日雷達（當日＋前後 7 日）
   const birthdayWindow = useMemo(() => getBirthdayWindow(cards, 7, 7), [cards]);
@@ -64,33 +59,26 @@ export function WealthNetworkView({
   const [giftOccasion, setGiftOccasion] = useState<string>('全部');
   const [giftDir, setGiftDir] = useState<'all' | GiftDirection>('all');
   const [showQuickGift, setShowQuickGift] = useState(false);
+  const [editingGift, setEditingGift] = useState<{ cardId: string; giftId: string } | null>(null);
   const [giftCardId, setGiftCardId] = useState<string>(cards[0]?.id ?? '');
   const [newDir, setNewDir] = useState<GiftDirection>('sent');
-  const [newOccasion, setNewOccasion] = useState<string>('中秋');
+  const [newOccasion, setNewOccasion] = useState<string>(occasions[2] ?? occasions[0] ?? '其他');
   const [newGiftName, setNewGiftName] = useState('');
   const [newGiftValue, setNewGiftValue] = useState('');
   const [newGiftDate, setNewGiftDate] = useState(todayStr);
   const [newGiftPhoto, setNewGiftPhoto] = useState<string | null>(null);
   const [newGiftNotes, setNewGiftNotes] = useState('');
   const [savingGift, setSavingGift] = useState(false);
-  const [hideGiftAmounts, setHideGiftAmounts] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('namecard_hide_gift_amounts') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  // 預設金額隱藏（每次開啟皆安全隱藏，點按後才顯示）
+  const [hideGiftAmounts, setHideGiftAmounts] = useState<boolean>(true);
+  // 預設僅顯示最近 2 筆禮尚往來紀錄
+  const [showAllGifts, setShowAllGifts] = useState(false);
+  // 自訂場合管理
+  const [managingOccasions, setManagingOccasions] = useState(false);
+  const [newOccasionDraft, setNewOccasionDraft] = useState('');
 
   const toggleHideGiftAmounts = () => {
-    setHideGiftAmounts((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('namecard_hide_gift_amounts', String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    setHideGiftAmounts((prev) => !prev);
   };
 
   // 3. 商工登記快查
@@ -144,27 +132,87 @@ export function WealthNetworkView({
     return { sentCount, sentSum, recCount, recSum };
   }, [filteredGifts]);
 
+  const filterOccasionOptions = useMemo(() => {
+    const merged = new Set<string>(occasions);
+    for (const g of allGifts) {
+      if (g.occasion) merged.add(g.occasion);
+    }
+    return ['全部', ...Array.from(merged)];
+  }, [occasions, allGifts]);
+
+  const formOccasionOptions = useMemo(() => {
+    if (newOccasion && !occasions.includes(newOccasion)) {
+      return [newOccasion, ...occasions];
+    }
+    return occasions;
+  }, [occasions, newOccasion]);
+
+  const visibleFilteredGifts = showAllGifts ? filteredGifts : filteredGifts.slice(0, 2);
+
+  const resetGiftForm = () => {
+    setEditingGift(null);
+    setNewDir('sent');
+    setNewOccasion(occasions.includes('中秋') ? '中秋' : (occasions[0] ?? '其他'));
+    setNewGiftName('');
+    setNewGiftValue('');
+    setNewGiftDate(todayStr);
+    setNewGiftPhoto(null);
+    setNewGiftNotes('');
+  };
+
+  const startEditGift = (g: CardGift) => {
+    setEditingGift({ cardId: g.card_id, giftId: g.id });
+    setGiftCardId(g.card_id);
+    setNewDir(g.direction);
+    setNewOccasion(g.occasion);
+    setNewGiftName(g.gift_name);
+    setNewGiftValue(g.estimated_value !== null ? String(g.estimated_value) : '');
+    setNewGiftDate(g.gift_date || todayStr);
+    setNewGiftPhoto(g.photo_url ?? null);
+    setNewGiftNotes(g.notes ?? '');
+    setShowQuickGift(true);
+  };
+
+  const handleAddCustomOccasion = () => {
+    const res = addOccasion(newOccasionDraft);
+    if (res.ok && res.name) {
+      setNewOccasion(res.name);
+      setNewOccasionDraft('');
+    }
+  };
+
+  const handleRemoveOccasion = (target: string) => {
+    if (!removeOccasion(target)) return;
+    if (newOccasion === target) {
+      const remaining = occasions.filter((o) => o !== target);
+      if (remaining[0]) setNewOccasion(remaining[0]);
+    }
+    if (giftOccasion === target) setGiftOccasion('全部');
+  };
+
   const handleQuickGiftSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetId = giftCardId || cards[0]?.id;
+    const targetId = editingGift?.cardId || giftCardId || cards[0]?.id;
     if (!targetId || !newGiftName.trim()) return;
     setSavingGift(true);
     try {
       const val = newGiftValue.trim() ? Number(newGiftValue.replace(/[^\d]/g, '')) : null;
-      await onAddGift(targetId, {
+      const payload: CreateGiftPayload = {
         direction: newDir,
-        occasion: newOccasion,
+        occasion: newOccasion.trim() || '其他',
         gift_name: newGiftName.trim(),
         quantity: 1,
         estimated_value: val !== null && Number.isFinite(val) ? val : null,
         gift_date: newGiftDate || todayStr,
         photo_url: newGiftPhoto,
         notes: newGiftNotes.trim() || null,
-      });
-      setNewGiftName('');
-      setNewGiftValue('');
-      setNewGiftPhoto(null);
-      setNewGiftNotes('');
+      };
+      if (editingGift) {
+        await onUpdateGift(editingGift.cardId, editingGift.giftId, payload);
+      } else {
+        await onAddGift(targetId, payload);
+      }
+      resetGiftForm();
       setShowQuickGift(false);
     } finally {
       setSavingGift(false);
@@ -339,7 +387,7 @@ export function WealthNetworkView({
               onChange={(e) => setGiftOccasion(e.target.value)}
               className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
             >
-              {GIFT_OCCASIONS.map((o) => (
+              {filterOccasionOptions.map((o) => (
                 <option key={o} value={o}>
                   {o === '全部' ? '全部場合' : o}
                 </option>
@@ -370,8 +418,14 @@ export function WealthNetworkView({
             <button
               type="button"
               onClick={() => {
-                if (!giftCardId && cards[0]) setGiftCardId(cards[0].id);
-                setShowQuickGift((v) => !v);
+                if (showQuickGift) {
+                  resetGiftForm();
+                  setShowQuickGift(false);
+                } else {
+                  resetGiftForm();
+                  if (!giftCardId && cards[0]) setGiftCardId(cards[0].id);
+                  setShowQuickGift(true);
+                }
               }}
               className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
             >
@@ -381,17 +435,33 @@ export function WealthNetworkView({
           </div>
         </div>
 
-        {/* 快速記一筆收送禮 */}
+        {/* 快速新增／編輯收送禮 */}
         {showQuickGift && (
           <form
             onSubmit={handleQuickGiftSubmit}
             className="mb-4 space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 dark:border-white/10 dark:bg-white/[0.04]"
           >
+            {editingGift && (
+              <div className="flex items-center justify-between rounded-lg bg-indigo-500/10 px-3 py-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                <span>正在修改收送禮紀錄</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetGiftForm();
+                    setShowQuickGift(false);
+                  }}
+                  className="text-[11px] underline cursor-pointer"
+                >
+                  取消編輯
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <select
                 value={giftCardId || cards[0]?.id || ''}
+                disabled={Boolean(editingGift)}
                 onChange={(e) => setGiftCardId(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 disabled:opacity-60 dark:border-white/10 dark:bg-[#111114] dark:text-white"
               >
                 {cards.length === 0 ? (
                   <option value="">尚無名片</option>
@@ -449,30 +519,91 @@ export function WealthNetworkView({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={newOccasion}
-                onChange={(e) => setNewOccasion(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-              >
-                {GIFT_OCCASIONS.filter((o) => o !== '全部').map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="date"
-                value={newGiftDate}
-                onChange={(e) => setNewGiftDate(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
-              />
-              <input
-                value={newGiftNotes}
-                onChange={(e) => setNewGiftNotes(e.target.value)}
-                placeholder="備註"
-                className="flex-1 min-w-[120px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-white"
-              />
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={newOccasion}
+                  onChange={(e) => setNewOccasion(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+                >
+                  {formOccasionOptions.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setManagingOccasions((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer ${
+                    managingOccasions
+                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-[#111114] dark:text-zinc-300'
+                  }`}
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  {managingOccasions ? '完成場合' : '管理場合'}
+                </button>
+                <input
+                  type="date"
+                  value={newGiftDate}
+                  onChange={(e) => setNewGiftDate(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-zinc-200"
+                />
+                <input
+                  value={newGiftNotes}
+                  onChange={(e) => setNewGiftNotes(e.target.value)}
+                  placeholder="備註"
+                  className="flex-1 min-w-[120px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                />
+              </div>
+
+              {managingOccasions && (
+                <div className="space-y-2 rounded-xl border border-indigo-500/25 bg-white p-2.5 dark:bg-[#111114]">
+                  <div className="flex flex-wrap gap-1.5">
+                    {occasions.map((occ) => (
+                      <span
+                        key={occ}
+                        className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-white/10 dark:bg-white/10 dark:text-zinc-200"
+                      >
+                        {occ}
+                        {occasions.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveOccasion(occ)}
+                            title={`刪除場合「${occ}」`}
+                            className="rounded-full p-0.5 hover:bg-rose-500 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={newOccasionDraft}
+                      onChange={(e) => setNewOccasionDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomOccasion();
+                        }
+                      }}
+                      placeholder="輸入新場合名稱，例：喬遷、尾牙、球敘"
+                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none dark:border-white/10 dark:bg-white/5 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomOccasion}
+                      disabled={!newOccasionDraft.trim()}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40 cursor-pointer"
+                    >
+                      新增場合
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <GiftPhotoValuator
@@ -482,19 +613,31 @@ export function WealthNetworkView({
               onAnalysisApplied={(res: GiftPhotoAnalysisResult) => {
                 if (res.gift_name) setNewGiftName(res.gift_name);
                 if (res.estimated_value !== null) setNewGiftValue(String(res.estimated_value));
-                if (res.suggested_occasion && GIFT_OCCASIONS.includes(res.suggested_occasion)) {
+                if (res.suggested_occasion && occasions.includes(res.suggested_occasion)) {
                   setNewOccasion(res.suggested_occasion);
                 }
               }}
             />
 
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              {editingGift && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetGiftForm();
+                    setShowQuickGift(false);
+                  }}
+                  className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 dark:border-white/10 dark:text-zinc-300 cursor-pointer"
+                >
+                  取消
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={savingGift || !newGiftName.trim() || cards.length === 0}
                 className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-40 cursor-pointer"
               >
-                {savingGift ? '儲存中...' : '儲存紀錄'}
+                {savingGift ? '儲存中...' : editingGift ? '儲存修改' : '儲存紀錄'}
               </button>
             </div>
           </form>
@@ -524,58 +667,93 @@ export function WealthNetworkView({
             此篩選條件下尚無禮尚往來紀錄。
           </p>
         ) : (
-          <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto dark:divide-white/5">
-            {filteredGifts.map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() => onSelectCard(g.card_id, false)}
-                className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:opacity-80 cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {g.photo_url && (
-                    <img
-                      src={g.photo_url}
-                      alt=""
-                      className="h-10 w-10 shrink-0 rounded-lg object-cover border border-black/10 dark:border-white/10"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                          g.direction === 'sent'
-                            ? 'bg-rose-500/15 text-rose-500'
-                            : 'bg-indigo-500/15 text-indigo-500'
-                        }`}
-                      >
-                        {g.direction === 'sent' ? '送出' : '收到'}
-                      </span>
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">
-                        {g.card_full_name}
-                      </span>
-                      <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-                        · {g.occasion}
-                      </span>
+          <>
+            <div className="divide-y divide-slate-100 dark:divide-white/5">
+              {visibleFilteredGifts.map((g) => (
+                <div
+                  key={g.id}
+                  className="flex items-center justify-between gap-2 py-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectCard(g.card_id, false)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left hover:opacity-80 cursor-pointer"
+                  >
+                    {g.photo_url && (
+                      <img
+                        src={g.photo_url}
+                        alt=""
+                        className="h-10 w-10 shrink-0 rounded-lg object-cover border border-black/10 dark:border-white/10"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            g.direction === 'sent'
+                              ? 'bg-rose-500/15 text-rose-500'
+                              : 'bg-indigo-500/15 text-indigo-500'
+                          }`}
+                        >
+                          {g.direction === 'sent' ? '送出' : '收到'}
+                        </span>
+                        <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                          {g.card_full_name}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-slate-400 dark:text-zinc-500">
+                          · {g.occasion}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-zinc-300">
+                        {g.gift_name}
+                      </p>
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-zinc-300">
-                      {g.gift_name}
-                    </p>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <div className="text-right">
+                      {g.estimated_value !== null && (
+                        <p className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
+                          {hideGiftAmounts ? 'NT$ ••••' : `$${g.estimated_value.toLocaleString()}`}
+                        </p>
+                      )}
+                      <p className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">
+                        {g.gift_date}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => startEditGift(g)}
+                      title="修改此筆禮品紀錄"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-500/15 hover:text-indigo-500 cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-                <div className="shrink-0 text-right">
-                  {g.estimated_value !== null && (
-                    <p className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
-                      {hideGiftAmounts ? 'NT$ ••••' : `$${g.estimated_value.toLocaleString()}`}
-                    </p>
-                  )}
-                  <p className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">
-                    {g.gift_date}
-                  </p>
-                </div>
+              ))}
+            </div>
+
+            {filteredGifts.length > 2 && (
+              <button
+                type="button"
+                onClick={() => setShowAllGifts((v) => !v)}
+                className="mt-2 flex w-full items-center justify-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/70 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-300 dark:hover:bg-white/10 cursor-pointer"
+              >
+                {showAllGifts ? (
+                  <>
+                    收合至最近 2 筆
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    展開全部紀錄（共 {filteredGifts.length} 筆）
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
               </button>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </section>
 

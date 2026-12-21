@@ -44,6 +44,9 @@ export interface SocialLinks {
   line: string | null;
   linkedin: string | null;
   wechat: string | null;
+  facebook?: string | null;
+  instagram?: string | null;
+  whatsapp?: string | null;
 }
 
 export interface CropPoint {

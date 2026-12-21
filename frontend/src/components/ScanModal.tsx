@@ -122,6 +122,12 @@ export function ScanModal({
   const [email, setEmail] = useState('');
   const [website, setWebsite] = useState('');
   const [address, setAddress] = useState('');
+  const [lineId, setLineId] = useState('');
+  const [wechatId, setWechatId] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [linkedin, setLinkedin] = useState('');
+  const [facebook, setFacebook] = useState('');
+  const [instagram, setInstagram] = useState('');
   const [metAt, setMetAt] = useState('');
   const [industry, setIndustry] = useState('');
   const [rawOcrText, setRawOcrText] = useState<string | null>(null);
@@ -156,6 +162,12 @@ export function ScanModal({
     setEmail('');
     setWebsite('');
     setAddress('');
+    setLineId('');
+    setWechatId('');
+    setWhatsapp('');
+    setLinkedin('');
+    setFacebook('');
+    setInstagram('');
     setMetAt('');
     setIndustry('');
     setRawOcrText(null);
@@ -353,6 +365,12 @@ export function ScanModal({
       setEmail(res.extracted.emails[0] ?? '');
       setWebsite(res.extracted.website ?? '');
       setAddress(res.extracted.address ?? '');
+      setLineId(res.extracted.social_links?.line ?? '');
+      setWechatId(res.extracted.social_links?.wechat ?? '');
+      setWhatsapp(res.extracted.social_links?.whatsapp ?? '');
+      setLinkedin(res.extracted.social_links?.linkedin ?? '');
+      setFacebook(res.extracted.social_links?.facebook ?? '');
+      setInstagram(res.extracted.social_links?.instagram ?? '');
       setIndustry(res.extracted.industry_category ?? '');
       setRawOcrText(res.extracted.raw_ocr_text);
       setAiConfidence(res.extracted.ai_confidence);
@@ -413,6 +431,9 @@ export function ScanModal({
       setEmail(parsed.emails[0] ?? '');
       setWebsite(parsed.website ?? '');
       setAddress(parsed.address ?? '');
+      setLineId(parsed.social_links?.line ?? '');
+      setWechatId(parsed.social_links?.wechat ?? '');
+      setLinkedin(parsed.social_links?.linkedin ?? '');
       setRawOcrText(parsed.raw_ocr_text || null);
       setAiConfidence(parsed.ai_confidence);
       setNeedsReview(true);
@@ -501,7 +522,14 @@ export function ScanModal({
         company_tax_id: cleanTax.length === 8 ? cleanTax : null,
         phones,
         emails: email.trim() ? [email.trim()] : [],
-        social_links: { line: null, linkedin: null, wechat: null },
+        social_links: {
+          line: lineId.trim() || null,
+          wechat: wechatId.trim() || null,
+          whatsapp: whatsapp.trim() || null,
+          linkedin: linkedin.trim() || null,
+          facebook: facebook.trim() || null,
+          instagram: instagram.trim() || null,
+        },
         website: website.trim() || null,
         address: address.trim() || null,
         front_image_url: frontImageUrl,
@@ -1129,6 +1157,57 @@ export function ScanModal({
                   <input
                     value={industry}
                     onChange={(e) => setIndustry(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">LINE ID</span>
+                  <input
+                    value={lineId}
+                    onChange={(e) => setLineId(e.target.value)}
+                    placeholder="例：@company 或 ID"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">WeChat（微信）</span>
+                  <input
+                    value={wechatId}
+                    onChange={(e) => setWechatId(e.target.value)}
+                    placeholder="微信號"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">WhatsApp</span>
+                  <input
+                    value={whatsapp}
+                    onChange={(e) => setWhatsapp(e.target.value)}
+                    placeholder="號碼或連結"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-600">LinkedIn / FB / IG</span>
+                  <input
+                    value={linkedin || facebook || instagram}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (/facebook\.com|fb\.com/i.test(val)) {
+                        setFacebook(val);
+                        setLinkedin('');
+                        setInstagram('');
+                      } else if (/instagram\.com|^@/i.test(val)) {
+                        setInstagram(val);
+                        setLinkedin('');
+                        setFacebook('');
+                      } else {
+                        setLinkedin(val);
+                        setFacebook('');
+                        setInstagram('');
+                      }
+                    }}
+                    placeholder="LinkedIn / Facebook / IG"
                     className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                   />
                 </label>

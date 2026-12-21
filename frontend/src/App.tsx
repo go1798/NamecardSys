@@ -21,6 +21,7 @@ import {
   type CreateGiftPayload,
   type HealthStatus,
   type ProfileUpsertPayload,
+  type UpdateGiftPayload,
 } from './services/api';
 import { downloadOfflineCsvFallback, downloadVCardFile } from './utils/vcardClient';
 import { exportBirthdaysIcs, getUpcomingBirthdays } from './utils/birthday';
@@ -636,6 +637,46 @@ export function App() {
     showToast('已新增收送禮紀錄');
   };
 
+  const handleUpdateGift = async (
+    cardId: string,
+    giftId: string,
+    payload: UpdateGiftPayload
+  ) => {
+    let updated: CardGift | null = null;
+    if (isDemoMode) {
+      const now = new Date().toISOString();
+      const applyLocal = (list: CardRecord[]) =>
+        list.map((c) =>
+          c.id === cardId
+            ? {
+                ...c,
+                gifts: (c.gifts ?? []).map((g) =>
+                  g.id === giftId ? { ...g, ...payload, updated_at: now } : g
+                ),
+              }
+            : c
+        );
+      setCards(applyLocal);
+      setAllUnfilteredCards(applyLocal);
+      showToast('已更新收送禮紀錄');
+      return;
+    }
+
+    updated = await apiClient.updateGift(cardId, giftId, payload);
+    const apply = (list: CardRecord[]) =>
+      list.map((c) =>
+        c.id === cardId
+          ? {
+              ...c,
+              gifts: (c.gifts ?? []).map((g) => (g.id === giftId && updated ? updated : g)),
+            }
+          : c
+      );
+    setCards(apply);
+    setAllUnfilteredCards(apply);
+    showToast('已更新收送禮紀錄');
+  };
+
   const handleDeleteGift = async (cardId: string, giftId: string) => {
     if (!isDemoMode) await apiClient.deleteGift(cardId, giftId);
     const apply = (list: CardRecord[]) =>
@@ -1080,6 +1121,7 @@ export function App() {
                 onAddNote={handleAddNote}
                 onDeleteNote={handleDeleteNote}
                 onAddGift={handleAddGift}
+                onUpdateGift={handleUpdateGift}
                 onDeleteGift={handleDeleteGift}
                 onOpenVoiceForCard={(cardId) => {
                   setVoiceTargetCardId(cardId);
@@ -1110,6 +1152,7 @@ export function App() {
             cards={statsSource}
             isDemoMode={isDemoMode}
             onAddGift={handleAddGift}
+            onUpdateGift={handleUpdateGift}
             onSelectCard={handleSelectCard}
           />
         </div>

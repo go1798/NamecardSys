@@ -1,6 +1,6 @@
 import { query } from '../db/pool.js';
 import type { CardGift, GiftDirection } from '../types/index.js';
-import type { CreateGiftInput } from '../schemas/validation.js';
+import type { CreateGiftInput, UpdateGiftInput } from '../schemas/validation.js';
 
 interface RawGiftRow {
   id: string;
@@ -111,6 +111,49 @@ export class GiftService {
       ]
     );
     return mapGiftRow(res.rows[0]);
+  }
+
+  public async updateGift(
+    cardId: string,
+    giftId: string,
+    input: UpdateGiftInput
+  ): Promise<CardGift | null> {
+    const fields: string[] = [];
+    const values: unknown[] = [];
+
+    const push = (col: string, val: unknown, cast = '') => {
+      values.push(val);
+      fields.push(`${col} = $${values.length}${cast}`);
+    };
+
+    if (input.direction !== undefined) push('direction', input.direction);
+    if (input.occasion !== undefined) push('occasion', input.occasion);
+    if (input.gift_name !== undefined) push('gift_name', input.gift_name);
+    if (input.quantity !== undefined) push('quantity', input.quantity);
+    if (input.estimated_value !== undefined) push('estimated_value', input.estimated_value);
+    if (input.gift_date !== undefined) push('gift_date', input.gift_date, '::date');
+    if (input.photo_url !== undefined) push('photo_url', input.photo_url);
+    if (input.notes !== undefined) push('notes', input.notes);
+
+    if (fields.length === 0) {
+      const existing = await query<RawGiftRow>(
+        `SELECT * FROM card_gifts WHERE id = $1::uuid AND card_id = $2::uuid LIMIT 1`,
+        [giftId, cardId]
+      );
+      return existing.rows[0] ? mapGiftRow(existing.rows[0]) : null;
+    }
+
+    values.push(giftId, cardId);
+    const res = await query<RawGiftRow>(
+      `
+      UPDATE card_gifts
+      SET ${fields.join(', ')}
+      WHERE id = $${values.length - 1}::uuid AND card_id = $${values.length}::uuid
+      RETURNING *
+      `,
+      values
+    );
+    return res.rows[0] ? mapGiftRow(res.rows[0]) : null;
   }
 
   public async deleteGift(cardId: string, giftId: string): Promise<boolean> {

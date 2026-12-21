@@ -71,7 +71,14 @@ export function parseVcfToCards(vcfContent: string): CreateCardInput[] {
     let birthday: string | null = null;
     let birthdayYearKnown = true;
     const noteLines: string[] = [];
-    const social = { line: null as string | null, linkedin: null as string | null, wechat: null as string | null };
+    const social = {
+      line: null as string | null,
+      linkedin: null as string | null,
+      wechat: null as string | null,
+      facebook: null as string | null,
+      instagram: null as string | null,
+      whatsapp: null as string | null,
+    };
 
     for (const line of lines) {
       const colonIdx = line.indexOf(':');

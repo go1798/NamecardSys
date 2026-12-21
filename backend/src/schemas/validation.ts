@@ -11,8 +11,11 @@ export const socialLinksSchema = z
     line: z.string().trim().max(128).nullable().optional().transform((v) => v || null),
     linkedin: z.string().trim().max(256).nullable().optional().transform((v) => v || null),
     wechat: z.string().trim().max(128).nullable().optional().transform((v) => v || null),
+    facebook: z.string().trim().max(256).nullable().optional().transform((v) => v || null),
+    instagram: z.string().trim().max(128).nullable().optional().transform((v) => v || null),
+    whatsapp: z.string().trim().max(64).nullable().optional().transform((v) => v || null),
   })
-  .default({ line: null, linkedin: null, wechat: null });
+  .default({ line: null, linkedin: null, wechat: null, facebook: null, instagram: null, whatsapp: null });
 
 export const cropPointSchema = z.object({
   x: z.number().finite(),
@@ -73,7 +76,14 @@ export const createCardSchema = z.object({
     }),
   phones: z.array(phoneEntrySchema).default([]),
   emails: z.array(z.string().trim().email().max(255)).default([]),
-  social_links: socialLinksSchema.optional().default({ line: null, linkedin: null, wechat: null }),
+  social_links: socialLinksSchema.optional().default({
+    line: null,
+    linkedin: null,
+    wechat: null,
+    facebook: null,
+    instagram: null,
+    whatsapp: null,
+  }),
   website: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
   address: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
   front_image_url: z.string().nullable().optional().transform((v) => v || null),
@@ -191,6 +201,8 @@ export const createGiftSchema = z.object({
   notes: z.string().trim().max(1000).nullable().optional().transform((v) => v || null),
 });
 
+export const updateGiftSchema = createGiftSchema.partial();
+
 export const createProfileSchema = z.object({
   slug: z
     .string()
@@ -232,7 +244,14 @@ export const createProfileSchema = z.object({
   emails: z.array(z.string().trim().email().max(255)).default([]),
   website: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
   address: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
-  social_links: socialLinksSchema.optional().default({ line: null, linkedin: null, wechat: null }),
+  social_links: socialLinksSchema.optional().default({
+    line: null,
+    linkedin: null,
+    wechat: null,
+    facebook: null,
+    instagram: null,
+    whatsapp: null,
+  }),
   bio: z.string().trim().max(600).nullable().optional().transform((v) => v || null),
   is_default: z.boolean().default(false),
   is_public: z.boolean().default(true),
@@ -252,5 +271,6 @@ export type ListCardsQuery = z.infer<typeof listCardsQuerySchema>;
 export type CreateNoteInput = z.infer<typeof createNoteSchema>;
 export type CreateTagInput = z.infer<typeof createTagSchema>;
 export type CreateGiftInput = z.infer<typeof createGiftSchema>;
+export type UpdateGiftInput = z.infer<typeof updateGiftSchema>;
 export type CreateProfileInput = z.infer<typeof createProfileSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;

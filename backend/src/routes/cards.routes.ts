@@ -8,6 +8,7 @@ import {
   listCardsQuerySchema,
   selectCompanySchema,
   updateCardSchema,
+  updateGiftSchema,
   uuidParamSchema,
 } from '../schemas/validation.js';
 import { cardService } from '../services/card.service.js';
@@ -224,6 +225,28 @@ cardsRouter.post(
     const payload = createGiftSchema.parse(req.body);
     const gift = await giftService.addGift(id, payload);
     res.status(201).json(gift);
+  })
+);
+
+/**
+ * PATCH /api/cards/:id/gifts/:giftId
+ */
+cardsRouter.patch(
+  '/:id/gifts/:giftId',
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { id } = uuidParamSchema.parse({ id: req.params.id });
+    const { id: giftId } = uuidParamSchema.parse({ id: req.params.giftId });
+    const card = await cardService.getCardById(userId, id);
+    if (!card) {
+      throw new HttpError(404, '找不到指定的名片');
+    }
+    const payload = updateGiftSchema.parse(req.body);
+    const updated = await giftService.updateGift(id, giftId, payload);
+    if (!updated) {
+      throw new HttpError(404, '找不到指定的收送禮紀錄');
+    }
+    res.json(updated);
   })
 );
 

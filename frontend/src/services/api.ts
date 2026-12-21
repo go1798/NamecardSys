@@ -123,6 +123,8 @@ export interface CreateGiftPayload {
   notes?: string | null;
 }
 
+export type UpdateGiftPayload = Partial<CreateGiftPayload>;
+
 export interface HealthStatus {
   ok: boolean;
   ai_configured?: boolean;
@@ -515,6 +517,13 @@ export const apiClient = {
   async addGift(cardId: string, payload: CreateGiftPayload): Promise<CardGift> {
     return apiFetch(`/cards/${cardId}/gifts`, {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateGift(cardId: string, giftId: string, payload: UpdateGiftPayload): Promise<CardGift> {
+    return apiFetch(`/cards/${cardId}/gifts/${giftId}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
   },

@@ -60,11 +60,16 @@ const COMPANY_SUFFIXES = [
   '企業有限公司',
   '實業有限公司',
   '企業社',
+  '企業行',
   '工程行',
+  '商號',
   '商行',
   '實業社',
   '工作室',
+  '設計社',
   '事務所',
+  '茶行',
+  '藥局',
   '商店',
   '行號',
 ];
@@ -489,14 +494,19 @@ export class MoeaGcisService {
       return { match_status: 'not_found', selected: null, candidates: [] };
     }
 
-    // 平行查詢存續中的公司與商業行號
+    // 平行查詢存續中的公司與商業行號（商號查詢若帶狀態碼無果，自動放寬重查再於程式端過濾存續狀態）
     const companyUrl = `${GCIS_ENDPOINTS.companyByName}?$format=json&$filter=Company_Name like ${encodeURIComponent(keyword)} and Company_Status eq 01&$top=10`;
-    const bizUrl = `${GCIS_ENDPOINTS.businessByName}?$format=json&$filter=Business_Name like ${encodeURIComponent(keyword)} and Business_Current_Status eq 01&$top=10`;
+    const bizUrlStrict = `${GCIS_ENDPOINTS.businessByName}?$format=json&$filter=Business_Name like ${encodeURIComponent(keyword)} and Business_Current_Status eq 01&$top=10`;
+    const bizUrlRelaxed = `${GCIS_ENDPOINTS.businessByName}?$format=json&$filter=Business_Name like ${encodeURIComponent(keyword)}&$top=12`;
 
-    const [companyRows, bizRows] = await Promise.all([
+    let [companyRows, bizRows] = await Promise.all([
       this.fetchGcisJson(companyUrl),
-      this.fetchGcisJson(bizUrl),
+      this.fetchGcisJson(bizUrlStrict),
     ]);
+
+    if (bizRows.length === 0) {
+      bizRows = await this.fetchGcisJson(bizUrlRelaxed);
+    }
 
     const rawCandidates: CandidateCompany[] = [
       ...companyRows.map((r) => normalizeCompanyRow(r)),
@@ -521,9 +531,30 @@ export class MoeaGcisService {
     const top = scored[0];
     const second = scored[1];
 
-    // 若最佳候選為公司且有統編，補抓所營事業項目
+    // 若最佳候選為公司且有統編，補抓所營事業項目；若為商號且缺詳情（負責人/資本額/營業項目），自動二次補查商業登記詳情
     if (top.entity_type === 'company' && top.tax_id && top.business_items.length === 0) {
       top.business_items = await this.fetchCompanyBusinessItems(top.tax_id);
+    } else if (
+      top.entity_type === 'business' &&
+      top.tax_id &&
+      (!top.representative || top.paid_in_capital === null || top.business_items.length === 0)
+    ) {
+      const bizDetailUrl = `${GCIS_ENDPOINTS.businessByTaxId}?$format=json&$filter=President_No eq ${encodeURIComponent(top.tax_id)}`;
+      const bizDetailRows = await this.fetchGcisJson(bizDetailUrl);
+      if (bizDetailRows.length > 0) {
+        const detailed = normalizeBusinessRow(bizDetailRows[0]);
+        top.representative = detailed.representative ?? top.representative;
+        top.authorized_capital = detailed.authorized_capital ?? top.authorized_capital;
+        top.paid_in_capital = detailed.paid_in_capital ?? top.paid_in_capital;
+        top.established_date = detailed.established_date ?? top.established_date;
+        top.registered_address = detailed.registered_address ?? top.registered_address;
+        if (detailed.business_items.length > 0) {
+          top.business_items = detailed.business_items;
+        }
+        if (detailed.registration_status) {
+          top.registration_status = detailed.registration_status;
+        }
+      }
     }
 
     // 判斷是否為同名／同分多筆行號需人工切換

@@ -6,11 +6,9 @@ import {
   ChevronRight,
   CreditCard,
   FlipHorizontal2,
-  Mic,
   Pencil,
   Plus,
   QrCode,
-  ScanLine,
   Search,
   Send,
 } from 'lucide-react';
@@ -29,8 +27,8 @@ interface HomeViewProps {
   alertCount: number;
   onQuickSearch: (keyword: string) => void;
   onOpenNotifications: () => void;
-  onOpenVoiceMemo: () => void;
-  onOpenQuickScan: () => void;
+  onOpenVoiceMemo?: () => void;
+  onOpenQuickScan?: () => void;
   onEditProfile: (profile: MyProfile | null) => void;
   onShareProfile: (profile: MyProfile, mode: 'qr' | 'share') => void;
   onGoToFolder: (preset?: { starred?: boolean; needs_review?: boolean; tag_id?: string }) => void;
@@ -44,8 +42,6 @@ export function HomeView({
   alertCount,
   onQuickSearch,
   onOpenNotifications,
-  onOpenVoiceMemo,
-  onOpenQuickScan,
   onEditProfile,
   onShareProfile,
   onGoToFolder,
@@ -151,12 +147,19 @@ export function HomeView({
         </button>
       </div>
 
-      {/* 個人問候語 */}
+      {/* 個人問候語（含預設數位名片職稱） */}
       <div>
         <p className="text-base font-medium text-slate-400 dark:text-zinc-400">你好，</p>
-        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-          {defaultProfile?.full_name || 'NCS鑫雲人脈用戶'}
-        </h1>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            {defaultProfile?.full_name || 'NCS鑫雲人脈用戶'}
+          </h1>
+          {defaultProfile?.title && (
+            <span className="text-base font-bold text-indigo-600 dark:text-indigo-400">
+              {defaultProfile.title}
+            </span>
+          )}
+        </div>
       </div>
 
       {showStats && (
@@ -171,37 +174,6 @@ export function HomeView({
           />
         </Suspense>
       )}
-
-      {/* 兩張高頻 AI 快捷功能卡（對齊參考圖左右並排） */}
-      <div className="grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={onOpenVoiceMemo}
-          className="flex flex-col items-start rounded-2xl border border-slate-200/80 bg-white p-4 text-left transition hover:border-sky-400/60 active:scale-[0.98] dark:border-white/5 dark:bg-[#18181b] dark:hover:bg-[#1f1f23] cursor-pointer"
-        >
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100 text-sky-600 dark:bg-sky-200/90 dark:text-sky-700">
-            <Mic className="h-5 w-5" />
-          </div>
-          <p className="mt-3 text-sm font-bold text-slate-900 dark:text-white">語音轉文字</p>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
-            AI 拜訪摘要與跟進
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenQuickScan}
-          className="flex flex-col items-start rounded-2xl border border-slate-200/80 bg-white p-4 text-left transition hover:border-purple-400/60 active:scale-[0.98] dark:border-white/5 dark:bg-[#18181b] dark:hover:bg-[#1f1f23] cursor-pointer"
-        >
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-100 text-purple-600 dark:bg-purple-200/90 dark:text-purple-700">
-            <ScanLine className="h-5 w-5" />
-          </div>
-          <p className="mt-3 text-sm font-bold text-slate-900 dark:text-white">高精度識別</p>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
-            即時抓邊＋商工補齊
-          </p>
-        </button>
-      </div>
 
       {/* 我的數位名片（多身份切換與分享大卡） */}
       <section className="space-y-3">

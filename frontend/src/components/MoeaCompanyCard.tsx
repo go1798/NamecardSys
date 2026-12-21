@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Briefcase,
   Building2,
@@ -31,9 +31,15 @@ export function MoeaCompanyCard({
   onSelectCandidate,
   onResync,
 }: MoeaCompanyCardProps) {
+  const [expanded, setExpanded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [selectingTaxId, setSelectingTaxId] = useState<string | null>(null);
   const [itemsExpanded, setItemsExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+    setItemsExpanded(false);
+  }, [card.id]);
 
   const company = card.company;
   const matchMeta = company
@@ -42,6 +48,7 @@ export function MoeaCompanyCard({
   const companyAge = computeCompanyAge(company?.established_date);
 
   const handleResync = async () => {
+    setExpanded(true);
     setSyncing(true);
     try {
       await onResync();
@@ -61,17 +68,36 @@ export function MoeaCompanyCard({
 
   return (
     <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#18181b]">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-white/10">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setExpanded((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded((v) => !v);
+          }
+        }}
+        className={`flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
+          expanded ? 'pb-4 border-b border-slate-100 dark:border-white/10' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400">
             <ShieldCheck className="h-4 w-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               台灣經濟部商工登記情報
             </h3>
-            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              經濟部公開商工資料自動比對
+            <p className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
+              {company
+                ? `${ENTITY_TYPE_LABEL[company.entity_type]} · ${
+                    company.paid_in_capital || company.authorized_capital
+                      ? `資本額 ${formatCapitalInWan(company.paid_in_capital ?? company.authorized_capital)}`
+                      : company.registration_status || '點擊展開查看詳情'
+                  }`
+                : '點擊展開或重查商工與商號登記情報'}
             </p>
           </div>
         </div>
@@ -84,17 +110,25 @@ export function MoeaCompanyCard({
           </span>
           <button
             type="button"
-            onClick={handleResync}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleResync();
+            }}
             disabled={syncing}
             className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             重查
           </button>
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-zinc-300">
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </span>
         </div>
       </div>
 
-      {!company ? (
+      {expanded && (
+        <>
+          {!company ? (
         <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
           尚未連結經濟部商工資料。填寫統一編號或台灣公司全銜後點擊「重查」即可自動補齊。
         </div>
@@ -261,7 +295,16 @@ export function MoeaCompanyCard({
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          cand.entity_type === 'business'
+                            ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                            : 'bg-teal-500/15 text-teal-700 dark:text-teal-300'
+                        }`}
+                      >
+                        {ENTITY_TYPE_LABEL[cand.entity_type]}
+                      </span>
                       <span className="font-bold text-slate-900 dark:text-white">
                         {cand.official_name}
                       </span>
@@ -308,6 +351,8 @@ export function MoeaCompanyCard({
             })}
           </div>
         </div>
+      )}
+        </>
       )}
     </section>
   );
