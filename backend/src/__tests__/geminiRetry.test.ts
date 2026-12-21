@@ -7,6 +7,10 @@ import {
   resetGeminiModelCooldowns,
   toFriendlyGeminiError,
 } from '../services/geminiRetry.js';
+import {
+  buildFastVisionThinkingConfig,
+  normalizeExtractedCard,
+} from '../services/geminiVision.service.js';
 import { HttpError } from '../middleware/errorHandler.js';
 
 const noopSleep = async () => {};
@@ -207,5 +211,52 @@ describe('geminiRetry', () => {
     );
 
     assert.equal(calls, 1);
+  });
+
+  it('單次呼叫逾時（attemptTimeoutMs）會立即標記冷卻並切換至下一個快速備援模型', async () => {
+    const calledModels: string[] = [];
+    const result = await callGeminiWithRetry(
+      async (model) => {
+        calledModels.push(model);
+        if (model === 'slow-model') {
+          await new Promise((r) => setTimeout(r, 150));
+          return 'too-late';
+        }
+        return `fast:${model}`;
+      },
+      {
+        primaryModel: 'slow-model',
+        fallbackModels: ['fast-model'],
+        includeDefaultFallbacks: false,
+        maxAttemptsPerModel: 2,
+        attemptTimeoutMs: 30,
+        sleep: noopSleep,
+      }
+    );
+
+    assert.equal(result, 'fast:fast-model');
+    assert.deepEqual(calledModels, ['slow-model', 'fast-model']);
+  });
+
+  it('buildFastVisionThinkingConfig 僅對 Gemini 2.5 Flash 系列關閉思考，並於略過 raw_ocr_text 時自動組裝搜尋索引', () => {
+    assert.deepEqual(buildFastVisionThinkingConfig('gemini-2.5-flash-lite'), {
+      thinkingBudget: 0,
+      includeThoughts: false,
+    });
+    assert.deepEqual(buildFastVisionThinkingConfig('gemini-2.5-flash'), {
+      thinkingBudget: 0,
+      includeThoughts: false,
+    });
+    assert.equal(buildFastVisionThinkingConfig('gemini-2.0-flash'), undefined);
+
+    const card = normalizeExtractedCard({
+      full_name: '林劍鑫',
+      company_name: '超湛國際生技事業股份有限公司',
+      titles: ['總經理'],
+      raw_ocr_text: null,
+      ai_confidence: 0.94,
+    });
+    assert.ok(card.raw_ocr_text?.includes('林劍鑫'));
+    assert.ok(card.raw_ocr_text?.includes('超湛國際生技事業股份有限公司'));
   });
 });

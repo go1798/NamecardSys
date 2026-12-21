@@ -278,6 +278,11 @@ export const addIdentityBodySchema = createCardSchema.extend({
   keep_old_as_historical: z.boolean().default(true),
 });
 
+export const batchAddTagsSchema = z.object({
+  card_ids: z.array(z.string().uuid('無效的名片 ID')).min(1, '請至少選取 1 張名片').max(500),
+  tag_ids: z.array(z.string().uuid('無效的分組標籤 ID')).min(1, '請至少選擇 1 個分組標籤').max(50),
+});
+
 export type CreateCardInput = z.infer<typeof createCardSchema>;
 export type UpdateCardInput = z.infer<typeof updateCardSchema>;
 export type ListCardsQuery = z.infer<typeof listCardsQuerySchema>;

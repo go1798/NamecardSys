@@ -489,6 +489,19 @@ export const apiClient = {
     });
   },
 
+  async batchAddTags(
+    cardIds: string[],
+    tagIds: string[]
+  ): Promise<{ ok: boolean; added: number }> {
+    return apiFetch('/cards/batch-tags', {
+      method: 'POST',
+      body: JSON.stringify({
+        card_ids: cardIds,
+        tag_ids: tagIds,
+      }),
+    });
+  },
+
   async addCardIdentity(
     targetCardId: string,
     payload: AddIdentityPayload

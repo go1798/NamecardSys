@@ -35,11 +35,17 @@ scanRouter.post(
       throw new HttpError(400, '請至少上傳名片正面圖檔（欄位名稱：front）');
     }
 
-    // 1. 平行上傳圖檔至物件儲存
-    const [frontStored, backStored] = await Promise.all([
+    // 1. 平行處理圖檔上傳與配額預檢（省下 1 輪循序等待；管理員無上限直接跳過 DB 配額查詢）
+    const [frontStored, backStored, quotaError] = await Promise.all([
       storageService.uploadImage(frontFile.buffer, frontFile.mimetype, 'front'),
       backFile
         ? storageService.uploadImage(backFile.buffer, backFile.mimetype, 'back')
+        : Promise.resolve(null),
+      req.authUser!.role !== 'admin'
+        ? userService
+            .assertAiScanQuotaAvailable(userId)
+            .then(() => null)
+            .catch((err) => (err instanceof Error ? err : new Error('本月 AI 掃描配額已用完')))
         : Promise.resolve(null),
     ]);
 
@@ -55,16 +61,11 @@ scanRouter.post(
       );
     }
 
-    // 先預檢當月配額（管理員無上限直接跳過 DB 查詢；一般成員待 AI 成功後才累計）
-    if (req.authUser!.role !== 'admin') {
-      try {
-        await userService.assertAiScanQuotaAvailable(userId);
-      } catch (err) {
-        throw new HttpError(429, err instanceof Error ? err.message : '本月 AI 掃描配額已用完', {
-          front_image_url: frontStored.url,
-          back_image_url: backStored?.url ?? null,
-        });
-      }
+    if (quotaError) {
+      throw new HttpError(429, quotaError.message, {
+        front_image_url: frontStored.url,
+        back_image_url: backStored?.url ?? null,
+      });
     }
 
     const langHint = typeof req.body?.lang === 'string' ? req.body.lang : undefined;

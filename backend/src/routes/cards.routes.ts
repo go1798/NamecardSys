@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
 import {
   addIdentityBodySchema,
+  batchAddTagsSchema,
   createCardSchema,
   createGiftSchema,
   createNoteSchema,
@@ -47,6 +48,16 @@ cardsRouter.get(
       throw new HttpError(404, '找不到指定的名片');
     }
     res.json(card);
+  })
+);
+
+cardsRouter.post(
+  '/batch-tags',
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { card_ids, tag_ids } = batchAddTagsSchema.parse(req.body);
+    const result = await cardService.addTagsToCardsBatch(userId, card_ids, tag_ids);
+    res.json({ ok: true, ...result });
   })
 );
 

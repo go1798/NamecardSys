@@ -529,6 +529,31 @@ export function App() {
     showToast(`已批次刪除 ${ids.length} 張名片`);
   };
 
+  const handleBatchAssignTags = async (cardIds: string[], tagIds: string[]) => {
+    if (cardIds.length === 0 || tagIds.length === 0) return;
+    if (!isDemoMode) {
+      await apiClient.batchAddTags(cardIds, tagIds);
+    }
+    const cardSet = new Set(cardIds);
+    const assignedTags = tags.filter((t) => tagIds.includes(t.id));
+    const applyLocal = (list: CardRecord[]) =>
+      list.map((c) => {
+        if (!cardSet.has(c.id)) return c;
+        const existingIds = new Set(c.tags.map((t) => t.id));
+        const merged = [...c.tags];
+        for (const t of assignedTags) {
+          if (!existingIds.has(t.id)) {
+            existingIds.add(t.id);
+            merged.push(t);
+          }
+        }
+        return { ...c, tags: merged };
+      });
+    setCards(applyLocal);
+    setAllUnfilteredCards(applyLocal);
+    showToast(`已將 ${cardIds.length} 張名片加入 ${assignedTags.length} 個分組`);
+  };
+
   const handleAddIdentityToCard = async (
     targetCardId: string,
     payload: AddIdentityPayload
@@ -1413,6 +1438,8 @@ export function App() {
               onDeleteCard={handleDeleteCard}
               onDeleteBatch={handleDeleteBatch}
               onMergeCards={handleMergeCards}
+              onBatchAssignTags={handleBatchAssignTags}
+              onCreateTag={handleCreateTag}
             />
           </div>
 
@@ -1573,6 +1600,7 @@ export function App() {
         starredCount={starredCount}
         reviewCount={reviewCount}
         onSelect={setFilters}
+        onCreateTag={handleCreateTag}
         onClose={() => setGroupSheetOpen(false)}
       />
 

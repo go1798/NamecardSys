@@ -8,25 +8,28 @@ export interface GeminiRetryOptions {
   includeDefaultFallbacks?: boolean;
   maxAttemptsPerModel?: number;
   retryDelaysMs?: number[];
+  /** 單次模型呼叫超時毫秒數（預設 10000ms，超時立即切換備援模型不卡頓；0 代表不設限） */
+  attemptTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   contextLabel?: string;
 }
 
 /**
- * 內建多模型自動逃生梯：
- * 當主模型（如 gemini-3.5-flash-lite）遇 Google 持續 503 塞車、429 額度滿或 404 時，
- * 免手動改環境變數即可自動依序切換至其他可用 Vision 模型，大幅提升成功率。
+ * 內建多模型自動逃生梯（依延遲與穩定度由快至慢排序）：
+ * 當主模型遇 Google 持續 503 塞車、429 額度滿、404 或回應逾時時，
+ * 免手動改環境變數即可自動依序切換至最快可用 Vision 模型。
  */
 export const DEFAULT_GEMINI_FALLBACK_MODELS = [
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
   'gemini-2.0-flash-lite',
-  'gemini-3-flash-preview',
+  'gemini-2.0-flash',
   'gemini-2.5-flash',
+  'gemini-3-flash-preview',
 ];
 
 const DEFAULT_RETRY_DELAYS_MS = [800];
-const COOLDOWN_503_MS = 3 * 60 * 1000; // 503 / 429 冷卻 3 分鐘，期間直連健康模型不卡頓
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 10_000;
+const COOLDOWN_503_MS = 10 * 60 * 1000; // 503 / 429 / 逾時冷卻 10 分鐘，期間直連健康快速模型
 const COOLDOWN_404_MS = 30 * 60 * 1000; // 404 模型不可用冷卻 30 分鐘
 
 const modelCooldownUntil = new Map<string, number>();
@@ -110,8 +113,28 @@ export function isTransientGeminiError(err: unknown): boolean {
     text.includes('temporarily') ||
     text.includes('econnreset') ||
     text.includes('etimedout') ||
+    text.includes('timeout') ||
     text.includes('fetch failed')
   );
+}
+
+async function runWithAttemptTimeout<T>(
+  task: Promise<T>,
+  timeoutMs: number,
+  model: string
+): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return task;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`408 Request timeout after ${timeoutMs}ms on ${model}`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([task, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**
@@ -215,6 +238,7 @@ export async function callGeminiWithRetry<T>(
   );
   const maxAttempts = Math.max(1, options.maxAttemptsPerModel ?? 2);
   const delays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  const attemptTimeoutMs = options.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS;
   const sleep = options.sleep ?? defaultSleep;
   const contextLabel = options.contextLabel ?? 'AI 辨識服務';
 
@@ -229,7 +253,7 @@ export async function callGeminiWithRetry<T>(
 
     for (let attempt = 1; attempt <= attemptsForThisModel; attempt += 1) {
       try {
-        const result = await runner(model);
+        const result = await runWithAttemptTimeout(runner(model), attemptTimeoutMs, model);
         clearGeminiModelCooldown(model);
         return result;
       } catch (err) {
@@ -255,11 +279,11 @@ export async function callGeminiWithRetry<T>(
           throw toFriendlyGeminiError(err, contextLabel, model);
         }
 
-        // 429 額度/頻率滿：標記 3 分鐘冷卻並立刻切換備援模型（不同模型通常有獨立配額）
-        if (status === 429 && hasNextModel) {
+        // 408 單次逾時或 429 額度滿：標記冷卻並立刻切換備援模型，避免卡死重複等待
+        if ((status === 408 || status === 429) && hasNextModel) {
           markGeminiModelCooldown(model, COOLDOWN_503_MS);
           console.warn(
-            `[GeminiRetry] 模型 ${model} 回傳 429，立即切換至備援模型 ${models[mIdx + 1]}`
+            `[GeminiRetry] 模型 ${model} 回傳 ${status}，立即切換至備援模型 ${models[mIdx + 1]}`
           );
           break;
         }

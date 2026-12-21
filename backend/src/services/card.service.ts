@@ -2393,6 +2393,36 @@ export class CardService {
     ]);
     return (res.rowCount ?? 0) > 0;
   }
+
+  /**
+   * 單輪原子 SQL：將多張名片一次批次加入指定分組標籤（嚴格隔離 user_id）
+   */
+  public async addTagsToCardsBatch(
+    userId: string,
+    cardIds: string[],
+    tagIds: string[]
+  ): Promise<{ added: number }> {
+    const cleanCardIds = Array.from(new Set(cardIds));
+    const cleanTagIds = Array.from(new Set(tagIds));
+    if (cleanCardIds.length === 0 || cleanTagIds.length === 0) {
+      return { added: 0 };
+    }
+    const res = await query(
+      `
+      INSERT INTO card_tags (card_id, tag_id)
+      SELECT c.id, t.id
+      FROM cards c
+      CROSS JOIN tags t
+      WHERE c.user_id = $1::uuid
+        AND c.id = ANY($2::uuid[])
+        AND t.user_id = $1::uuid
+        AND t.id = ANY($3::uuid[])
+      ON CONFLICT DO NOTHING
+      `,
+      [userId, cleanCardIds, cleanTagIds]
+    );
+    return { added: res.rowCount ?? 0 };
+  }
 }
 
 export const cardService = new CardService();
