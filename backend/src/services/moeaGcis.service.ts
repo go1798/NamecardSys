@@ -1,10 +1,75 @@
 import { env } from '../config/env.js';
+import { query } from '../db/pool.js';
 import type {
   CandidateCompany,
   CompanyEntityType,
   MoeaEnrichmentResult,
 } from '../types/index.js';
 import { sanitizeTaxId } from './geminiVision.service.js';
+
+const MOEA_MEM_CACHE_TTL_MS = 10 * 60 * 1000;
+const MOEA_MEM_CACHE_MAX = 300;
+const MOEA_DB_CACHE_DAYS = 30;
+
+const moeaMemCache = new Map<string, { value: MoeaEnrichmentResult; expiresAt: number }>();
+const moeaInFlight = new Map<string, Promise<MoeaEnrichmentResult>>();
+
+export function clearMoeaCache(): void {
+  moeaMemCache.clear();
+  moeaInFlight.clear();
+}
+
+function getMemCachedMoea(key: string): MoeaEnrichmentResult | null {
+  const hit = moeaMemCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    moeaMemCache.delete(key);
+    return null;
+  }
+  // LRU refresh
+  moeaMemCache.delete(key);
+  moeaMemCache.set(key, hit);
+  return hit.value;
+}
+
+function setMemCachedMoea(key: string, value: MoeaEnrichmentResult): void {
+  if (moeaMemCache.size >= MOEA_MEM_CACHE_MAX) {
+    const oldestKey = moeaMemCache.keys().next().value;
+    if (oldestKey !== undefined) moeaMemCache.delete(oldestKey);
+  }
+  moeaMemCache.set(key, { value, expiresAt: Date.now() + MOEA_MEM_CACHE_TTL_MS });
+}
+
+async function runSingleFlight(
+  key: string,
+  bypassCache: boolean,
+  fetcher: () => Promise<MoeaEnrichmentResult>
+): Promise<MoeaEnrichmentResult> {
+  if (!bypassCache) {
+    const memHit = getMemCachedMoea(key);
+    if (memHit) return memHit;
+    const inflight = moeaInFlight.get(key);
+    if (inflight) return inflight;
+  }
+
+  const promise = fetcher()
+    .then((result) => {
+      if (result.selected || result.match_status === 'not_applicable') {
+        setMemCachedMoea(key, result);
+      }
+      return result;
+    })
+    .finally(() => {
+      if (moeaInFlight.get(key) === promise) {
+        moeaInFlight.delete(key);
+      }
+    });
+
+  if (!bypassCache) {
+    moeaInFlight.set(key, promise);
+  }
+  return promise;
+}
 
 /**
  * 台灣經濟部商工登記公示資料開放 API 端點
@@ -413,44 +478,121 @@ export class MoeaGcisService {
   }
 
   /**
-   * 軌道一：依 8 碼統一編號精準查詢公司／行號
+   * L2 資料庫快取：若全站 companies 主檔已有 30 天內同步過之同統編資料，直接命中（省 1.5~3.5s 外部政府 API）
    */
-  public async lookupByTaxId(rawTaxId: string): Promise<MoeaEnrichmentResult> {
+  private async lookupFreshCompanyFromDb(taxId: string): Promise<MoeaEnrichmentResult | null> {
+    try {
+      const res = await query<{
+        tax_id: string;
+        official_name: string;
+        entity_type: CompanyEntityType;
+        registration_status: string | null;
+        representative: string | null;
+        authorized_capital: string | number | null;
+        paid_in_capital: string | number | null;
+        established_date: Date | string | null;
+        registered_address: string | null;
+        business_items: string[] | null;
+      }>(
+        `
+        SELECT
+          tax_id, official_name, entity_type, registration_status,
+          representative, authorized_capital, paid_in_capital,
+          established_date, registered_address, business_items
+        FROM companies
+        WHERE tax_id = $1
+          AND last_synced_at > NOW() - ($2::text || ' days')::interval
+        LIMIT 1
+        `,
+        [taxId, String(MOEA_DB_CACHE_DAYS)]
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+
+      const toNum = (v: string | number | null) =>
+        v === null || v === undefined ? null : Number.isFinite(Number(v)) ? Number(v) : null;
+      const candidate: CandidateCompany = {
+        tax_id: row.tax_id,
+        official_name: row.official_name,
+        entity_type: row.entity_type,
+        registration_status: row.registration_status,
+        representative: row.representative,
+        authorized_capital: toNum(row.authorized_capital),
+        paid_in_capital: toNum(row.paid_in_capital),
+        established_date: row.established_date
+          ? row.established_date instanceof Date
+            ? row.established_date.toISOString().slice(0, 10)
+            : String(row.established_date).slice(0, 10)
+          : null,
+        registered_address: row.registered_address,
+        business_items: Array.isArray(row.business_items) ? row.business_items : [],
+        match_score: 100,
+        match_reasons: ['統一編號精準相符 (商工主檔快取)'],
+      };
+      return {
+        match_status: 'exact',
+        selected: candidate,
+        candidates: [candidate],
+      };
+    } catch {
+      // 無 DB 連線（如純單元測試或暫時異常）時靜默降級回外部 API
+      return null;
+    }
+  }
+
+  /**
+   * 軌道一：依 8 碼統一編號精準查詢公司／行號（雙層快取＋平行查詢公司與商號）
+   */
+  public async lookupByTaxId(
+    rawTaxId: string,
+    options?: { bypassCache?: boolean }
+  ): Promise<MoeaEnrichmentResult> {
     const taxId = sanitizeTaxId(rawTaxId);
     if (!taxId) {
       return { match_status: 'not_found', selected: null, candidates: [] };
     }
 
-    // 1. 先查公司基本資料
-    const companyUrl = `${GCIS_ENDPOINTS.companyByTaxId}?$format=json&$filter=Business_Accounting_NO eq ${encodeURIComponent(taxId)}`;
-    const companyRows = await this.fetchGcisJson(companyUrl);
-    if (companyRows.length > 0) {
-      const businessItems = await this.fetchCompanyBusinessItems(taxId);
-      const normalized = normalizeCompanyRow(companyRows[0], businessItems);
-      normalized.match_score = 100;
-      normalized.match_reasons = ['統一編號精準相符 (軌道一)'];
-      return {
-        match_status: 'exact',
-        selected: normalized,
-        candidates: [normalized],
-      };
-    }
+    const bypassCache = Boolean(options?.bypassCache);
+    return runSingleFlight(`tax:${taxId}`, bypassCache, async () => {
+      if (!bypassCache) {
+        const dbHit = await this.lookupFreshCompanyFromDb(taxId);
+        if (dbHit) return dbHit;
+      }
 
-    // 2. 再查商業（行號）登記資料
-    const bizUrl = `${GCIS_ENDPOINTS.businessByTaxId}?$format=json&$filter=President_No eq ${encodeURIComponent(taxId)}`;
-    const bizRows = await this.fetchGcisJson(bizUrl);
-    if (bizRows.length > 0) {
-      const normalized = normalizeBusinessRow(bizRows[0]);
-      normalized.match_score = 100;
-      normalized.match_reasons = ['統一編號精準相符 - 商業登記 (軌道一)'];
-      return {
-        match_status: 'exact',
-        selected: normalized,
-        candidates: [normalized],
-      };
-    }
+      // 平行查詢公司登記與商業（行號）登記，避免商號統編白等兩段串行逾時
+      const companyUrl = `${GCIS_ENDPOINTS.companyByTaxId}?$format=json&$filter=Business_Accounting_NO eq ${encodeURIComponent(taxId)}`;
+      const bizUrl = `${GCIS_ENDPOINTS.businessByTaxId}?$format=json&$filter=President_No eq ${encodeURIComponent(taxId)}`;
 
-    return { match_status: 'not_found', selected: null, candidates: [] };
+      const [companyRows, bizRows] = await Promise.all([
+        this.fetchGcisJson(companyUrl),
+        this.fetchGcisJson(bizUrl),
+      ]);
+
+      if (companyRows.length > 0) {
+        const businessItems = await this.fetchCompanyBusinessItems(taxId);
+        const normalized = normalizeCompanyRow(companyRows[0], businessItems);
+        normalized.match_score = 100;
+        normalized.match_reasons = ['統一編號精準相符 (軌道一)'];
+        return {
+          match_status: 'exact',
+          selected: normalized,
+          candidates: [normalized],
+        };
+      }
+
+      if (bizRows.length > 0) {
+        const normalized = normalizeBusinessRow(bizRows[0]);
+        normalized.match_score = 100;
+        normalized.match_reasons = ['統一編號精準相符 - 商業登記 (軌道一)'];
+        return {
+          match_status: 'exact',
+          selected: normalized,
+          candidates: [normalized],
+        };
+      }
+
+      return { match_status: 'not_found', selected: null, candidates: [] };
+    });
   }
 
   /**
@@ -460,113 +602,120 @@ export class MoeaGcisService {
     companyName: string;
     address?: string | null;
     fullName?: string | null;
+    bypassCache?: boolean;
   }): Promise<MoeaEnrichmentResult> {
     const rawName = params.companyName.trim();
     if (!rawName) {
       return { match_status: 'unmatched', selected: null, candidates: [] };
     }
 
-    // 異常處理：協會 / 基金會 / 外商直接標記 not_applicable
-    const nonApplicableType = classifyNonApplicableEntity(rawName);
-    if (nonApplicableType) {
-      return {
-        match_status: 'not_applicable',
-        selected: {
-          tax_id: null,
-          official_name: rawName,
-          entity_type: nonApplicableType,
-          registration_status: nonApplicableType === 'foreign' ? '外商機構' : '非營利／公部門組織',
-          representative: null,
-          authorized_capital: null,
-          paid_in_capital: null,
-          established_date: null,
-          registered_address: params.address ?? null,
-          business_items: [],
-          match_score: 0,
-          match_reasons: ['非經濟部商工登記適用對象'],
-        },
-        candidates: [],
-      };
-    }
+    const loc = extractCountyDistrict(params.address);
+    const cacheKey = `name:${rawName.replace(/\s+/g, '').replace(/台/g, '臺')}|${loc.county ?? ''}${loc.district ?? ''}|${(params.fullName ?? '').replace(/\s+/g, '')}`;
 
-    const keyword = cleanCompanyNameForSearch(rawName);
-    if (keyword.length < 2) {
-      return { match_status: 'not_found', selected: null, candidates: [] };
-    }
+    return runSingleFlight(cacheKey, Boolean(params.bypassCache), async () => {
+      // 異常處理：協會 / 基金會 / 外商直接標記 not_applicable
+      const nonApplicableType = classifyNonApplicableEntity(rawName);
+      if (nonApplicableType) {
+        return {
+          match_status: 'not_applicable',
+          selected: {
+            tax_id: null,
+            official_name: rawName,
+            entity_type: nonApplicableType,
+            registration_status:
+              nonApplicableType === 'foreign' ? '外商機構' : '非營利／公部門組織',
+            representative: null,
+            authorized_capital: null,
+            paid_in_capital: null,
+            established_date: null,
+            registered_address: params.address ?? null,
+            business_items: [],
+            match_score: 0,
+            match_reasons: ['非經濟部商工登記適用對象'],
+          },
+          candidates: [],
+        };
+      }
 
-    // 平行查詢存續中的公司與商業行號（商號查詢若帶狀態碼無果，自動放寬重查再於程式端過濾存續狀態）
-    const companyUrl = `${GCIS_ENDPOINTS.companyByName}?$format=json&$filter=Company_Name like ${encodeURIComponent(keyword)} and Company_Status eq 01&$top=10`;
-    const bizUrlStrict = `${GCIS_ENDPOINTS.businessByName}?$format=json&$filter=Business_Name like ${encodeURIComponent(keyword)} and Business_Current_Status eq 01&$top=10`;
-    const bizUrlRelaxed = `${GCIS_ENDPOINTS.businessByName}?$format=json&$filter=Business_Name like ${encodeURIComponent(keyword)}&$top=12`;
+      const keyword = cleanCompanyNameForSearch(rawName);
+      if (keyword.length < 2) {
+        return { match_status: 'not_found', selected: null, candidates: [] };
+      }
 
-    let [companyRows, bizRows] = await Promise.all([
-      this.fetchGcisJson(companyUrl),
-      this.fetchGcisJson(bizUrlStrict),
-    ]);
+      // 平行查詢存續中的公司與商業行號（商號查詢若帶狀態碼無果，自動放寬重查再於程式端過濾存續狀態）
+      const companyUrl = `${GCIS_ENDPOINTS.companyByName}?$format=json&$filter=Company_Name like ${encodeURIComponent(keyword)} and Company_Status eq 01&$top=10`;
+      const bizUrlStrict = `${GCIS_ENDPOINTS.businessByName}?$format=json&$filter=Business_Name like ${encodeURIComponent(keyword)} and Business_Current_Status eq 01&$top=10`;
+      const bizUrlRelaxed = `${GCIS_ENDPOINTS.businessByName}?$format=json&$filter=Business_Name like ${encodeURIComponent(keyword)}&$top=12`;
 
-    if (bizRows.length === 0) {
-      bizRows = await this.fetchGcisJson(bizUrlRelaxed);
-    }
+      let [companyRows, bizRows] = await Promise.all([
+        this.fetchGcisJson(companyUrl),
+        this.fetchGcisJson(bizUrlStrict),
+      ]);
 
-    const rawCandidates: CandidateCompany[] = [
-      ...companyRows.map((r) => normalizeCompanyRow(r)),
-      ...bizRows.map((r) => normalizeBusinessRow(r)),
-    ].filter((c) => c.official_name && isActiveStatus(c.registration_status));
+      if (bizRows.length === 0) {
+        bizRows = await this.fetchGcisJson(bizUrlRelaxed);
+      }
 
-    if (rawCandidates.length === 0) {
-      return { match_status: 'not_found', selected: null, candidates: [] };
-    }
+      const rawCandidates: CandidateCompany[] = [
+        ...companyRows.map((r) => normalizeCompanyRow(r)),
+        ...bizRows.map((r) => normalizeBusinessRow(r)),
+      ].filter((c) => c.official_name && isActiveStatus(c.registration_status));
 
-    // 依加權規則評分並排序
-    const scored = rawCandidates
-      .map((candidate) =>
-        scoreFuzzyCandidate(candidate, {
-          companyName: rawName,
-          address: params.address,
-          fullName: params.fullName,
-        })
-      )
-      .sort((a, b) => b.match_score - a.match_score);
+      if (rawCandidates.length === 0) {
+        return { match_status: 'not_found', selected: null, candidates: [] };
+      }
 
-    const top = scored[0];
-    const second = scored[1];
+      // 依加權規則評分並排序
+      const scored = rawCandidates
+        .map((candidate) =>
+          scoreFuzzyCandidate(candidate, {
+            companyName: rawName,
+            address: params.address,
+            fullName: params.fullName,
+          })
+        )
+        .sort((a, b) => b.match_score - a.match_score);
 
-    // 若最佳候選為公司且有統編，補抓所營事業項目；若為商號且缺詳情（負責人/資本額/營業項目），自動二次補查商業登記詳情
-    if (top.entity_type === 'company' && top.tax_id && top.business_items.length === 0) {
-      top.business_items = await this.fetchCompanyBusinessItems(top.tax_id);
-    } else if (
-      top.entity_type === 'business' &&
-      top.tax_id &&
-      (!top.representative || top.paid_in_capital === null || top.business_items.length === 0)
-    ) {
-      const bizDetailUrl = `${GCIS_ENDPOINTS.businessByTaxId}?$format=json&$filter=President_No eq ${encodeURIComponent(top.tax_id)}`;
-      const bizDetailRows = await this.fetchGcisJson(bizDetailUrl);
-      if (bizDetailRows.length > 0) {
-        const detailed = normalizeBusinessRow(bizDetailRows[0]);
-        top.representative = detailed.representative ?? top.representative;
-        top.authorized_capital = detailed.authorized_capital ?? top.authorized_capital;
-        top.paid_in_capital = detailed.paid_in_capital ?? top.paid_in_capital;
-        top.established_date = detailed.established_date ?? top.established_date;
-        top.registered_address = detailed.registered_address ?? top.registered_address;
-        if (detailed.business_items.length > 0) {
-          top.business_items = detailed.business_items;
-        }
-        if (detailed.registration_status) {
-          top.registration_status = detailed.registration_status;
+      const top = scored[0];
+      const second = scored[1];
+
+      // 若最佳候選為公司且有統編，補抓所營事業項目；若為商號且缺詳情（負責人/資本額/營業項目），自動二次補查商業登記詳情
+      if (top.entity_type === 'company' && top.tax_id && top.business_items.length === 0) {
+        top.business_items = await this.fetchCompanyBusinessItems(top.tax_id);
+      } else if (
+        top.entity_type === 'business' &&
+        top.tax_id &&
+        (!top.representative || top.paid_in_capital === null || top.business_items.length === 0)
+      ) {
+        const bizDetailUrl = `${GCIS_ENDPOINTS.businessByTaxId}?$format=json&$filter=President_No eq ${encodeURIComponent(top.tax_id)}`;
+        const bizDetailRows = await this.fetchGcisJson(bizDetailUrl);
+        if (bizDetailRows.length > 0) {
+          const detailed = normalizeBusinessRow(bizDetailRows[0]);
+          top.representative = detailed.representative ?? top.representative;
+          top.authorized_capital = detailed.authorized_capital ?? top.authorized_capital;
+          top.paid_in_capital = detailed.paid_in_capital ?? top.paid_in_capital;
+          top.established_date = detailed.established_date ?? top.established_date;
+          top.registered_address = detailed.registered_address ?? top.registered_address;
+          if (detailed.business_items.length > 0) {
+            top.business_items = detailed.business_items;
+          }
+          if (detailed.registration_status) {
+            top.registration_status = detailed.registration_status;
+          }
         }
       }
-    }
 
-    // 判斷是否為同名／同分多筆行號需人工切換
-    const isAmbiguous =
-      (scored.length > 1 && second !== undefined && top.match_score - second.match_score <= 15) ||
-      top.match_score < 60;
+      // 判斷是否為同名／同分多筆行號需人工切換
+      const isAmbiguous =
+        (scored.length > 1 && second !== undefined && top.match_score - second.match_score <= 15) ||
+        top.match_score < 60;
 
-    return {
-      match_status: isAmbiguous ? 'ambiguous' : 'fuzzy_matched',
-      selected: top,
-      candidates: scored.slice(0, 8),
-    };
+      return {
+        match_status: isAmbiguous ? 'ambiguous' : 'fuzzy_matched',
+        selected: top,
+        candidates: scored.slice(0, 8),
+      };
+    });
   }
 
   /**
@@ -577,10 +726,13 @@ export class MoeaGcisService {
     companyName?: string | null;
     address?: string | null;
     fullName?: string | null;
+    bypassCache?: boolean;
   }): Promise<MoeaEnrichmentResult> {
     const cleanTaxId = sanitizeTaxId(params.taxId);
     if (cleanTaxId) {
-      const exactResult = await this.lookupByTaxId(cleanTaxId);
+      const exactResult = await this.lookupByTaxId(cleanTaxId, {
+        bypassCache: params.bypassCache,
+      });
       if (exactResult.selected) {
         return exactResult;
       }
@@ -591,6 +743,7 @@ export class MoeaGcisService {
         companyName: params.companyName,
         address: params.address,
         fullName: params.fullName,
+        bypassCache: params.bypassCache,
       });
     }
 

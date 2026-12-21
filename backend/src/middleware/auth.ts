@@ -14,7 +14,7 @@ export function invalidateAuthUserCache(userId?: string): void {
   else authUserCache.clear();
 }
 
-async function getCachedActiveUser(userId: string): Promise<UserSummary | null> {
+export async function getCachedActiveUser(userId: string): Promise<UserSummary | null> {
   const now = Date.now();
   const hit = authUserCache.get(userId);
   if (hit && hit.expiresAt > now) {

@@ -1464,6 +1464,7 @@ export class CardService {
       companyName: existing.company_name,
       address: existing.address,
       fullName: existing.full_name,
+      bypassCache: true,
     });
 
     await withTransaction(async (client) => {

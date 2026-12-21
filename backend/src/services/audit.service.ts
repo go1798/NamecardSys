@@ -50,7 +50,7 @@ class AuditService {
   public async listRecent(limit = 50): Promise<AuditLogRecord[]> {
     const safeLimit = Math.max(1, Math.min(200, limit));
     const res = await query<RawAuditRow>(
-      `SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT $1`,
+      `SELECT id, user_id, user_email, action, detail, ip_address, user_agent, created_at FROM audit_logs ORDER BY created_at DESC LIMIT $1`,
       [safeLimit]
     );
     return res.rows.map((row) => ({

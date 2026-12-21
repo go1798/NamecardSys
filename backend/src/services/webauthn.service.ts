@@ -133,7 +133,69 @@ export function verifyAssertionSignature(params: {
   }
 }
 
+const WEBAUTHN_COLUMNS_SQL = `
+  id, user_id, credential_id, public_key_spki, algorithm, rp_id, device_label, sign_count, last_used_at, created_at
+`;
+const WEBAUTHN_COUNT_CACHE_TTL_MS = 30 * 1000;
+const credentialCountCache = new Map<string, { count: number; expiresAt: number }>();
+
+export function invalidateWebAuthnCountCache(): void {
+  credentialCountCache.clear();
+}
+
 export class WebAuthnService {
+  /**
+   * 輕量計數查詢（僅回傳數量，不搬運 public_key_spki，附 30 秒快取供 /bootstrap 與 /status 使用）
+   */
+  public async countCredentials(rpId?: string): Promise<number> {
+    const cacheKey = rpId || '__all__';
+    const now = Date.now();
+    const hit = credentialCountCache.get(cacheKey);
+    if (hit && hit.expiresAt > now) {
+      return hit.count;
+    }
+
+    const res = rpId
+      ? await query<{ cnt: string }>(
+          `SELECT COUNT(*)::text AS cnt FROM webauthn_credentials WHERE rp_id = $1`,
+          [rpId]
+        )
+      : await query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM webauthn_credentials`);
+    const count = Number(res.rows[0]?.cnt ?? 0);
+    if (credentialCountCache.size > 100) credentialCountCache.clear();
+    credentialCountCache.set(cacheKey, { count, expiresAt: now + WEBAUTHN_COUNT_CACHE_TTL_MS });
+    return count;
+  }
+
+  public async listCredentialSummaries(
+    userId: string
+  ): Promise<
+    Array<{
+      id: string;
+      device_label: string;
+      rp_id: string;
+      last_used_at: string | null;
+      created_at: string;
+    }>
+  > {
+    const res = await query<{
+      id: string;
+      device_label: string;
+      rp_id: string;
+      last_used_at: string | null;
+      created_at: string;
+    }>(
+      `
+      SELECT id, device_label, rp_id, last_used_at, created_at
+      FROM webauthn_credentials
+      WHERE user_id = $1::uuid
+      ORDER BY created_at DESC
+      `,
+      [userId]
+    );
+    return res.rows;
+  }
+
   public async listCredentials(rpId?: string, userId?: string): Promise<WebAuthnCredentialRecord[]> {
     const where: string[] = [];
     const vals: unknown[] = [];
@@ -147,7 +209,7 @@ export class WebAuthnService {
     }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
     const res = await query<WebAuthnCredentialRecord>(
-      `SELECT * FROM webauthn_credentials ${whereSql} ORDER BY created_at DESC`,
+      `SELECT ${WEBAUTHN_COLUMNS_SQL} FROM webauthn_credentials ${whereSql} ORDER BY created_at DESC`,
       vals
     );
     return res.rows;
@@ -155,7 +217,7 @@ export class WebAuthnService {
 
   public async findByCredentialId(credentialId: string): Promise<WebAuthnCredentialRecord | null> {
     const res = await query<WebAuthnCredentialRecord>(
-      `SELECT * FROM webauthn_credentials WHERE credential_id = $1 LIMIT 1`,
+      `SELECT ${WEBAUTHN_COLUMNS_SQL} FROM webauthn_credentials WHERE credential_id = $1 LIMIT 1`,
       [credentialId]
     );
     return res.rows[0] ?? null;
@@ -184,7 +246,7 @@ export class WebAuthnService {
         user_id = EXCLUDED.user_id,
         public_key_spki = EXCLUDED.public_key_spki,
         device_label = EXCLUDED.device_label
-      RETURNING *
+      RETURNING ${WEBAUTHN_COLUMNS_SQL}
       `,
       [
         params.userId,
@@ -195,6 +257,7 @@ export class WebAuthnService {
         params.deviceLabel,
       ]
     );
+    invalidateWebAuthnCountCache();
     return res.rows[0];
   }
 
@@ -210,7 +273,11 @@ export class WebAuthnService {
       `DELETE FROM webauthn_credentials WHERE id = $1::uuid AND user_id = $2::uuid`,
       [id, userId]
     );
-    return (res.rowCount ?? 0) > 0;
+    if ((res.rowCount ?? 0) > 0) {
+      invalidateWebAuthnCountCache();
+      return true;
+    }
+    return false;
   }
 }
 

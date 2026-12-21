@@ -3,6 +3,34 @@ import { query, withTransaction } from '../db/pool.js';
 import { env } from '../config/env.js';
 import type { SecuritySettings, UserRole, UserSummary } from '../types/index.js';
 
+const USER_PUBLIC_COLUMNS_SQL = `
+  id, email, display_name, role, is_active, allow_batch_export,
+  monthly_scan_quota, ai_scan_count, ai_scan_month, webhook_url,
+  last_login_at, created_at
+`;
+
+const USER_AUTH_COLUMNS_SQL = `
+  ${USER_PUBLIC_COLUMNS_SQL}, password_hash
+`;
+
+const SETTINGS_CACHE_TTL_MS = 60 * 1000;
+const HAS_USER_TRUE_TTL_MS = 5 * 60 * 1000;
+
+interface CacheBox<T> {
+  value: T;
+  expiresAt: number;
+}
+
+let securitySettingsCache: CacheBox<SecuritySettings> | null = null;
+let inviteCodeCache: CacheBox<string> | null = null;
+let hasAnyUserCache: CacheBox<boolean> | null = null;
+
+export function clearUserServiceCaches(): void {
+  securitySettingsCache = null;
+  inviteCodeCache = null;
+  hasAnyUserCache = null;
+}
+
 interface RawUserRow {
   id: string;
   email: string;
@@ -43,6 +71,15 @@ function mapUser(row: RawUserRow): UserSummary {
   };
 }
 
+function scryptAsync(password: string, salt: string, keylen: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -59,17 +96,56 @@ export function verifyPasswordHash(password: string, stored: string): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+/**
+ * 非阻塞密碼雜湊（進入 libuv threadpool，避免於單核環境凍結 Node.js Event Loop）
+ */
+export async function hashPasswordAsync(password: string): Promise<string> {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = (await scryptAsync(password, salt, 64)).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+export async function verifyPasswordHashAsync(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hex] = parts;
+  const derived = await scryptAsync(password, salt, 64);
+  const expected = Buffer.from(hex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
 export class UserService {
+  public async hasAnyUser(): Promise<boolean> {
+    const now = Date.now();
+    if (hasAnyUserCache && hasAnyUserCache.expiresAt > now) {
+      return hasAnyUserCache.value;
+    }
+    const res = await query<{ has_any: boolean }>(`SELECT EXISTS (SELECT 1 FROM users) AS has_any`);
+    const hasAny = Boolean(res.rows[0]?.has_any);
+    hasAnyUserCache = {
+      value: hasAny,
+      expiresAt: now + (hasAny ? HAS_USER_TRUE_TTL_MS : 10_000),
+    };
+    return hasAny;
+  }
+
   public async countUsers(): Promise<number> {
     const res = await query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM users`);
     return Number(res.rows[0]?.cnt ?? 0);
   }
 
   public async getInviteCode(): Promise<string> {
+    const now = Date.now();
+    if (inviteCodeCache && inviteCodeCache.expiresAt > now) {
+      return inviteCodeCache.value;
+    }
     const res = await query<{ value: string }>(
       `SELECT value FROM app_settings WHERE key = 'invite_code' LIMIT 1`
     );
-    return res.rows[0]?.value ?? (env.INVITE_CODE || 'VIP2026');
+    const code = res.rows[0]?.value ?? (env.INVITE_CODE || 'VIP2026');
+    inviteCodeCache = { value: code, expiresAt: now + SETTINGS_CACHE_TTL_MS };
+    return code;
   }
 
   public async setInviteCode(code: string): Promise<string> {
@@ -82,17 +158,21 @@ export class UserService {
       `,
       [trimmed]
     );
+    inviteCodeCache = { value: trimmed, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
     return trimmed;
   }
 
   public async findById(id: string): Promise<UserSummary | null> {
-    const res = await query<RawUserRow>(`SELECT * FROM users WHERE id = $1::uuid LIMIT 1`, [id]);
+    const res = await query<RawUserRow>(
+      `SELECT ${USER_PUBLIC_COLUMNS_SQL} FROM users WHERE id = $1::uuid LIMIT 1`,
+      [id]
+    );
     return res.rows[0] ? mapUser(res.rows[0]) : null;
   }
 
   public async findByEmailWithHash(email: string): Promise<RawUserRow | null> {
     const res = await query<RawUserRow>(
-      `SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
+      `SELECT ${USER_AUTH_COLUMNS_SQL} FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
       [email.trim()]
     );
     return res.rows[0] ?? null;
@@ -115,8 +195,8 @@ export class UserService {
       throw new Error('此 Email 已經註冊過，請直接登入');
     }
 
-    const totalUsers = await this.countUsers();
-    const isFirstAdmin = totalUsers === 0;
+    const hasAny = await this.hasAnyUser();
+    const isFirstAdmin = !hasAny;
 
     if (!isFirstAdmin) {
       const currentCode = await this.getInviteCode();
@@ -127,14 +207,14 @@ export class UserService {
 
     const role: UserRole = isFirstAdmin ? 'admin' : 'member';
     const quota = isFirstAdmin ? 999999 : 100;
-    const passwordHash = hashPassword(params.password);
+    const passwordHash = await hashPasswordAsync(params.password);
 
-    return withTransaction(async (client) => {
+    const created = await withTransaction(async (client) => {
       const res = await client.query<RawUserRow>(
         `
         INSERT INTO users (email, password_hash, display_name, role, monthly_scan_quota, last_login_at)
         VALUES ($1, $2, $3, $4, $5, NOW())
-        RETURNING *
+        RETURNING ${USER_PUBLIC_COLUMNS_SQL}
         `,
         [email, passwordHash, params.displayName.trim(), role, quota]
       );
@@ -153,12 +233,15 @@ export class UserService {
 
       return mapUser(user);
     });
+
+    hasAnyUserCache = { value: true, expiresAt: Date.now() + HAS_USER_TRUE_TTL_MS };
+    return created;
   }
 
   public async authenticate(email: string, password: string): Promise<UserSummary | null> {
     const row = await this.findByEmailWithHash(email);
     if (!row || !row.is_active) return null;
-    if (!verifyPasswordHash(password, row.password_hash)) return null;
+    if (!(await verifyPasswordHashAsync(password, row.password_hash))) return null;
     await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1::uuid`, [row.id]);
     return mapUser(row);
   }
@@ -168,13 +251,16 @@ export class UserService {
     currentPassword: string,
     newPassword: string
   ): Promise<void> {
-    const res = await query<RawUserRow>(`SELECT * FROM users WHERE id = $1::uuid LIMIT 1`, [userId]);
+    const res = await query<{ password_hash: string }>(
+      `SELECT password_hash FROM users WHERE id = $1::uuid LIMIT 1`,
+      [userId]
+    );
     const row = res.rows[0];
     if (!row) throw new Error('找不到用戶帳號');
-    if (!verifyPasswordHash(currentPassword, row.password_hash)) {
+    if (!(await verifyPasswordHashAsync(currentPassword, row.password_hash))) {
       throw new Error('目前密碼輸入錯誤');
     }
-    const newHash = hashPassword(newPassword);
+    const newHash = await hashPasswordAsync(newPassword);
     await query(`UPDATE users SET password_hash = $1 WHERE id = $2::uuid`, [newHash, userId]);
   }
 
@@ -195,7 +281,7 @@ export class UserService {
     if (fields.length === 0) return this.findById(userId);
     values.push(userId);
     const res = await query<RawUserRow>(
-      `UPDATE users SET ${fields.join(', ')} WHERE id = $${values.length}::uuid RETURNING *`,
+      `UPDATE users SET ${fields.join(', ')} WHERE id = $${values.length}::uuid RETURNING ${USER_PUBLIC_COLUMNS_SQL}`,
       values
     );
     return res.rows[0] ? mapUser(res.rows[0]) : null;
@@ -206,7 +292,15 @@ export class UserService {
    */
   public async assertAiScanQuotaAvailable(userId: string): Promise<void> {
     const month = new Date().toISOString().slice(0, 7);
-    const res = await query<RawUserRow>(`SELECT * FROM users WHERE id = $1::uuid LIMIT 1`, [userId]);
+    const res = await query<{
+      role: UserRole;
+      ai_scan_month: string;
+      ai_scan_count: number;
+      monthly_scan_quota: number;
+    }>(
+      `SELECT role, ai_scan_month, ai_scan_count, monthly_scan_quota FROM users WHERE id = $1::uuid LIMIT 1`,
+      [userId]
+    );
     const user = res.rows[0];
     if (!user || user.role === 'admin') return;
 
@@ -244,7 +338,11 @@ export class UserService {
   public async listAllUsers(): Promise<UserSummary[]> {
     const res = await query<RawUserRow>(
       `
-      SELECT u.*, COUNT(c.id)::text AS card_count
+      SELECT
+        u.id, u.email, u.display_name, u.role, u.is_active, u.allow_batch_export,
+        u.monthly_scan_quota, u.ai_scan_count, u.ai_scan_month, u.webhook_url,
+        u.last_login_at, u.created_at,
+        COUNT(c.id)::text AS card_count
       FROM users u
       LEFT JOIN cards c ON c.user_id = u.id
       GROUP BY u.id
@@ -255,36 +353,41 @@ export class UserService {
   }
 
   public async getSecuritySettings(): Promise<SecuritySettings> {
+    const now = Date.now();
+    if (securitySettingsCache && securitySettingsCache.expiresAt > now) {
+      return securitySettingsCache.value;
+    }
     const res = await query<{ key: string; value: string }>(
       `SELECT key, value FROM app_settings WHERE key IN ('anti_copy_enabled', 'watermark_enabled')`
     );
     const map = new Map(res.rows.map((r) => [r.key, r.value]));
-    return {
+    const settings: SecuritySettings = {
       anti_copy_enabled: map.get('anti_copy_enabled') === 'true',
       watermark_enabled: map.get('watermark_enabled') === 'true',
     };
+    securitySettingsCache = { value: settings, expiresAt: now + SETTINGS_CACHE_TTL_MS };
+    return settings;
   }
 
   public async setSecuritySettings(patch: Partial<SecuritySettings>): Promise<SecuritySettings> {
+    const entries: Array<[string, string]> = [];
     if (patch.anti_copy_enabled !== undefined) {
-      await query(
-        `
-        INSERT INTO app_settings (key, value, updated_at)
-        VALUES ('anti_copy_enabled', $1, NOW())
-        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
-        `,
-        [String(Boolean(patch.anti_copy_enabled))]
-      );
+      entries.push(['anti_copy_enabled', String(Boolean(patch.anti_copy_enabled))]);
     }
     if (patch.watermark_enabled !== undefined) {
+      entries.push(['watermark_enabled', String(Boolean(patch.watermark_enabled))]);
+    }
+    if (entries.length > 0) {
       await query(
         `
         INSERT INTO app_settings (key, value, updated_at)
-        VALUES ('watermark_enabled', $1, NOW())
+        SELECT u.key, u.value, NOW()
+        FROM UNNEST($1::text[], $2::text[]) AS u(key, value)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
         `,
-        [String(Boolean(patch.watermark_enabled))]
+        [entries.map((e) => e[0]), entries.map((e) => e[1])]
       );
+      securitySettingsCache = null;
     }
     return this.getSecuritySettings();
   }
@@ -319,7 +422,7 @@ export class UserService {
     if (fields.length === 0) return this.findById(targetUserId);
     values.push(targetUserId);
     const res = await query<RawUserRow>(
-      `UPDATE users SET ${fields.join(', ')} WHERE id = $${values.length}::uuid RETURNING *`,
+      `UPDATE users SET ${fields.join(', ')} WHERE id = $${values.length}::uuid RETURNING ${USER_PUBLIC_COLUMNS_SQL}`,
       values
     );
     return res.rows[0] ? mapUser(res.rows[0]) : null;

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import {
   extractTokenFromRequest,
+  getCachedActiveUser,
   invalidateAuthUserCache,
   issueUserToken,
   parseUserToken,
@@ -117,10 +118,10 @@ authRouter.get(
     const parsed = parseUserToken(token);
     const rpId = typeof req.query.rp_id === 'string' ? req.query.rp_id.trim() : undefined;
 
-    const [totalUsers, creds, currentUser, securitySettings] = await Promise.all([
-      userService.countUsers(),
-      webAuthnService.listCredentials(rpId).catch(() => []),
-      parsed ? userService.findById(parsed.userId).catch(() => null) : Promise.resolve(null),
+    // 1. 平行取得已快取用戶、資安設定與 WebAuthn 輕量計數（已持有效 Token 時略過 users 存在檢查）
+    const [credCount, currentUser, securitySettings] = await Promise.all([
+      webAuthnService.countCredentials(rpId).catch(() => 0),
+      parsed ? getCachedActiveUser(parsed.userId).catch(() => null) : Promise.resolve(null),
       userService.getSecuritySettings().catch(() => ({
         anti_copy_enabled: false,
         watermark_enabled: false,
@@ -130,6 +131,7 @@ authRouter.get(
     const activeUser = currentUser && currentUser.is_active ? currentUser : null;
 
     if (!activeUser) {
+      const hasAnyUser = await userService.hasAnyUser().catch(() => true);
       res.json({
         ok: true,
         latencyMs: Date.now() - startedAt,
@@ -137,12 +139,12 @@ authRouter.get(
         gemini_model: env.GEMINI_MODEL,
         storage_driver: env.STORAGE_DRIVER,
         auth_enabled: true,
-        needs_initial_setup: totalUsers === 0,
+        needs_initial_setup: !hasAnyUser,
         authenticated: false,
         user: null,
         security_settings: securitySettings,
-        webauthn_registered: creds.length > 0,
-        webauthn_count: creds.length,
+        webauthn_registered: credCount > 0,
+        webauthn_count: credCount,
         cards: [],
         tags: [],
         profiles: [],
@@ -167,8 +169,8 @@ authRouter.get(
       authenticated: true,
       user: activeUser,
       security_settings: securitySettings,
-      webauthn_registered: creds.length > 0,
-      webauthn_count: creds.length,
+      webauthn_registered: credCount > 0,
+      webauthn_count: credCount,
       cards: cardsRes.items,
       tags,
       profiles,
@@ -183,10 +185,10 @@ authRouter.get(
     const parsed = parseUserToken(token);
     const rpId = typeof req.query.rp_id === 'string' ? req.query.rp_id.trim() : undefined;
 
-    const [totalUsers, creds, currentUser, securitySettings] = await Promise.all([
-      userService.countUsers().catch(() => 0),
-      webAuthnService.listCredentials(rpId).catch(() => []),
-      parsed ? userService.findById(parsed.userId).catch(() => null) : Promise.resolve(null),
+    const [hasAnyUser, credCount, currentUser, securitySettings] = await Promise.all([
+      parsed ? Promise.resolve(true) : userService.hasAnyUser().catch(() => true),
+      webAuthnService.countCredentials(rpId).catch(() => 0),
+      parsed ? getCachedActiveUser(parsed.userId).catch(() => null) : Promise.resolve(null),
       userService.getSecuritySettings().catch(() => ({
         anti_copy_enabled: false,
         watermark_enabled: false,
@@ -197,12 +199,12 @@ authRouter.get(
 
     res.json({
       auth_enabled: true,
-      needs_initial_setup: totalUsers === 0,
+      needs_initial_setup: !activeUser && !hasAnyUser,
       authenticated: Boolean(activeUser),
       user: activeUser,
       security_settings: securitySettings,
-      webauthn_registered: creds.length > 0,
-      webauthn_count: creds.length,
+      webauthn_registered: credCount > 0,
+      webauthn_count: credCount,
     });
   })
 );
@@ -289,7 +291,7 @@ authRouter.get(
   requireAuth,
   asyncHandler(async (req, res) => {
     const [user, securitySettings] = await Promise.all([
-      userService.findById(req.authUser!.id),
+      getCachedActiveUser(req.authUser!.id),
       userService.getSecuritySettings(),
     ]);
     if (!user) throw new HttpError(404, '找不到用戶資料');
@@ -417,16 +419,8 @@ authRouter.get(
   '/webauthn/credentials',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const items = await webAuthnService.listCredentials(undefined, req.authUser!.id);
-    res.json({
-      items: items.map((c) => ({
-        id: c.id,
-        device_label: c.device_label,
-        rp_id: c.rp_id,
-        last_used_at: c.last_used_at,
-        created_at: c.created_at,
-      })),
-    });
+    const items = await webAuthnService.listCredentialSummaries(req.authUser!.id);
+    res.json({ items });
   })
 );
 
