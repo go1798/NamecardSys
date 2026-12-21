@@ -265,6 +265,19 @@ export const importVcfBodySchema = z.object({
   tag_ids: z.array(z.string().uuid()).optional().default([]),
 });
 
+export const mergeCardsSchema = z.object({
+  primary_card_id: z.string().uuid('無效的主名片 ID'),
+  secondary_card_ids: z
+    .array(z.string().uuid('無效的被合併名片 ID'))
+    .min(1, '請至少選擇 1 張待合併的名片')
+    .max(20),
+});
+
+export const addIdentityBodySchema = createCardSchema.extend({
+  mode: z.enum(['append', 'replace_primary']).default('append'),
+  keep_old_as_historical: z.boolean().default(true),
+});
+
 export type CreateCardInput = z.infer<typeof createCardSchema>;
 export type UpdateCardInput = z.infer<typeof updateCardSchema>;
 export type ListCardsQuery = z.infer<typeof listCardsQuerySchema>;
@@ -274,3 +287,5 @@ export type CreateGiftInput = z.infer<typeof createGiftSchema>;
 export type UpdateGiftInput = z.infer<typeof updateGiftSchema>;
 export type CreateProfileInput = z.infer<typeof createProfileSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type MergeCardsInput = z.infer<typeof mergeCardsSchema>;
+export type AddIdentityInput = z.infer<typeof addIdentityBodySchema>;

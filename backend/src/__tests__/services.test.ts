@@ -234,6 +234,7 @@ describe('vCard 3.0 & ExcelJS Export', () => {
         updated_at: '2026-09-20T08:00:00.000Z',
       },
     ],
+    identities: [],
   };
 
   it('escapes RFC 2426 characters and formats CRLF vCard 3.0 with MOEA NOTE', () => {

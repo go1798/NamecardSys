@@ -12,7 +12,7 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import type { CandidateCompany, CardRecord } from '../types';
+import type { CandidateCompany, CardIdentityRecord, CardRecord } from '../types';
 import {
   computeCompanyAge,
   ENTITY_TYPE_LABEL,
@@ -22,12 +22,14 @@ import {
 
 interface MoeaCompanyCardProps {
   card: CardRecord;
+  viewingIdentity?: CardIdentityRecord | null;
   onSelectCandidate: (candidate: CandidateCompany) => Promise<void>;
   onResync: () => Promise<void>;
 }
 
 export function MoeaCompanyCard({
   card,
+  viewingIdentity = null,
   onSelectCandidate,
   onResync,
 }: MoeaCompanyCardProps) {
@@ -41,7 +43,14 @@ export function MoeaCompanyCard({
     setItemsExpanded(false);
   }, [card.id]);
 
-  const company = card.company;
+  useEffect(() => {
+    setItemsExpanded(false);
+  }, [viewingIdentity?.id]);
+
+  const company = viewingIdentity ? viewingIdentity.company ?? null : card.company;
+  const candidateCompanies = viewingIdentity
+    ? viewingIdentity.candidate_companies ?? []
+    : card.candidate_companies;
   const matchMeta = company
     ? MATCH_STATUS_META[company.match_status]
     : MATCH_STATUS_META.unmatched;
@@ -89,6 +98,11 @@ export function MoeaCompanyCard({
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               台灣經濟部商工登記情報
+              {viewingIdentity && (
+                <span className="ml-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                  · {viewingIdentity.company_name || '附屬身份'}
+                </span>
+              )}
             </h3>
             <p className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
               {company
@@ -108,18 +122,20 @@ export function MoeaCompanyCard({
           >
             {matchMeta.label}
           </span>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleResync();
-            }}
-            disabled={syncing}
-            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            重查
-          </button>
+          {!viewingIdentity && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleResync();
+              }}
+              disabled={syncing}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              重查
+            </button>
+          )}
           <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-zinc-300">
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </span>
@@ -130,7 +146,9 @@ export function MoeaCompanyCard({
         <>
           {!company ? (
         <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
-          尚未連結經濟部商工資料。填寫統一編號或台灣公司全銜後點擊「重查」即可自動補齊。
+          {viewingIdentity
+            ? '此附屬身份尚未連結經濟部商工資料；若需重新查詢，可先將此名片「設為主身份」後點擊「重查」。'
+            : '尚未連結經濟部商工資料。填寫統一編號或台灣公司全銜後點擊「重查」即可自動補齊。'}
         </div>
       ) : company.match_status === 'not_applicable' ? (
         <div className="mt-4 rounded-xl border border-purple-500/25 bg-purple-500/10 p-4 text-xs text-purple-900 dark:text-purple-200">
@@ -274,13 +292,13 @@ export function MoeaCompanyCard({
       )}
 
       {/* 多筆同名行號人工切換確認 */}
-      {card.candidate_companies.length > 1 && (
+      {!viewingIdentity && candidateCompanies.length > 1 && (
         <div className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
           <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-            偵測到 {card.candidate_companies.length} 筆同名或相近商工登記，請人工確認切換：
+            偵測到 {candidateCompanies.length} 筆同名或相近商工登記，請人工確認切換：
           </p>
           <div className="mt-2.5 space-y-2">
-            {card.candidate_companies.map((cand, idx) => {
+            {candidateCompanies.map((cand, idx) => {
               const isCurrent =
                 (cand.tax_id && cand.tax_id === company?.tax_id) ||
                 (!cand.tax_id && cand.official_name === company?.official_name);

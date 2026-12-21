@@ -4,6 +4,7 @@ import type {
   CandidateCompany,
   CardFilters,
   CardGift,
+  CardIdentityRecord,
   CardNote,
   CardRecord,
   MyProfile,
@@ -17,6 +18,7 @@ import {
   apiClient,
   getStoredAuthToken,
   setStoredAuthToken,
+  type AddIdentityPayload,
   type CreateCardPayload,
   type CreateGiftPayload,
   type HealthStatus,
@@ -102,6 +104,15 @@ function filterCardsLocally(cards: CardRecord[], filters: CardFilters): CardReco
       c.raw_ocr_text,
       c.personal_preferences,
       ...c.titles,
+      ...(c.identities ?? []).flatMap((idn) => [
+        idn.company_name,
+        idn.company_tax_id,
+        idn.department,
+        idn.company?.official_name,
+        idn.company?.representative,
+        idn.company?.tax_id,
+        ...idn.titles,
+      ]),
     ]
       .filter(Boolean)
       .join(' ')
@@ -516,6 +527,326 @@ export function App() {
     });
     setAllUnfilteredCards((prev) => prev.filter((c) => !idSet.has(c.id)));
     showToast(`已批次刪除 ${ids.length} 張名片`);
+  };
+
+  const handleAddIdentityToCard = async (
+    targetCardId: string,
+    payload: AddIdentityPayload
+  ) => {
+    if (isDemoMode) {
+      const now = new Date().toISOString();
+      const applyLocal = (list: CardRecord[]) =>
+        list.map((c) => {
+          if (c.id !== targetCardId) return c;
+          const existingIdentities = c.identities ?? [];
+          const newCompany = payload.selected_company
+            ? {
+                id: crypto.randomUUID(),
+                tax_id: payload.selected_company.tax_id,
+                official_name: payload.selected_company.official_name,
+                entity_type: payload.selected_company.entity_type,
+                registration_status: payload.selected_company.registration_status,
+                representative: payload.selected_company.representative,
+                authorized_capital: payload.selected_company.authorized_capital,
+                paid_in_capital: payload.selected_company.paid_in_capital,
+                established_date: payload.selected_company.established_date,
+                registered_address: payload.selected_company.registered_address,
+                business_items: payload.selected_company.business_items,
+                match_status: payload.company_match_status ?? ('exact' as const),
+                last_synced_at: now,
+              }
+            : null;
+          if (payload.mode === 'replace_primary') {
+            const archived: CardIdentityRecord | null = payload.keep_old_as_historical
+              ? {
+                  id: crypto.randomUUID(),
+                  card_id: c.id,
+                  company_id: c.company_id,
+                  company_name: c.company_name,
+                  company_tax_id: c.company_tax_id,
+                  titles: c.titles,
+                  department: c.department,
+                  phones: c.phones,
+                  emails: c.emails,
+                  website: c.website,
+                  address: c.address,
+                  front_image_url: c.front_image_url,
+                  back_image_url: c.back_image_url,
+                  industry_category: c.industry_category,
+                  candidate_companies: c.candidate_companies,
+                  is_historical: true,
+                  sort_order: existingIdentities.length,
+                  created_at: now,
+                  updated_at: now,
+                  company: c.company ?? null,
+                }
+              : null;
+            return {
+              ...c,
+              company_id: newCompany?.id ?? null,
+              company: newCompany,
+              company_name: payload.company_name,
+              company_tax_id: payload.company_tax_id,
+              titles: payload.titles,
+              department: payload.department,
+              website: payload.website,
+              address: payload.address,
+              front_image_url: payload.front_image_url ?? c.front_image_url,
+              back_image_url: payload.back_image_url ?? c.back_image_url,
+              identities: archived ? [...existingIdentities, archived] : existingIdentities,
+              updated_at: now,
+            };
+          }
+          const appended: CardIdentityRecord = {
+            id: crypto.randomUUID(),
+            card_id: c.id,
+            company_id: newCompany?.id ?? null,
+            company_name: payload.company_name,
+            company_tax_id: payload.company_tax_id,
+            titles: payload.titles,
+            department: payload.department,
+            phones: payload.phones,
+            emails: payload.emails,
+            website: payload.website,
+            address: payload.address,
+            front_image_url: payload.front_image_url,
+            back_image_url: payload.back_image_url,
+            industry_category: payload.industry_category,
+            candidate_companies: payload.candidate_companies ?? [],
+            is_historical: false,
+            sort_order: existingIdentities.length,
+            created_at: now,
+            updated_at: now,
+            company: newCompany,
+          };
+          return {
+            ...c,
+            identities: [appended, ...existingIdentities],
+            updated_at: now,
+          };
+        });
+      setCards(applyLocal);
+      setAllUnfilteredCards(applyLocal);
+      setSelectedId(targetCardId);
+      setActiveTab('cards');
+      showToast('已將新名片併入該聯絡人（試用模式）');
+      return;
+    }
+
+    const updated = await apiClient.addCardIdentity(targetCardId, payload);
+    syncCardPatchInState(updated);
+    setSelectedId(updated.id);
+    setActiveTab('cards');
+    showToast(
+      payload.mode === 'replace_primary'
+        ? `已更新「${updated.full_name || '聯絡人'}」主名片並保留舊身份`
+        : `已將新身份名片併入「${updated.full_name || '聯絡人'}」`
+    );
+  };
+
+  const handleMergeCards = async (primaryCardId: string, secondaryCardIds: string[]) => {
+    const cleanSecondaries = secondaryCardIds.filter((id) => id !== primaryCardId);
+    if (cleanSecondaries.length === 0) return;
+
+    if (isDemoMode) {
+      const now = new Date().toISOString();
+      const secSet = new Set(cleanSecondaries);
+      const applyLocal = (list: CardRecord[]) => {
+        const primary = list.find((c) => c.id === primaryCardId);
+        const secs = list.filter((c) => secSet.has(c.id));
+        if (!primary || secs.length === 0) return list;
+        const addedIdentities: CardIdentityRecord[] = secs.flatMap((s, idx) => [
+          {
+            id: crypto.randomUUID(),
+            card_id: primary.id,
+            company_id: s.company_id,
+            company_name: s.company_name,
+            company_tax_id: s.company_tax_id,
+            titles: s.titles,
+            department: s.department,
+            phones: s.phones,
+            emails: s.emails,
+            website: s.website,
+            address: s.address,
+            front_image_url: s.front_image_url,
+            back_image_url: s.back_image_url,
+            industry_category: s.industry_category,
+            candidate_companies: s.candidate_companies,
+            is_historical: false,
+            sort_order: idx,
+            created_at: now,
+            updated_at: now,
+            company: s.company ?? null,
+          },
+          ...(s.identities ?? []),
+        ]);
+        const mergedTagIds = new Set(primary.tags.map((t) => t.id));
+        const mergedTags = [...primary.tags];
+        for (const s of secs) {
+          for (const t of s.tags) {
+            if (!mergedTagIds.has(t.id)) {
+              mergedTagIds.add(t.id);
+              mergedTags.push(t);
+            }
+          }
+        }
+        const mergedCard: CardRecord = {
+          ...primary,
+          is_starred: primary.is_starred || secs.some((s) => s.is_starred),
+          tags: mergedTags,
+          notes: [...primary.notes, ...secs.flatMap((s) => s.notes)],
+          gifts: [...(primary.gifts ?? []), ...secs.flatMap((s) => s.gifts ?? [])],
+          identities: [...(primary.identities ?? []), ...addedIdentities],
+          updated_at: now,
+        };
+        return list.filter((c) => !secSet.has(c.id)).map((c) => (c.id === primary.id ? mergedCard : c));
+      };
+      setCards(applyLocal);
+      setAllUnfilteredCards(applyLocal);
+      setSelectedId(primaryCardId);
+      showToast(`已將 ${cleanSecondaries.length + 1} 張名片合併為同一人`);
+      return;
+    }
+
+    const merged = await apiClient.mergeCards(primaryCardId, cleanSecondaries);
+    const secSet = new Set(cleanSecondaries);
+    const applyCloud = (list: CardRecord[]) =>
+      list.filter((c) => !secSet.has(c.id)).map((c) => (c.id === merged.id ? merged : c));
+    setCards(applyCloud);
+    setAllUnfilteredCards(applyCloud);
+    setSelectedId(merged.id);
+    showToast(`已將 ${cleanSecondaries.length + 1} 張名片合併至「${merged.full_name || '聯絡人'}」`);
+  };
+
+  const handlePromoteIdentity = async (cardId: string, identityId: string) => {
+    if (isDemoMode) {
+      const now = new Date().toISOString();
+      const applyLocal = (list: CardRecord[]) =>
+        list.map((c) => {
+          if (c.id !== cardId) return c;
+          const target = (c.identities ?? []).find((idn) => idn.id === identityId);
+          if (!target) return c;
+          const demoted: CardIdentityRecord = {
+            ...target,
+            company_id: c.company_id,
+            company_name: c.company_name,
+            company_tax_id: c.company_tax_id,
+            titles: c.titles,
+            department: c.department,
+            phones: c.phones,
+            emails: c.emails,
+            website: c.website,
+            address: c.address,
+            front_image_url: c.front_image_url,
+            back_image_url: c.back_image_url,
+            industry_category: c.industry_category,
+            candidate_companies: c.candidate_companies,
+            is_historical: false,
+            company: c.company ?? null,
+            updated_at: now,
+          };
+          return {
+            ...c,
+            company_id: target.company_id,
+            company_name: target.company_name,
+            company_tax_id: target.company_tax_id,
+            titles: target.titles,
+            department: target.department,
+            phones: target.phones.length > 0 ? target.phones : c.phones,
+            emails: target.emails.length > 0 ? target.emails : c.emails,
+            website: target.website,
+            address: target.address,
+            front_image_url: target.front_image_url,
+            back_image_url: target.back_image_url,
+            industry_category: target.industry_category,
+            candidate_companies: target.candidate_companies,
+            company: target.company ?? null,
+            identities: (c.identities ?? []).map((idn) => (idn.id === identityId ? demoted : idn)),
+            updated_at: now,
+          };
+        });
+      setCards(applyLocal);
+      setAllUnfilteredCards(applyLocal);
+      showToast('已將此名片切換為主身份');
+      return;
+    }
+
+    const updated = await apiClient.promoteCardIdentity(cardId, identityId);
+    syncCardPatchInState(updated);
+    showToast('已將此名片設為主身份');
+  };
+
+  const handleSplitIdentity = async (cardId: string, identityId: string) => {
+    if (isDemoMode) {
+      const now = new Date().toISOString();
+      const source = allUnfilteredCards.find((c) => c.id === cardId);
+      const target = source?.identities?.find((idn) => idn.id === identityId);
+      if (!source || !target) return;
+      const newCard: CardRecord = {
+        ...source,
+        id: crypto.randomUUID(),
+        company_id: target.company_id,
+        company_name: target.company_name,
+        company_tax_id: target.company_tax_id,
+        titles: target.titles,
+        department: target.department,
+        phones: target.phones,
+        emails: target.emails,
+        website: target.website,
+        address: target.address,
+        front_image_url: target.front_image_url,
+        back_image_url: target.back_image_url,
+        industry_category: target.industry_category,
+        candidate_companies: target.candidate_companies,
+        company: target.company ?? null,
+        tags: [],
+        notes: [],
+        gifts: [],
+        identities: [],
+        created_at: now,
+        updated_at: now,
+      };
+      const applyLocal = (list: CardRecord[]) => [
+        newCard,
+        ...list.map((c) =>
+          c.id === cardId
+            ? { ...c, identities: (c.identities ?? []).filter((idn) => idn.id !== identityId) }
+            : c
+        ),
+      ];
+      setCards(applyLocal);
+      setAllUnfilteredCards(applyLocal);
+      showToast('已將此名片拆回獨立聯絡人');
+      return;
+    }
+
+    const { primary_card, new_card } = await apiClient.splitCardIdentity(cardId, identityId);
+    const applyCloud = (list: CardRecord[]) => [
+      new_card,
+      ...list.map((c) => (c.id === primary_card.id ? primary_card : c)),
+    ];
+    setCards(applyCloud);
+    setAllUnfilteredCards(applyCloud);
+    showToast(`已拆回獨立聯絡人「${new_card.full_name || new_card.company_name || '新名片'}」`);
+  };
+
+  const handleDeleteIdentity = async (cardId: string, identityId: string) => {
+    if (isDemoMode) {
+      const applyLocal = (list: CardRecord[]) =>
+        list.map((c) =>
+          c.id === cardId
+            ? { ...c, identities: (c.identities ?? []).filter((idn) => idn.id !== identityId) }
+            : c
+        );
+      setCards(applyLocal);
+      setAllUnfilteredCards(applyLocal);
+      showToast('已移除此附屬身份名片');
+      return;
+    }
+
+    const updated = await apiClient.deleteCardIdentity(cardId, identityId);
+    syncCardPatchInState(updated);
+    showToast('已移除此附屬身份名片');
   };
 
   const handleSelectCandidate = async (cardId: string, candidate: CandidateCompany) => {
@@ -1081,6 +1412,7 @@ export function App() {
               onExportSelectedVcf={handleExportSelectedVcf}
               onDeleteCard={handleDeleteCard}
               onDeleteBatch={handleDeleteBatch}
+              onMergeCards={handleMergeCards}
             />
           </div>
 
@@ -1129,6 +1461,9 @@ export function App() {
                 }}
                 onExportSingleVcf={handleExportSingleVcf}
                 onSelectReferrerCard={(id) => handleSelectCard(id, false)}
+                onPromoteIdentity={handlePromoteIdentity}
+                onSplitIdentity={handleSplitIdentity}
+                onDeleteIdentity={handleDeleteIdentity}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-slate-400 dark:text-zinc-500">
@@ -1254,9 +1589,11 @@ export function App() {
           initialStep={scanInitialStep}
           isDemoMode={isDemoMode}
           tags={tags}
+          existingCards={statsSource}
           ocrLanguage={preferences.ocrLanguage}
           onClose={() => setScanOpen(false)}
           onSaveCard={handleSaveNewCard}
+          onAddIdentityToCard={handleAddIdentityToCard}
         />
       )}
 

@@ -5,8 +5,10 @@ import {
   ChevronRight,
   CloudOff,
   Download,
+  GitMerge,
   Layers,
   ListChecks,
+  Loader2,
   Mail,
   MapPin,
   MoreHorizontal,
@@ -46,6 +48,7 @@ interface CardFolderListProps {
   onExportSelectedVcf: (selectedCards: CardRecord[]) => void;
   onDeleteCard: (id: string) => Promise<void>;
   onDeleteBatch: (ids: string[]) => Promise<void>;
+  onMergeCards: (primaryCardId: string, secondaryCardIds: string[]) => Promise<void>;
 }
 
 export function CardFolderList({
@@ -72,11 +75,15 @@ export function CardFolderList({
   onExportSelectedVcf,
   onDeleteCard,
   onDeleteBatch,
+  onMergeCards,
 }: CardFolderListProps) {
   const [searchInput, setSearchInput] = useState(filters.q);
   const [manageMode, setManageMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [actionCard, setActionCard] = useState<CardRecord | null>(null);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [mergePrimaryId, setMergePrimaryId] = useState<string | null>(null);
+  const [merging, setMerging] = useState(false);
 
   useEffect(() => {
     setSearchInput(filters.q);
@@ -140,6 +147,41 @@ export function CardFolderList({
   const exitManageMode = () => {
     setManageMode(false);
     setSelectedIds([]);
+    setMergeModalOpen(false);
+    setMergePrimaryId(null);
+  };
+
+  const selectedCardsForMerge = useMemo(
+    () => cards.filter((c) => selectedIds.includes(c.id)),
+    [cards, selectedIds]
+  );
+
+  const openMergeModal = () => {
+    if (selectedCardsForMerge.length < 2) return;
+    // 預設推薦互動／禮品／身份數最多的名片為主身份
+    const ranked = [...selectedCardsForMerge].sort((a, b) => {
+      const scoreA =
+        (a.identities?.length ?? 0) * 3 + (a.gifts?.length ?? 0) * 2 + a.notes.length;
+      const scoreB =
+        (b.identities?.length ?? 0) * 3 + (b.gifts?.length ?? 0) * 2 + b.notes.length;
+      return scoreB - scoreA;
+    });
+    setMergePrimaryId(ranked[0].id);
+    setMergeModalOpen(true);
+  };
+
+  const handleConfirmMerge = async () => {
+    if (!mergePrimaryId || selectedCardsForMerge.length < 2 || merging) return;
+    setMerging(true);
+    try {
+      const secondaryIds = selectedCardsForMerge
+        .map((c) => c.id)
+        .filter((id) => id !== mergePrimaryId);
+      await onMergeCards(mergePrimaryId, secondaryIds);
+      exitManageMode();
+    } finally {
+      setMerging(false);
+    }
   };
 
   const showSmartBanner =
@@ -257,9 +299,9 @@ export function CardFolderList({
 
         {/* 批次管理操作條 */}
         {manageMode && (
-          <div className="mt-2.5 flex items-center justify-between rounded-2xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white">
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white">
             <span>已選取 {selectedIds.length} 張名片</span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() =>
@@ -271,6 +313,16 @@ export function CardFolderList({
               >
                 {selectedIds.length === cards.length ? '取消全選' : '全選'}
               </button>
+              {selectedIds.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={openMergeModal}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-white shadow-xs hover:bg-emerald-600 cursor-pointer"
+                >
+                  <GitMerge className="h-3.5 w-3.5" />
+                  合併為同一人
+                </button>
+              )}
               <button
                 type="button"
                 disabled={selectedIds.length === 0}
@@ -430,6 +482,14 @@ export function CardFolderList({
                           <span className="truncate text-[15px] font-bold text-slate-900 dark:text-[#F5F5F7]">
                             {primaryLine}
                           </span>
+                          {(card.identities?.length ?? 0) > 0 && (
+                            <span
+                              title={`共 ${(card.identities?.length ?? 0) + 1} 張不同身份名片`}
+                              className="shrink-0 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300"
+                            >
+                              {(card.identities?.length ?? 0) + 1} 張
+                            </span>
+                          )}
                           {card.is_starred && (
                             <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
                           )}
@@ -468,6 +528,121 @@ export function CardFolderList({
           ))
         )}
       </div>
+
+      {/* 批次合併為同一人確認彈窗 */}
+      {mergeModalOpen && selectedCardsForMerge.length >= 2 && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => !merging && setMergeModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl border border-slate-200 bg-white p-5 pb-8 shadow-2xl sm:rounded-3xl sm:pb-5 dark:border-white/10 dark:bg-[#1c1c1e]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-white/10">
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <GitMerge className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    合併 {selectedCardsForMerge.length} 張名片為同一位聯絡人
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    請指定哪一張做為「主身份名片」，其餘自動收進名片組
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={merging}
+                onClick={() => setMergeModalOpen(false)}
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="max-h-64 space-y-2 overflow-y-auto py-1">
+              {selectedCardsForMerge.map((c) => {
+                const isPrimary = c.id === mergePrimaryId;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setMergePrimaryId(c.id)}
+                    className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition cursor-pointer ${
+                      isPrimary
+                        ? 'border-indigo-500 bg-indigo-500/10 dark:border-indigo-400 dark:bg-indigo-500/15'
+                        : 'border-slate-200/80 bg-slate-50/70 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04]'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                        isPrimary
+                          ? 'border-indigo-600 bg-indigo-600 text-white'
+                          : 'border-slate-300 dark:border-zinc-500'
+                      }`}
+                    >
+                      {isPrimary && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                          {c.full_name || c.english_name || '未命名聯絡人'}
+                        </span>
+                        {isPrimary && (
+                          <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                            主身份
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-xs text-slate-500 dark:text-zinc-400">
+                        {[c.company_name || c.company?.official_name, c.titles[0]]
+                          .filter(Boolean)
+                          .join(' · ') || '未填寫公司與職稱'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:bg-white/[0.04] dark:text-zinc-400">
+              合併後，所有名片圖檔、各公司商工資料、收送禮紀錄、互動紀錄與標籤都會完整集中到此聯絡人底下，事後也可隨時切換主身份或拆回獨立聯絡人。
+            </p>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={merging}
+                onClick={() => setMergeModalOpen(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={merging || !mergePrimaryId}
+                onClick={() => void handleConfirmMerge()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+              >
+                {merging ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    合併中...
+                  </>
+                ) : (
+                  <>
+                    <GitMerge className="h-3.5 w-3.5" />
+                    確認合併為同一人
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 單張名片 ••• 底部快捷選單（不進詳情頁即可撥號、寄信、地圖、星標、匯出） */}
       {actionCard && (

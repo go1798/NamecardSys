@@ -197,6 +197,29 @@ export interface VoiceSummaryResult {
   } | null;
 }
 
+export interface CardIdentityRecord {
+  id: string;
+  card_id: string;
+  company_id: string | null;
+  company_name: string | null;
+  company_tax_id: string | null;
+  titles: string[];
+  department: string | null;
+  phones: PhoneEntry[];
+  emails: string[];
+  website: string | null;
+  address: string | null;
+  front_image_url: string | null;
+  back_image_url: string | null;
+  industry_category: string | null;
+  candidate_companies: CandidateCompany[];
+  is_historical: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  company?: CompanyRecord | null;
+}
+
 export interface CardRecord {
   id: string;
   company_id: string | null;
@@ -236,6 +259,7 @@ export interface CardRecord {
   tags: TagRecord[];
   notes: CardNote[];
   gifts: CardGift[];
+  identities: CardIdentityRecord[];
 }
 
 export interface ExtractedCardData {

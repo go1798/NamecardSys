@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
 import {
+  addIdentityBodySchema,
   createCardSchema,
   createGiftSchema,
   createNoteSchema,
   importVcfBodySchema,
   listCardsQuerySchema,
+  mergeCardsSchema,
   selectCompanySchema,
   updateCardSchema,
   updateGiftSchema,
@@ -45,6 +47,23 @@ cardsRouter.get(
       throw new HttpError(404, '找不到指定的名片');
     }
     res.json(card);
+  })
+);
+
+cardsRouter.post(
+  '/merge',
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { primary_card_id, secondary_card_ids } = mergeCardsSchema.parse(req.body);
+    const merged = await cardService.mergeCardsIntoPrimary(
+      userId,
+      primary_card_id,
+      secondary_card_ids
+    );
+    if (!merged) {
+      throw new HttpError(404, '找不到指定的主名片或待合併名片');
+    }
+    res.json(merged);
   })
 );
 
@@ -166,6 +185,78 @@ cardsRouter.post(
     const updated = await cardService.resyncCompany(userId, id);
     if (!updated) {
       throw new HttpError(404, '找不到指定的名片');
+    }
+    res.json(updated);
+  })
+);
+
+/**
+ * POST /api/cards/:id/identities
+ * 掃描後併入既有聯絡人為附屬身份，或覆蓋為主身份並保留舊名片為歷史身份
+ */
+cardsRouter.post(
+  '/:id/identities',
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { id } = uuidParamSchema.parse(req.params);
+    const payload = addIdentityBodySchema.parse(req.body);
+    const updated = await cardService.addIdentityToCard(userId, id, payload);
+    if (!updated) {
+      throw new HttpError(404, '找不到指定的目標聯絡人');
+    }
+    res.status(201).json(updated);
+  })
+);
+
+/**
+ * POST /api/cards/:id/identities/:identityId/promote
+ * 將附屬身份升為主身份（與原主身份互換）
+ */
+cardsRouter.post(
+  '/:id/identities/:identityId/promote',
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { id } = uuidParamSchema.parse({ id: req.params.id });
+    const { id: identityId } = uuidParamSchema.parse({ id: req.params.identityId });
+    const updated = await cardService.promoteIdentityToPrimary(userId, id, identityId);
+    if (!updated) {
+      throw new HttpError(404, '找不到指定的名片或附屬身份');
+    }
+    res.json(updated);
+  })
+);
+
+/**
+ * POST /api/cards/:id/identities/:identityId/split
+ * 將附屬身份拆回獨立聯絡人
+ */
+cardsRouter.post(
+  '/:id/identities/:identityId/split',
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { id } = uuidParamSchema.parse({ id: req.params.id });
+    const { id: identityId } = uuidParamSchema.parse({ id: req.params.identityId });
+    const result = await cardService.splitIdentityToNewCard(userId, id, identityId);
+    if (!result) {
+      throw new HttpError(404, '找不到指定的名片或附屬身份');
+    }
+    res.status(201).json(result);
+  })
+);
+
+/**
+ * DELETE /api/cards/:id/identities/:identityId
+ * 刪除單一附屬身份名片
+ */
+cardsRouter.delete(
+  '/:id/identities/:identityId',
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { id } = uuidParamSchema.parse({ id: req.params.id });
+    const { id: identityId } = uuidParamSchema.parse({ id: req.params.identityId });
+    const updated = await cardService.deleteIdentity(userId, id, identityId);
+    if (!updated) {
+      throw new HttpError(404, '找不到指定的名片或附屬身份');
     }
     res.json(updated);
   })

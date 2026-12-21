@@ -87,6 +87,11 @@ export interface CreateCardPayload {
   skip_moea_lookup?: boolean;
 }
 
+export interface AddIdentityPayload extends CreateCardPayload {
+  mode?: 'append' | 'replace_primary';
+  keep_old_as_historical?: boolean;
+}
+
 export interface ProfileUpsertPayload {
   slug?: string;
   identity_label: string;
@@ -472,6 +477,47 @@ export const apiClient = {
 
   async deleteCard(id: string): Promise<void> {
     return apiFetch(`/cards/${id}`, { method: 'DELETE' });
+  },
+
+  async mergeCards(primaryCardId: string, secondaryCardIds: string[]): Promise<CardRecord> {
+    return apiFetch('/cards/merge', {
+      method: 'POST',
+      body: JSON.stringify({
+        primary_card_id: primaryCardId,
+        secondary_card_ids: secondaryCardIds,
+      }),
+    });
+  },
+
+  async addCardIdentity(
+    targetCardId: string,
+    payload: AddIdentityPayload
+  ): Promise<CardRecord> {
+    return apiFetch(`/cards/${targetCardId}/identities`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async promoteCardIdentity(cardId: string, identityId: string): Promise<CardRecord> {
+    return apiFetch(`/cards/${cardId}/identities/${identityId}/promote`, {
+      method: 'POST',
+    });
+  },
+
+  async splitCardIdentity(
+    cardId: string,
+    identityId: string
+  ): Promise<{ primary_card: CardRecord; new_card: CardRecord }> {
+    return apiFetch(`/cards/${cardId}/identities/${identityId}/split`, {
+      method: 'POST',
+    });
+  },
+
+  async deleteCardIdentity(cardId: string, identityId: string): Promise<CardRecord> {
+    return apiFetch(`/cards/${cardId}/identities/${identityId}`, {
+      method: 'DELETE',
+    });
   },
 
   async importVcf(

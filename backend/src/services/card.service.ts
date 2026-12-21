@@ -3,15 +3,18 @@ import { query, withTransaction } from '../db/pool.js';
 import type {
   CandidateCompany,
   CardGift,
+  CardIdentityRecord,
   CardNote,
   CardRecord,
   CompanyMatchStatus,
   CompanyRecord,
   DuplicateMatch,
   PhoneEntry,
+  SocialLinks,
   TagRecord,
 } from '../types/index.js';
 import type {
+  AddIdentityInput,
   CreateCardInput,
   CreateNoteInput,
   CreateTagInput,
@@ -33,7 +36,7 @@ interface RawCardRow {
   company_tax_id: string | null;
   phones: PhoneEntry[];
   emails: string[];
-  social_links: { line: string | null; linkedin: string | null; wechat: string | null };
+  social_links: SocialLinks;
   website: string | null;
   address: string | null;
   front_image_url: string | null;
@@ -97,6 +100,195 @@ function normalizePhoneDigits(phone: string): string {
   return phone.replace(/\D/g, '');
 }
 
+export function mergePhonesUnique(a: PhoneEntry[] = [], b: PhoneEntry[] = []): PhoneEntry[] {
+  const seen = new Set<string>();
+  const result: PhoneEntry[] = [];
+  for (const entry of [...a, ...b]) {
+    const num = entry.number?.trim();
+    if (!num) continue;
+    const digits = normalizePhoneDigits(num);
+    const ext = entry.ext?.trim() ?? '';
+    const key = `${digits || num.toLowerCase()}#${ext}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      type: entry.type || 'other',
+      number: num,
+      ext: ext || null,
+    });
+  }
+  return result;
+}
+
+export function mergeStringsUnique(a: string[] = [], b: string[] = []): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of [...a, ...b]) {
+    const trimmed = item?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function mergeSocialLinks(
+  primary?: SocialLinks | null,
+  secondary?: SocialLinks | null
+): SocialLinks {
+  const pick = (k: keyof SocialLinks): string | null => {
+    const pVal = primary?.[k]?.trim();
+    if (pVal) return pVal;
+    const sVal = secondary?.[k]?.trim();
+    if (sVal) return sVal;
+    return null;
+  };
+  return {
+    line: pick('line'),
+    linkedin: pick('linkedin'),
+    wechat: pick('wechat'),
+    facebook: pick('facebook'),
+    instagram: pick('instagram'),
+    whatsapp: pick('whatsapp'),
+  };
+}
+
+export function mergeMultilineText(primary?: string | null, secondary?: string | null): string | null {
+  const p = primary?.trim() || '';
+  const s = secondary?.trim() || '';
+  if (!p) return s || null;
+  if (!s) return p;
+  if (p.includes(s)) return p;
+  return `${p}\n---\n${s}`;
+}
+
+interface RawIdentityRow {
+  id: string;
+  card_id: string;
+  company_id: string | null;
+  company_name: string | null;
+  company_tax_id: string | null;
+  titles: string[];
+  department: string | null;
+  phones: PhoneEntry[];
+  emails: string[];
+  website: string | null;
+  address: string | null;
+  front_image_url: string | null;
+  back_image_url: string | null;
+  industry_category: string | null;
+  candidate_companies: CandidateCompany[];
+  is_historical: boolean;
+  sort_order: number;
+  created_at: Date | string;
+  updated_at: Date | string;
+  comp_id?: string | null;
+  comp_tax_id?: string | null;
+  comp_official_name?: string | null;
+  comp_entity_type?: CompanyRecord['entity_type'] | null;
+  comp_registration_status?: string | null;
+  comp_representative?: string | null;
+  comp_authorized_capital?: string | number | null;
+  comp_paid_in_capital?: string | number | null;
+  comp_established_date?: Date | string | null;
+  comp_registered_address?: string | null;
+  comp_business_items?: string[] | null;
+  comp_match_status?: CompanyMatchStatus | null;
+  comp_raw_gov_data?: Record<string, unknown> | null;
+  comp_last_synced_at?: Date | string | null;
+  comp_created_at?: Date | string | null;
+  comp_updated_at?: Date | string | null;
+}
+
+const IDENTITY_SELECT_SQL = `
+  SELECT
+    ci.*,
+    comp.id AS comp_id,
+    comp.tax_id AS comp_tax_id,
+    comp.official_name AS comp_official_name,
+    comp.entity_type AS comp_entity_type,
+    comp.registration_status AS comp_registration_status,
+    comp.representative AS comp_representative,
+    comp.authorized_capital AS comp_authorized_capital,
+    comp.paid_in_capital AS comp_paid_in_capital,
+    comp.established_date AS comp_established_date,
+    comp.registered_address AS comp_registered_address,
+    comp.business_items AS comp_business_items,
+    comp.match_status AS comp_match_status,
+    NULL::jsonb AS comp_raw_gov_data,
+    comp.last_synced_at AS comp_last_synced_at,
+    comp.created_at AS comp_created_at,
+    comp.updated_at AS comp_updated_at
+  FROM card_identities ci
+  LEFT JOIN companies comp ON ci.company_id = comp.id
+`;
+
+function mapCompanyFromJoined(row: {
+  comp_id?: string | null;
+  comp_tax_id?: string | null;
+  comp_official_name?: string | null;
+  comp_entity_type?: CompanyRecord['entity_type'] | null;
+  comp_registration_status?: string | null;
+  comp_representative?: string | null;
+  comp_authorized_capital?: string | number | null;
+  comp_paid_in_capital?: string | number | null;
+  comp_established_date?: Date | string | null;
+  comp_registered_address?: string | null;
+  comp_business_items?: string[] | null;
+  comp_match_status?: CompanyMatchStatus | null;
+  comp_raw_gov_data?: Record<string, unknown> | null;
+  comp_last_synced_at?: Date | string | null;
+  comp_created_at?: Date | string | null;
+  comp_updated_at?: Date | string | null;
+}): CompanyRecord | null {
+  if (!row.comp_id) return null;
+  return {
+    id: row.comp_id,
+    tax_id: row.comp_tax_id ?? null,
+    official_name: row.comp_official_name ?? '',
+    entity_type: row.comp_entity_type ?? 'unknown',
+    registration_status: row.comp_registration_status ?? null,
+    representative: row.comp_representative ?? null,
+    authorized_capital: toNullableNumber(row.comp_authorized_capital),
+    paid_in_capital: toNullableNumber(row.comp_paid_in_capital),
+    established_date: toDateOnlyString(row.comp_established_date),
+    registered_address: row.comp_registered_address ?? null,
+    business_items: Array.isArray(row.comp_business_items) ? row.comp_business_items : [],
+    match_status: row.comp_match_status ?? 'unmatched',
+    raw_gov_data: row.comp_raw_gov_data ?? null,
+    last_synced_at: row.comp_last_synced_at ? toIsoString(row.comp_last_synced_at) : null,
+    created_at: toIsoString(row.comp_created_at),
+    updated_at: toIsoString(row.comp_updated_at),
+  };
+}
+
+function mapIdentityRow(row: RawIdentityRow): CardIdentityRecord {
+  return {
+    id: row.id,
+    card_id: row.card_id,
+    company_id: row.company_id,
+    company_name: row.company_name,
+    company_tax_id: row.company_tax_id,
+    titles: Array.isArray(row.titles) ? row.titles : [],
+    department: row.department,
+    phones: Array.isArray(row.phones) ? row.phones : [],
+    emails: Array.isArray(row.emails) ? row.emails : [],
+    website: row.website,
+    address: row.address,
+    front_image_url: row.front_image_url,
+    back_image_url: row.back_image_url,
+    industry_category: row.industry_category,
+    candidate_companies: Array.isArray(row.candidate_companies) ? row.candidate_companies : [],
+    is_historical: Boolean(row.is_historical),
+    sort_order: Number(row.sort_order ?? 0),
+    created_at: toIsoString(row.created_at),
+    updated_at: toIsoString(row.updated_at),
+    company: mapCompanyFromJoined(row),
+  };
+}
+
 const CARD_SELECT_SQL = `
   SELECT
     c.*,
@@ -128,28 +320,10 @@ function mapCardRow(
   row: RawCardRow,
   tagsMap: Map<string, TagRecord[]>,
   notesMap: Map<string, CardNote[]>,
-  giftsMap: Map<string, CardGift[]>
+  giftsMap: Map<string, CardGift[]>,
+  identitiesMap: Map<string, CardIdentityRecord[]>
 ): CardRecord {
-  const company: CompanyRecord | null = row.comp_id
-    ? {
-        id: row.comp_id,
-        tax_id: row.comp_tax_id ?? null,
-        official_name: row.comp_official_name ?? '',
-        entity_type: row.comp_entity_type ?? 'unknown',
-        registration_status: row.comp_registration_status ?? null,
-        representative: row.comp_representative ?? null,
-        authorized_capital: toNullableNumber(row.comp_authorized_capital),
-        paid_in_capital: toNullableNumber(row.comp_paid_in_capital),
-        established_date: toDateOnlyString(row.comp_established_date),
-        registered_address: row.comp_registered_address ?? null,
-        business_items: Array.isArray(row.comp_business_items) ? row.comp_business_items : [],
-        match_status: row.comp_match_status ?? 'unmatched',
-        raw_gov_data: row.comp_raw_gov_data ?? null,
-        last_synced_at: row.comp_last_synced_at ? toIsoString(row.comp_last_synced_at) : null,
-        created_at: toIsoString(row.comp_created_at),
-        updated_at: toIsoString(row.comp_updated_at),
-      }
-    : null;
+  const company = mapCompanyFromJoined(row);
 
   return {
     id: row.id,
@@ -195,6 +369,7 @@ function mapCardRow(
     tags: tagsMap.get(row.id) ?? [],
     notes: notesMap.get(row.id) ?? [],
     gifts: giftsMap.get(row.id) ?? [],
+    identities: identitiesMap.get(row.id) ?? [],
   };
 }
 
@@ -302,7 +477,7 @@ export class CardService {
     if (rows.length === 0) return [];
     const cardIds = rows.map((r) => r.id);
 
-    const [tagsRes, notesRes, giftsRes] = await Promise.all([
+    const [tagsRes, notesRes, giftsRes, identitiesRes] = await Promise.all([
       query<{ card_id: string; id: string; name: string; color: string }>(
         `
         SELECT ct.card_id, t.id, t.name, t.color
@@ -353,6 +528,14 @@ export class CardService {
         `,
         [cardIds]
       ),
+      query<RawIdentityRow>(
+        `
+        ${IDENTITY_SELECT_SQL}
+        WHERE ci.card_id = ANY($1::uuid[])
+        ORDER BY ci.is_historical ASC, ci.sort_order ASC, ci.created_at DESC
+        `,
+        [cardIds]
+      ),
     ]);
 
     const tagsMap = new Map<string, TagRecord[]>();
@@ -398,11 +581,18 @@ export class CardService {
       giftsMap.set(row.card_id, list);
     }
 
-    return rows.map((row) => mapCardRow(row, tagsMap, notesMap, giftsMap));
+    const identitiesMap = new Map<string, CardIdentityRecord[]>();
+    for (const row of identitiesRes.rows) {
+      const list = identitiesMap.get(row.card_id) ?? [];
+      list.push(mapIdentityRow(row));
+      identitiesMap.set(row.card_id, list);
+    }
+
+    return rows.map((row) => mapCardRow(row, tagsMap, notesMap, giftsMap, identitiesMap));
   }
 
   /**
-   * 去重偵測：入庫前比對同一用戶下相同「姓名＋公司」、相同手機號碼或相同 Email
+   * 去重與同人偵測：比對同一用戶下相同「姓名＋公司」、同名聯絡人（跨公司多身份）、相同手機號碼或相同 Email
    */
   public async findDuplicates(params: {
     userId: string;
@@ -426,7 +616,10 @@ export class CardService {
     const conditions: string[] = [];
     const values: unknown[] = [params.userId];
 
-    if (cleanName && cleanCompany) {
+    if (cleanName && cleanName.length >= 2) {
+      values.push(cleanName);
+      conditions.push(`LOWER(TRIM(full_name)) = LOWER($${values.length})`);
+    } else if (cleanName && cleanCompany) {
       values.push(cleanName, cleanCompany);
       conditions.push(
         `(LOWER(TRIM(full_name)) = LOWER($${values.length - 1}) AND LOWER(TRIM(company_name)) = LOWER($${values.length}))`
@@ -463,36 +656,52 @@ export class CardService {
       emails: string[];
     }>(`SELECT id, full_name, company_name, phones, emails FROM cards WHERE ${whereSql} LIMIT 10`, values);
 
-    return res.rows.map((row) => {
+    const scored = res.rows.map((row) => {
       const reasons: string[] = [];
-      if (
-        cleanName &&
-        cleanCompany &&
-        row.full_name?.trim().toLowerCase() === cleanName.toLowerCase() &&
-        row.company_name?.trim().toLowerCase() === cleanCompany.toLowerCase()
-      ) {
+      let score = 0;
+
+      const sameName = Boolean(
+        cleanName && row.full_name?.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      const sameCompany = Boolean(
+        cleanCompany && row.company_name?.trim().toLowerCase() === cleanCompany.toLowerCase()
+      );
+
+      if (sameName && sameCompany) {
         reasons.push('姓名與公司名稱完全相同');
+        score += 100;
+      } else if (sameName) {
+        reasons.push('同名聯絡人（可併入為同一人的多張名片）');
+        score += 40;
       }
 
       const rowEmails = (row.emails ?? []).map((e) => e.trim().toLowerCase());
       const matchedEmail = targetEmails.find((e) => rowEmails.includes(e));
       if (matchedEmail) {
         reasons.push(`相同 Email：${matchedEmail}`);
+        score += 80;
       }
 
       const rowPhones = (row.phones ?? []).map((p) => normalizePhoneDigits(p.number));
       const matchedPhone = targetPhones.find((p) => rowPhones.includes(p));
       if (matchedPhone) {
         reasons.push(`相同電話號碼：${matchedPhone}`);
+        score += 90;
       }
 
       return {
-        card_id: row.id,
-        full_name: row.full_name,
-        company_name: row.company_name,
-        reasons: reasons.length > 0 ? reasons : ['疑似重複名片'],
+        score,
+        match: {
+          card_id: row.id,
+          full_name: row.full_name,
+          company_name: row.company_name,
+          reasons: reasons.length > 0 ? reasons : ['疑似同一位聯絡人'],
+        },
       };
     });
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((s) => s.match);
   }
 
   /**
@@ -553,6 +762,18 @@ export class CardService {
         OR c.full_name % $${qIdx}
         OR c.company_name % $${qIdx}
         OR comp.representative % $${qIdx}
+        OR EXISTS (
+          SELECT 1
+          FROM card_identities ci
+          LEFT JOIN companies icomp ON ci.company_id = icomp.id
+          WHERE ci.card_id = c.id
+            AND (
+              ci.company_name ILIKE $${likeIdx}
+              OR ci.company_tax_id ILIKE $${likeIdx}
+              OR icomp.official_name ILIKE $${likeIdx}
+              OR icomp.representative ILIKE $${likeIdx}
+            )
+        )
       )`);
 
       orderBySql = `
@@ -590,8 +811,8 @@ export class CardService {
   }
 
   public async getCardById(userId: string, id: string): Promise<CardRecord | null> {
-    // 單筆查詢將名片主檔與關聯（標籤／互動／禮品）全部平行查詢，將 2 次跨區往返壓縮為 1 次
-    const [cardRes, tagsRes, notesRes, giftsRes] = await Promise.all([
+    // 單筆查詢將名片主檔與關聯（標籤／互動／禮品／多身份名片）全部平行查詢，將 2 次跨區往返壓縮為 1 次
+    const [cardRes, tagsRes, notesRes, giftsRes, identitiesRes] = await Promise.all([
       query<RawCardRow>(
         `${CARD_SELECT_SQL} WHERE c.id = $1::uuid AND c.user_id = $2::uuid`,
         [id, userId]
@@ -646,6 +867,14 @@ export class CardService {
         `,
         [id]
       ),
+      query<RawIdentityRow>(
+        `
+        ${IDENTITY_SELECT_SQL}
+        WHERE ci.card_id = $1::uuid
+        ORDER BY ci.is_historical ASC, ci.sort_order ASC, ci.created_at DESC
+        `,
+        [id]
+      ),
     ]);
 
     const row = cardRes.rows[0];
@@ -688,8 +917,11 @@ export class CardService {
         })),
       ],
     ]);
+    const identitiesMap = new Map<string, CardIdentityRecord[]>([
+      [row.id, identitiesRes.rows.map((r) => mapIdentityRow(r))],
+    ]);
 
-    return mapCardRow(row, tagsMap, notesMap, giftsMap);
+    return mapCardRow(row, tagsMap, notesMap, giftsMap, identitiesMap);
   }
 
   /**
@@ -1006,6 +1238,644 @@ export class CardService {
       userId,
     ]);
     return (res.rowCount ?? 0) > 0;
+  }
+
+  // --- 一人多張名片：多身份合併、升主卡與拆卡 (card_identities) ---
+
+  /**
+   * 掃描辨識後，將新名片併入既有聯絡人（支援「新增為附屬身份」或「覆蓋為主身份並保留舊名片為歷史身份」）
+   */
+  public async addIdentityToCard(
+    userId: string,
+    targetCardId: string,
+    input: AddIdentityInput
+  ): Promise<CardRecord | null> {
+    const targetRes = await query<RawCardRow>(
+      `SELECT * FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [targetCardId, userId]
+    );
+    const existing = targetRes.rows[0];
+    if (!existing) return null;
+
+    let selectedCompany: CandidateCompany | null = input.selected_company ?? null;
+    let candidateCompanies: CandidateCompany[] = input.candidate_companies ?? [];
+    let matchStatus: CompanyMatchStatus = input.company_match_status ?? 'unmatched';
+
+    if (!selectedCompany && !input.skip_moea_lookup && (input.company_tax_id || input.company_name)) {
+      const moea = await moeaGcisService.enrich({
+        taxId: input.company_tax_id,
+        companyName: input.company_name,
+        address: input.address,
+        fullName: input.full_name ?? existing.full_name,
+      });
+      selectedCompany = moea.selected;
+      candidateCompanies = moea.candidates;
+      matchStatus = moea.match_status;
+    }
+
+    await withTransaction(async (client) => {
+      let newCompanyId: string | null = null;
+      if (selectedCompany) {
+        newCompanyId = await upsertCompanyInTx(client, selectedCompany, matchStatus);
+      }
+
+      const resolvedTaxId = input.company_tax_id ?? selectedCompany?.tax_id ?? null;
+      const existingPhones = Array.isArray(existing.phones) ? existing.phones : [];
+      const existingEmails = Array.isArray(existing.emails) ? existing.emails : [];
+      const existingMobilePhones = existingPhones.filter((p) => p.type === 'mobile');
+      const incomingMobilePhones = (input.phones ?? []).filter((p) => p.type === 'mobile');
+      const mergedSocial = mergeSocialLinks(existing.social_links, input.social_links);
+      const mergedEnglishName = existing.english_name || input.english_name || null;
+      const mergedNickname = existing.nickname || input.nickname || null;
+      const mergedOcr = mergeMultilineText(existing.raw_ocr_text, input.raw_ocr_text);
+
+      if (input.mode === 'replace_primary') {
+        const hasOldCardData = Boolean(
+          existing.company_name ||
+            existing.company_id ||
+            existing.front_image_url ||
+            existing.back_image_url ||
+            (Array.isArray(existing.titles) && existing.titles.length > 0)
+        );
+        if (input.keep_old_as_historical && hasOldCardData) {
+          await client.query(
+            `
+            INSERT INTO card_identities (
+              card_id, company_id, company_name, company_tax_id,
+              titles, department, phones, emails, website, address,
+              front_image_url, back_image_url, industry_category,
+              candidate_companies, is_historical
+            ) VALUES (
+              $1::uuid, $2, $3, $4,
+              $5::jsonb, $6, $7::jsonb, $8::jsonb, $9, $10,
+              $11, $12, $13,
+              $14::jsonb, TRUE
+            )
+            `,
+            [
+              targetCardId,
+              existing.company_id,
+              existing.company_name,
+              existing.company_tax_id,
+              JSON.stringify(Array.isArray(existing.titles) ? existing.titles : []),
+              existing.department,
+              JSON.stringify(existingPhones),
+              JSON.stringify(existingEmails),
+              existing.website,
+              existing.address,
+              existing.front_image_url,
+              existing.back_image_url,
+              existing.industry_category,
+              JSON.stringify(Array.isArray(existing.candidate_companies) ? existing.candidate_companies : []),
+            ]
+          );
+        }
+
+        const primaryPhones = mergePhonesUnique(input.phones ?? [], existingMobilePhones);
+        const primaryEmails = mergeStringsUnique(input.emails ?? [], existingEmails);
+
+        await client.query(
+          `
+          UPDATE cards
+          SET company_id = $1,
+              full_name = COALESCE($2, full_name),
+              english_name = $3,
+              nickname = $4,
+              titles = $5::jsonb,
+              department = $6,
+              company_name = $7,
+              company_tax_id = $8,
+              phones = $9::jsonb,
+              emails = $10::jsonb,
+              social_links = $11::jsonb,
+              website = $12,
+              address = $13,
+              front_image_url = COALESCE($14, front_image_url),
+              back_image_url = COALESCE($15, back_image_url),
+              industry_category = COALESCE($16, industry_category),
+              candidate_companies = $17::jsonb,
+              raw_ocr_text = $18,
+              met_at = COALESCE(met_at, $19),
+              memo = $20
+          WHERE id = $21::uuid AND user_id = $22::uuid
+          `,
+          [
+            newCompanyId,
+            input.full_name ?? null,
+            mergedEnglishName,
+            mergedNickname,
+            JSON.stringify(input.titles ?? []),
+            input.department ?? null,
+            input.company_name ?? null,
+            resolvedTaxId,
+            JSON.stringify(primaryPhones),
+            JSON.stringify(primaryEmails),
+            JSON.stringify(mergedSocial),
+            input.website ?? null,
+            input.address ?? null,
+            input.front_image_url ?? null,
+            input.back_image_url ?? null,
+            input.industry_category ?? null,
+            JSON.stringify(candidateCompanies),
+            mergedOcr,
+            input.met_at ?? null,
+            mergeMultilineText(existing.memo, input.memo),
+            targetCardId,
+            userId,
+          ]
+        );
+      } else {
+        // mode === 'append'：將新名片加入 card_identities，並同步補齊個人共用資訊（手機／Email／社群／英文名）
+        await client.query(
+          `
+          INSERT INTO card_identities (
+            card_id, company_id, company_name, company_tax_id,
+            titles, department, phones, emails, website, address,
+            front_image_url, back_image_url, industry_category,
+            candidate_companies, is_historical
+          ) VALUES (
+            $1::uuid, $2, $3, $4,
+            $5::jsonb, $6, $7::jsonb, $8::jsonb, $9, $10,
+            $11, $12, $13,
+            $14::jsonb, FALSE
+          )
+          `,
+          [
+            targetCardId,
+            newCompanyId,
+            input.company_name ?? null,
+            resolvedTaxId,
+            JSON.stringify(input.titles ?? []),
+            input.department ?? null,
+            JSON.stringify(input.phones ?? []),
+            JSON.stringify(input.emails ?? []),
+            input.website ?? null,
+            input.address ?? null,
+            input.front_image_url ?? null,
+            input.back_image_url ?? null,
+            input.industry_category ?? null,
+            JSON.stringify(candidateCompanies),
+          ]
+        );
+
+        const updatedPrimaryPhones = mergePhonesUnique(
+          existingPhones,
+          existingPhones.length === 0 ? input.phones ?? [] : incomingMobilePhones
+        );
+        const updatedPrimaryEmails = mergeStringsUnique(existingEmails, input.emails ?? []);
+
+        await client.query(
+          `
+          UPDATE cards
+          SET english_name = $1,
+              nickname = $2,
+              phones = $3::jsonb,
+              emails = $4::jsonb,
+              social_links = $5::jsonb,
+              raw_ocr_text = $6,
+              memo = $7
+          WHERE id = $8::uuid AND user_id = $9::uuid
+          `,
+          [
+            mergedEnglishName,
+            mergedNickname,
+            JSON.stringify(updatedPrimaryPhones),
+            JSON.stringify(updatedPrimaryEmails),
+            JSON.stringify(mergedSocial),
+            mergedOcr,
+            mergeMultilineText(existing.memo, input.memo),
+            targetCardId,
+            userId,
+          ]
+        );
+      }
+
+      if (input.tag_ids && input.tag_ids.length > 0) {
+        await client.query(
+          `
+          INSERT INTO card_tags (card_id, tag_id)
+          SELECT $1::uuid, UNNEST($2::uuid[])
+          ON CONFLICT DO NOTHING
+          `,
+          [targetCardId, input.tag_ids]
+        );
+      }
+    });
+
+    return this.getCardById(userId, targetCardId);
+  }
+
+  /**
+   * 事後手動合併多張名片為同一人（單一交易內完整遷移附屬身份、禮品、互動紀錄、標籤與引薦關聯）
+   */
+  public async mergeCardsIntoPrimary(
+    userId: string,
+    primaryCardId: string,
+    secondaryCardIds: string[]
+  ): Promise<CardRecord | null> {
+    const cleanSecondaryIds = Array.from(new Set(secondaryCardIds)).filter(
+      (id) => id !== primaryCardId
+    );
+    if (cleanSecondaryIds.length === 0) {
+      return this.getCardById(userId, primaryCardId);
+    }
+
+    const allIds = [primaryCardId, ...cleanSecondaryIds];
+    const rowsRes = await query<RawCardRow>(
+      `SELECT * FROM cards WHERE user_id = $1::uuid AND id = ANY($2::uuid[])`,
+      [userId, allIds]
+    );
+
+    const primary = rowsRes.rows.find((r) => r.id === primaryCardId);
+    if (!primary) return null;
+
+    const secondaries = rowsRes.rows.filter((r) => r.id !== primaryCardId);
+    if (secondaries.length === 0) {
+      return this.getCardById(userId, primaryCardId);
+    }
+    const validSecondaryIds = secondaries.map((s) => s.id);
+
+    await withTransaction(async (client) => {
+      // 1. 將每張副卡本身轉為 card_identities，並繼承副卡原本底下的 card_identities
+      for (const sec of secondaries) {
+        const secTitles = Array.isArray(sec.titles) ? sec.titles : [];
+        const secPhones = Array.isArray(sec.phones) ? sec.phones : [];
+        const secEmails = Array.isArray(sec.emails) ? sec.emails : [];
+        const hasIdentityData = Boolean(
+          sec.company_name ||
+            sec.company_id ||
+            sec.front_image_url ||
+            sec.back_image_url ||
+            secTitles.length > 0 ||
+            sec.company_tax_id ||
+            sec.address ||
+            sec.website ||
+            secPhones.length > 0 ||
+            secEmails.length > 0
+        );
+
+        if (hasIdentityData) {
+          await client.query(
+            `
+            INSERT INTO card_identities (
+              card_id, company_id, company_name, company_tax_id,
+              titles, department, phones, emails, website, address,
+              front_image_url, back_image_url, industry_category,
+              candidate_companies, is_historical
+            ) VALUES (
+              $1::uuid, $2, $3, $4,
+              $5::jsonb, $6, $7::jsonb, $8::jsonb, $9, $10,
+              $11, $12, $13,
+              $14::jsonb, FALSE
+            )
+            `,
+            [
+              primaryCardId,
+              sec.company_id,
+              sec.company_name,
+              sec.company_tax_id,
+              JSON.stringify(secTitles),
+              sec.department,
+              JSON.stringify(secPhones),
+              JSON.stringify(secEmails),
+              sec.website,
+              sec.address,
+              sec.front_image_url,
+              sec.back_image_url,
+              sec.industry_category,
+              JSON.stringify(Array.isArray(sec.candidate_companies) ? sec.candidate_companies : []),
+            ]
+          );
+        }
+      }
+
+      await client.query(
+        `UPDATE card_identities SET card_id = $1::uuid WHERE card_id = ANY($2::uuid[])`,
+        [primaryCardId, validSecondaryIds]
+      );
+
+      // 2. 完整遷移收送禮、互動紀錄、標籤與引薦人關聯
+      await client.query(
+        `UPDATE card_gifts SET card_id = $1::uuid WHERE card_id = ANY($2::uuid[])`,
+        [primaryCardId, validSecondaryIds]
+      );
+      await client.query(
+        `UPDATE card_notes SET card_id = $1::uuid WHERE card_id = ANY($2::uuid[])`,
+        [primaryCardId, validSecondaryIds]
+      );
+      await client.query(
+        `
+        INSERT INTO card_tags (card_id, tag_id)
+        SELECT $1::uuid, tag_id
+        FROM card_tags
+        WHERE card_id = ANY($2::uuid[])
+        ON CONFLICT DO NOTHING
+        `,
+        [primaryCardId, validSecondaryIds]
+      );
+      await client.query(
+        `
+        UPDATE cards
+        SET referrer_id = $1::uuid
+        WHERE user_id = $3::uuid AND referrer_id = ANY($2::uuid[]) AND id <> $1::uuid
+        `,
+        [primaryCardId, validSecondaryIds, userId]
+      );
+
+      // 3. 合併個人共用欄位至主聯絡人
+      let englishName = primary.english_name;
+      let nickname = primary.nickname ?? null;
+      let birthday = toDateOnlyString(primary.birthday);
+      let birthdayYearKnown = primary.birthday_year_known !== false;
+      let personalPreferences = primary.personal_preferences ?? null;
+      let memo = primary.memo ?? null;
+      let metAt = primary.met_at;
+      let isStarred = Boolean(primary.is_starred);
+      let phones = Array.isArray(primary.phones) ? [...primary.phones] : [];
+      let emails = Array.isArray(primary.emails) ? [...primary.emails] : [];
+      let socialLinks = mergeSocialLinks(primary.social_links, null);
+      let rawOcrText = primary.raw_ocr_text;
+
+      for (const sec of secondaries) {
+        if (!englishName && sec.english_name) englishName = sec.english_name;
+        if (!nickname && sec.nickname) nickname = sec.nickname;
+        if (!birthday && sec.birthday) {
+          birthday = toDateOnlyString(sec.birthday);
+          birthdayYearKnown = sec.birthday_year_known !== false;
+        }
+        personalPreferences = mergeMultilineText(personalPreferences, sec.personal_preferences);
+        memo = mergeMultilineText(memo, sec.memo);
+        if (!metAt && sec.met_at) metAt = sec.met_at;
+        if (sec.is_starred) isStarred = true;
+
+        const secPhones = Array.isArray(sec.phones) ? sec.phones : [];
+        const secMobilePhones = secPhones.filter((p) => p.type === 'mobile');
+        phones = mergePhonesUnique(phones, phones.length === 0 ? secPhones : secMobilePhones);
+
+        const secEmails = Array.isArray(sec.emails) ? sec.emails : [];
+        emails = mergeStringsUnique(emails, secEmails);
+        socialLinks = mergeSocialLinks(socialLinks, sec.social_links);
+        rawOcrText = mergeMultilineText(rawOcrText, sec.raw_ocr_text);
+      }
+
+      await client.query(
+        `
+        UPDATE cards
+        SET english_name = $1,
+            nickname = $2,
+            birthday = $3::date,
+            birthday_year_known = $4,
+            personal_preferences = $5,
+            memo = $6,
+            met_at = $7,
+            is_starred = $8,
+            phones = $9::jsonb,
+            emails = $10::jsonb,
+            social_links = $11::jsonb,
+            raw_ocr_text = $12
+        WHERE id = $13::uuid AND user_id = $14::uuid
+        `,
+        [
+          englishName,
+          nickname,
+          birthday,
+          birthdayYearKnown,
+          personalPreferences,
+          memo,
+          metAt,
+          isStarred,
+          JSON.stringify(phones),
+          JSON.stringify(emails),
+          JSON.stringify(socialLinks),
+          rawOcrText,
+          primaryCardId,
+          userId,
+        ]
+      );
+
+      // 4. 刪除已合併的重複名片列
+      await client.query(
+        `DELETE FROM cards WHERE user_id = $1::uuid AND id = ANY($2::uuid[])`,
+        [userId, validSecondaryIds]
+      );
+    });
+
+    return this.getCardById(userId, primaryCardId);
+  }
+
+  /**
+   * 將某張附屬身份名片升為主身份（與主卡公司／職稱／圖片互換，保留個人共用資產）
+   */
+  public async promoteIdentityToPrimary(
+    userId: string,
+    cardId: string,
+    identityId: string
+  ): Promise<CardRecord | null> {
+    const swapped = await withTransaction(async (client) => {
+      const cardRes = await client.query<RawCardRow>(
+        `SELECT * FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+        [cardId, userId]
+      );
+      const primary = cardRes.rows[0];
+      if (!primary) return false;
+
+      const idRes = await client.query<RawIdentityRow>(
+        `SELECT * FROM card_identities WHERE id = $1::uuid AND card_id = $2::uuid LIMIT 1`,
+        [identityId, cardId]
+      );
+      const identity = idRes.rows[0];
+      if (!identity) return false;
+
+      const primaryPhones = Array.isArray(primary.phones) ? primary.phones : [];
+      const identityPhones = Array.isArray(identity.phones) ? identity.phones : [];
+      const primaryMobile = primaryPhones.filter((p) => p.type === 'mobile');
+      const promotedPhones = mergePhonesUnique(identityPhones, primaryMobile);
+      const primaryEmails = Array.isArray(primary.emails) ? primary.emails : [];
+      const identityEmails = Array.isArray(identity.emails) ? identity.emails : [];
+      const promotedEmails = identityEmails.length > 0 ? identityEmails : primaryEmails;
+
+      // 將原主身份存回該 identity 列
+      await client.query(
+        `
+        UPDATE card_identities
+        SET company_id = $1,
+            company_name = $2,
+            company_tax_id = $3,
+            titles = $4::jsonb,
+            department = $5,
+            phones = $6::jsonb,
+            emails = $7::jsonb,
+            website = $8,
+            address = $9,
+            front_image_url = $10,
+            back_image_url = $11,
+            industry_category = $12,
+            candidate_companies = $13::jsonb,
+            is_historical = FALSE
+        WHERE id = $14::uuid AND card_id = $15::uuid
+        `,
+        [
+          primary.company_id,
+          primary.company_name,
+          primary.company_tax_id,
+          JSON.stringify(Array.isArray(primary.titles) ? primary.titles : []),
+          primary.department,
+          JSON.stringify(primaryPhones),
+          JSON.stringify(primaryEmails),
+          primary.website,
+          primary.address,
+          primary.front_image_url,
+          primary.back_image_url,
+          primary.industry_category,
+          JSON.stringify(Array.isArray(primary.candidate_companies) ? primary.candidate_companies : []),
+          identityId,
+          cardId,
+        ]
+      );
+
+      // 將目標身份升為主卡
+      await client.query(
+        `
+        UPDATE cards
+        SET company_id = $1,
+            company_name = $2,
+            company_tax_id = $3,
+            titles = $4::jsonb,
+            department = $5,
+            phones = $6::jsonb,
+            emails = $7::jsonb,
+            website = $8,
+            address = $9,
+            front_image_url = $10,
+            back_image_url = $11,
+            industry_category = $12,
+            candidate_companies = $13::jsonb
+        WHERE id = $14::uuid AND user_id = $15::uuid
+        `,
+        [
+          identity.company_id,
+          identity.company_name,
+          identity.company_tax_id,
+          JSON.stringify(Array.isArray(identity.titles) ? identity.titles : []),
+          identity.department,
+          JSON.stringify(promotedPhones),
+          JSON.stringify(promotedEmails),
+          identity.website,
+          identity.address,
+          identity.front_image_url,
+          identity.back_image_url,
+          identity.industry_category,
+          JSON.stringify(Array.isArray(identity.candidate_companies) ? identity.candidate_companies : []),
+          cardId,
+          userId,
+        ]
+      );
+
+      return true;
+    });
+
+    if (!swapped) return null;
+    return this.getCardById(userId, cardId);
+  }
+
+  /**
+   * 將誤合併的附屬身份名片拆回獨立聯絡人
+   */
+  public async splitIdentityToNewCard(
+    userId: string,
+    cardId: string,
+    identityId: string
+  ): Promise<{ primary_card: CardRecord; new_card: CardRecord } | null> {
+    const newCardId = await withTransaction(async (client) => {
+      const cardRes = await client.query<RawCardRow>(
+        `SELECT * FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+        [cardId, userId]
+      );
+      const primary = cardRes.rows[0];
+      if (!primary) return null;
+
+      const idRes = await client.query<RawIdentityRow>(
+        `SELECT * FROM card_identities WHERE id = $1::uuid AND card_id = $2::uuid LIMIT 1`,
+        [identityId, cardId]
+      );
+      const identity = idRes.rows[0];
+      if (!identity) return null;
+
+      const inserted = await client.query<{ id: string }>(
+        `
+        INSERT INTO cards (
+          user_id, company_id, full_name, english_name,
+          titles, department, company_name, company_tax_id,
+          phones, emails, social_links, website, address,
+          front_image_url, back_image_url, industry_category,
+          candidate_companies
+        ) VALUES (
+          $1::uuid, $2, $3, $4,
+          $5::jsonb, $6, $7, $8,
+          $9::jsonb, $10::jsonb, $11::jsonb, $12, $13,
+          $14, $15, $16,
+          $17::jsonb
+        )
+        RETURNING id
+        `,
+        [
+          userId,
+          identity.company_id,
+          primary.full_name,
+          primary.english_name,
+          JSON.stringify(Array.isArray(identity.titles) ? identity.titles : []),
+          identity.department,
+          identity.company_name,
+          identity.company_tax_id,
+          JSON.stringify(Array.isArray(identity.phones) ? identity.phones : []),
+          JSON.stringify(Array.isArray(identity.emails) ? identity.emails : []),
+          JSON.stringify(primary.social_links ?? { line: null, linkedin: null, wechat: null }),
+          identity.website,
+          identity.address,
+          identity.front_image_url,
+          identity.back_image_url,
+          identity.industry_category,
+          JSON.stringify(Array.isArray(identity.candidate_companies) ? identity.candidate_companies : []),
+        ]
+      );
+
+      await client.query(`DELETE FROM card_identities WHERE id = $1::uuid AND card_id = $2::uuid`, [
+        identityId,
+        cardId,
+      ]);
+
+      return inserted.rows[0].id;
+    });
+
+    if (!newCardId) return null;
+    const [primaryCard, newCard] = await Promise.all([
+      this.getCardById(userId, cardId),
+      this.getCardById(userId, newCardId),
+    ]);
+    if (!primaryCard || !newCard) return null;
+    return { primary_card: primaryCard, new_card: newCard };
+  }
+
+  /**
+   * 刪除單一附屬身份名片
+   */
+  public async deleteIdentity(
+    userId: string,
+    cardId: string,
+    identityId: string
+  ): Promise<CardRecord | null> {
+    const owned = await query<{ id: string }>(
+      `SELECT id FROM cards WHERE id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [cardId, userId]
+    );
+    if (owned.rows.length === 0) return null;
+
+    const delRes = await query(
+      `DELETE FROM card_identities WHERE id = $1::uuid AND card_id = $2::uuid`,
+      [identityId, cardId]
+    );
+    if ((delRes.rowCount ?? 0) === 0) return null;
+    return this.getCardById(userId, cardId);
   }
 
   public async markCardsSyncedToPhone(userId: string, cardIds?: string[]): Promise<number> {

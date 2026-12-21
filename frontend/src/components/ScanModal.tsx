@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
   Cpu,
   Crop,
+  GitMerge,
   Image as ImageIcon,
   Loader2,
   RotateCw,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import type {
   CandidateCompany,
+  CardRecord,
   CropCorners,
   DuplicateMatch,
   MoeaEnrichmentResult,
@@ -22,7 +24,7 @@ import type {
   SocialLinks,
   TagRecord,
 } from '../types';
-import { apiClient, type CreateCardPayload } from '../services/api';
+import { apiClient, type AddIdentityPayload, type CreateCardPayload } from '../services/api';
 import {
   ensureOpenCvLoaded,
   rotateWarpedImage,
@@ -39,9 +41,11 @@ interface ScanModalProps {
   initialStep?: 'upload' | 'camera';
   isDemoMode: boolean;
   tags: TagRecord[];
+  existingCards?: CardRecord[];
   ocrLanguage?: string;
   onClose: () => void;
   onSaveCard: (payload: CreateCardPayload) => Promise<void>;
+  onAddIdentityToCard?: (targetCardId: string, payload: AddIdentityPayload) => Promise<void>;
 }
 
 interface WarpedSide {
@@ -79,9 +83,11 @@ export function ScanModal({
   initialStep = 'upload',
   isDemoMode,
   tags,
+  existingCards = [],
   ocrLanguage = 'auto',
   onClose,
   onSaveCard,
+  onAddIdentityToCard,
 }: ScanModalProps) {
   const frontInputRef = useRef<HTMLInputElement | null>(null);
   const backInputRef = useRef<HTMLInputElement | null>(null);
@@ -141,7 +147,81 @@ export function ScanModal({
   const [moeaResult, setMoeaResult] = useState<MoeaEnrichmentResult | null>(null);
   const [selectedCompany, setSelectedCompany] = useState<CandidateCompany | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const [mergeMode, setMergeMode] = useState<'append' | 'replace_primary' | 'new'>('append');
+  const [mergeTargetCardId, setMergeTargetCardId] = useState<string | null>(null);
+  const [userChoseNew, setUserChoseNew] = useState(false);
   const [lookingUpMoea, setLookingUpMoea] = useState(false);
+
+  // 即時合併後端去重結果與本機名片庫比對（支援本機 OCR、手動修改姓名/電話與試用模式）
+  const effectiveDuplicates = useMemo<DuplicateMatch[]>(() => {
+    const byId = new Map<string, DuplicateMatch>();
+    for (const d of duplicates) {
+      byId.set(d.card_id, { ...d, reasons: [...d.reasons] });
+    }
+    const cleanName = fullName.trim().toLowerCase();
+    const cleanCompany = companyName.trim().toLowerCase();
+    const targetEmail = email.trim().toLowerCase();
+    const targetPhones = [mobile, officePhone]
+      .map((p) => p.replace(/\D/g, ''))
+      .filter((d) => d.length >= 7);
+
+    if (cleanName.length >= 2 || targetEmail || targetPhones.length > 0) {
+      for (const card of existingCards) {
+        const reasons: string[] = [];
+        const cardName = card.full_name?.trim().toLowerCase() ?? '';
+        const cardCompany = card.company_name?.trim().toLowerCase() ?? '';
+        if (cleanName.length >= 2 && cardName === cleanName) {
+          if (cleanCompany && cardCompany === cleanCompany) {
+            reasons.push('姓名與公司名稱完全相同');
+          } else {
+            reasons.push('同名聯絡人（可併入為同一人的多張名片）');
+          }
+        }
+        if (
+          targetEmail &&
+          card.emails.some((em) => em.trim().toLowerCase() === targetEmail)
+        ) {
+          reasons.push(`相同 Email：${email.trim()}`);
+        }
+        const cardPhoneDigits = card.phones.map((p) => p.number.replace(/\D/g, ''));
+        const matchedPhone = targetPhones.find((tp) => cardPhoneDigits.includes(tp));
+        if (matchedPhone) {
+          reasons.push(`相同電話號碼：${matchedPhone}`);
+        }
+        if (reasons.length > 0) {
+          const prev = byId.get(card.id);
+          if (!prev) {
+            byId.set(card.id, {
+              card_id: card.id,
+              full_name: card.full_name,
+              company_name: card.company_name,
+              reasons,
+            });
+          } else {
+            for (const r of reasons) {
+              if (!prev.reasons.includes(r)) prev.reasons.push(r);
+            }
+          }
+        }
+      }
+    }
+    return Array.from(byId.values()).slice(0, 6);
+  }, [duplicates, existingCards, fullName, companyName, email, mobile, officePhone]);
+
+  useEffect(() => {
+    if (effectiveDuplicates.length === 0) {
+      setMergeTargetCardId(null);
+      return;
+    }
+    setMergeTargetCardId((prev) =>
+      prev && effectiveDuplicates.some((d) => d.card_id === prev)
+        ? prev
+        : effectiveDuplicates[0].card_id
+    );
+    if (!userChoseNew) {
+      setMergeMode((prev) => (prev === 'new' ? 'append' : prev));
+    }
+  }, [effectiveDuplicates, userChoseNew]);
 
   if (!isOpen) return null;
 
@@ -183,6 +263,9 @@ export function ScanModal({
     setMoeaResult(null);
     setSelectedCompany(null);
     setDuplicates([]);
+    setMergeMode('append');
+    setMergeTargetCardId(null);
+    setUserChoseNew(false);
   };
 
   const openCropForFile = (file: File, side: 'front' | 'back') => {
@@ -553,7 +636,7 @@ export function ScanModal({
         phones.push({ type: 'office', number: officePhone.trim(), ext: officeExt.trim() || null });
       }
       const cleanTax = taxId.replace(/\D/g, '');
-      await onSaveCard({
+      const basePayload: CreateCardPayload = {
         full_name: fullName.trim() || null,
         english_name: englishName.trim() || null,
         titles: titlesText
@@ -587,7 +670,24 @@ export function ScanModal({
         needs_review: needsReview,
         tag_ids: selectedTagIds,
         skip_moea_lookup: true,
-      });
+      };
+
+      const targetId =
+        mergeTargetCardId ?? effectiveDuplicates[0]?.card_id ?? null;
+      if (
+        onAddIdentityToCard &&
+        effectiveDuplicates.length > 0 &&
+        mergeMode !== 'new' &&
+        targetId
+      ) {
+        await onAddIdentityToCard(targetId, {
+          ...basePayload,
+          mode: mergeMode,
+          keep_old_as_historical: true,
+        });
+      } else {
+        await onSaveCard(basePayload);
+      }
 
       // 若還有批次佇列中的下一張名片，自動接續校正
       if (batchQueue.length > 0) {
@@ -1036,23 +1136,140 @@ export function ScanModal({
                   <span>{autoRotateNotice}</span>
                 </div>
               )}
-              {/* 去重偵測警告 */}
-              {duplicates.length > 0 && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
-                  <p className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="h-4 w-4 text-rose-600" />
-                    入庫前去重偵測：發現 {duplicates.length} 筆疑似重複名片
-                  </p>
-                  <ul className="mt-1.5 list-disc pl-5 space-y-0.5">
-                    {duplicates.map((d) => (
-                      <li key={d.card_id}>
-                        {d.full_name || '未命名'}（{d.company_name || '無公司'}）—{' '}
-                        {d.reasons.join('、')}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              {/* 同人偵測與一鍵合併成多身份名片選擇區 */}
+              {effectiveDuplicates.length > 0 && (() => {
+                const selectedDup =
+                  effectiveDuplicates.find((d) => d.card_id === mergeTargetCardId) ??
+                  effectiveDuplicates[0];
+                const targetLabel = selectedDup.full_name || '現有聯絡人';
+                return (
+                  <div className="space-y-2.5 rounded-2xl border border-indigo-400/40 bg-indigo-50/80 p-3.5 text-xs text-slate-800 dark:border-indigo-400/30 dark:bg-indigo-500/10 dark:text-zinc-100">
+                    <div className="flex items-start gap-2">
+                      <GitMerge className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-indigo-900 dark:text-indigo-200">
+                          偵測到名片夾中已有同一位人脈（{effectiveDuplicates.length} 筆符合）
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-300">
+                          {selectedDup.full_name || '未命名'}
+                          {selectedDup.company_name ? ` · ${selectedDup.company_name}` : ''}
+                          {' — '}
+                          {selectedDup.reasons.join('、')}
+                        </p>
+                      </div>
+                    </div>
+
+                    {effectiveDuplicates.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {effectiveDuplicates.map((d) => {
+                          const active = d.card_id === selectedDup.card_id;
+                          return (
+                            <button
+                              key={d.card_id}
+                              type="button"
+                              onClick={() => setMergeTargetCardId(d.card_id)}
+                              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                                active
+                                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-white/5 dark:text-zinc-200'
+                              }`}
+                            >
+                              {d.full_name || '未命名'}
+                              {d.company_name ? `（${d.company_name}）` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {onAddIdentityToCard && (
+                      <div className="grid grid-cols-1 gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserChoseNew(false);
+                            setMergeMode('append');
+                          }}
+                          className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                            mergeMode === 'append'
+                              ? 'border-indigo-500 bg-white shadow-xs dark:border-indigo-400 dark:bg-[#1c1c1e]'
+                              : 'border-slate-200/80 bg-white/60 hover:bg-white dark:border-white/10 dark:bg-white/[0.03]'
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                              mergeMode === 'append'
+                                ? 'border-indigo-600 bg-indigo-600'
+                                : 'border-slate-300 dark:border-zinc-500'
+                            }`}
+                          />
+                          <span>
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              併入「{targetLabel}」成為新身份名片（推薦）
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-zinc-400">
+                              保留現有主名片，把這張加進該聯絡人的多身份名片組，禮品與互動紀錄共享不分散
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserChoseNew(false);
+                            setMergeMode('replace_primary');
+                          }}
+                          className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                            mergeMode === 'replace_primary'
+                              ? 'border-indigo-500 bg-white shadow-xs dark:border-indigo-400 dark:bg-[#1c1c1e]'
+                              : 'border-slate-200/80 bg-white/60 hover:bg-white dark:border-white/10 dark:bg-white/[0.03]'
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                              mergeMode === 'replace_primary'
+                                ? 'border-indigo-600 bg-indigo-600'
+                                : 'border-slate-300 dark:border-zinc-500'
+                            }`}
+                          />
+                          <span>
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              更新「{targetLabel}」主名片（舊名片保留為歷史身份）
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-zinc-400">
+                              適合對方升遷或換公司時使用，這張設為預設主身份，舊名片自動歸檔留存
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserChoseNew(true);
+                            setMergeMode('new');
+                          }}
+                          className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                            mergeMode === 'new'
+                              ? 'border-slate-700 bg-white shadow-xs dark:border-white/40 dark:bg-[#1c1c1e]'
+                              : 'border-slate-200/80 bg-white/60 hover:bg-white dark:border-white/10 dark:bg-white/[0.03]'
+                          }`}
+                        >
+                          <span
+                            className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                              mergeMode === 'new'
+                                ? 'border-slate-800 bg-slate-800 dark:border-white dark:bg-white'
+                                : 'border-slate-300 dark:border-zinc-500'
+                            }`}
+                          />
+                          <span className="font-semibold text-slate-700 dark:text-zinc-200">
+                            建立為獨立新聯絡人（不合併）
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* 背景商工補查提示（不阻擋核對與儲存） */}
               {lookingUpMoea && !selectedCompany && (
@@ -1273,6 +1490,18 @@ export function ScanModal({
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
                       寫入資料庫...
+                    </>
+                  ) : onAddIdentityToCard && effectiveDuplicates.length > 0 && mergeMode === 'append' ? (
+                    <>
+                      <GitMerge className="h-4 w-4" />
+                      併入為新身份名片
+                    </>
+                  ) : onAddIdentityToCard &&
+                    effectiveDuplicates.length > 0 &&
+                    mergeMode === 'replace_primary' ? (
+                    <>
+                      <GitMerge className="h-4 w-4" />
+                      更新主名片並留存舊身份
                     </>
                   ) : (
                     '確認並儲存名片'

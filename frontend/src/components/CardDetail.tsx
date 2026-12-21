@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Building2,
   Cake,
   Check,
@@ -10,6 +11,7 @@ import {
   Expand,
   FlipHorizontal2,
   Globe,
+  Layers,
   Loader2,
   Mail,
   MapPin,
@@ -21,10 +23,18 @@ import {
   Star,
   Tag,
   Trash2,
+  Unlink2,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { CandidateCompany, CardRecord, NoteType, SocialLinks, TagRecord } from '../types';
+import type {
+  CandidateCompany,
+  CardRecord,
+  NoteType,
+  PhoneEntry,
+  SocialLinks,
+  TagRecord,
+} from '../types';
 import type { CreateGiftPayload, UpdateGiftPayload } from '../services/api';
 import { getGoogleMapsUrl, normalizeWebsiteUrl, PHONE_TYPE_LABEL } from '../utils/format';
 import { formatBirthdayDisplay } from '../utils/birthday';
@@ -59,6 +69,9 @@ interface CardDetailProps {
   onOpenVoiceForCard: (cardId: string) => void;
   onExportSingleVcf: (card: CardRecord) => void;
   onSelectReferrerCard: (cardId: string) => void;
+  onPromoteIdentity?: (cardId: string, identityId: string) => Promise<void>;
+  onSplitIdentity?: (cardId: string, identityId: string) => Promise<void>;
+  onDeleteIdentity?: (cardId: string, identityId: string) => Promise<void>;
   privacyMasked?: boolean;
   isDemoMode?: boolean;
   openGiftFormHint?: boolean;
@@ -80,6 +93,9 @@ export function CardDetail({
   onOpenVoiceForCard,
   onExportSingleVcf,
   onSelectReferrerCard,
+  onPromoteIdentity,
+  onSplitIdentity,
+  onDeleteIdentity,
   privacyMasked = false,
   isDemoMode = false,
   openGiftFormHint = false,
@@ -92,6 +108,8 @@ export function CardDetail({
   const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rotatingImage, setRotatingImage] = useState(false);
+  const [activeIdentityId, setActiveIdentityId] = useState<string | null>(null);
+  const [identityBusy, setIdentityBusy] = useState(false);
   const [heroSwipeOffset, setHeroSwipeOffset] = useState(0);
   const heroTouchRef = useRef<{ x: number; y: number; active: boolean }>({
     x: 0,
@@ -131,7 +149,24 @@ export function CardDetail({
     setPreviewSide('front');
     setEditing(false);
     setEditError(null);
+    setActiveIdentityId(null);
   }, [card.id]);
+
+  const identities = useMemo(() => card.identities ?? [], [card.identities]);
+  const activeIdentity = useMemo(
+    () => (activeIdentityId ? identities.find((idn) => idn.id === activeIdentityId) ?? null : null),
+    [identities, activeIdentityId]
+  );
+
+  useEffect(() => {
+    if (activeIdentityId && !identities.some((idn) => idn.id === activeIdentityId)) {
+      setActiveIdentityId(null);
+    }
+  }, [activeIdentityId, identities]);
+
+  useEffect(() => {
+    setPreviewSide('front');
+  }, [activeIdentityId]);
 
   const startEditing = () => {
     setEditError(null);
@@ -219,11 +254,46 @@ export function CardDetail({
     return val.length > 6 ? `${val.slice(0, 4)}***${val.slice(-2)}` : '****';
   };
 
-  const taxId = card.company_tax_id || card.company?.tax_id || null;
+  const activeFrontUrl = activeIdentity ? activeIdentity.front_image_url : card.front_image_url;
+  const activeBackUrl = activeIdentity ? activeIdentity.back_image_url : card.back_image_url;
+  const activeTitles = activeIdentity ? activeIdentity.titles : card.titles;
+  const activeDepartment = activeIdentity ? activeIdentity.department : card.department;
+  const activeCompanyName = activeIdentity
+    ? activeIdentity.company_name || activeIdentity.company?.official_name || null
+    : card.company_name || card.company?.official_name || null;
+  const taxId = activeIdentity
+    ? activeIdentity.company_tax_id || activeIdentity.company?.tax_id || null
+    : card.company_tax_id || card.company?.tax_id || null;
+  const activeWebsite = activeIdentity ? activeIdentity.website : card.website;
+  const activeAddress = activeIdentity ? activeIdentity.address : card.address;
+  const activeIndustry = activeIdentity ? activeIdentity.industry_category : card.industry_category;
+
+  const activePhones = useMemo<PhoneEntry[]>(() => {
+    if (!activeIdentity) return card.phones;
+    const merged: PhoneEntry[] = [];
+    const seen = new Set<string>();
+    const addPhone = (p: PhoneEntry) => {
+      const key = `${p.number.replace(/\D/g, '') || p.number}#${p.ext ?? ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(p);
+    };
+    for (const p of activeIdentity.phones) addPhone(p);
+    for (const p of card.phones) {
+      if (p.type === 'mobile') addPhone(p);
+    }
+    return merged;
+  }, [activeIdentity, card.phones]);
+
+  const activeEmails = useMemo<string[]>(() => {
+    if (!activeIdentity) return card.emails;
+    return activeIdentity.emails.length > 0 ? activeIdentity.emails : card.emails;
+  }, [activeIdentity, card.emails]);
+
   const activeImageUrl =
-    previewSide === 'back' && card.back_image_url
-      ? card.back_image_url
-      : card.front_image_url ?? null;
+    previewSide === 'back' && activeBackUrl
+      ? activeBackUrl
+      : activeFrontUrl ?? null;
 
   const handleCopyTaxId = async () => {
     if (!taxId) return;
@@ -247,14 +317,14 @@ export function CardDetail({
   };
 
   const handleHeroTouchStart = (e: React.TouchEvent) => {
-    if (!card.front_image_url || !card.back_image_url) return;
+    if (!activeFrontUrl || !activeBackUrl) return;
     const t = e.touches[0];
     heroTouchRef.current = { x: t.clientX, y: t.clientY, active: true };
     setHeroSwipeOffset(0);
   };
 
   const handleHeroTouchMove = (e: React.TouchEvent) => {
-    if (!heroTouchRef.current.active || !card.back_image_url) return;
+    if (!heroTouchRef.current.active || !activeBackUrl) return;
     const t = e.touches[0];
     const dx = t.clientX - heroTouchRef.current.x;
     const dy = t.clientY - heroTouchRef.current.y;
@@ -266,7 +336,7 @@ export function CardDetail({
   const handleHeroTouchEnd = () => {
     if (!heroTouchRef.current.active) return;
     heroTouchRef.current.active = false;
-    if (Math.abs(heroSwipeOffset) >= 28 && card.back_image_url) {
+    if (Math.abs(heroSwipeOffset) >= 28 && activeBackUrl) {
       justSwipedRef.current = true;
       setPreviewSide((s) => (s === 'front' ? 'back' : 'front'));
       window.setTimeout(() => {
@@ -306,6 +376,158 @@ export function CardDetail({
   return (
     <main className="h-full overflow-y-auto bg-[#f5f5f7] px-4 pt-4 pb-28 sm:px-6 sm:pt-6 dark:bg-[#0b0b0d]">
       <div className="mx-auto max-w-3xl space-y-4">
+        {/* 多張身份名片切換器（同一人擁有多間公司或歷史名片時顯示） */}
+        {identities.length > 0 && (
+          <div className="rounded-2xl border border-indigo-500/25 bg-white p-3 shadow-xs dark:border-indigo-400/20 dark:bg-[#18181b]">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                <Layers className="h-3.5 w-3.5" />
+                此聯絡人共有 {identities.length + 1} 張名片身份
+              </span>
+              <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                點選可切換公司圖檔與商工情報
+              </span>
+            </div>
+
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => setActiveIdentityId(null)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  activeIdentity === null
+                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200'
+                }`}
+              >
+                <span className="rounded bg-white/20 px-1 py-0.5 text-[10px] font-bold">
+                  主身份
+                </span>
+                <span className="max-w-[160px] truncate">
+                  {card.company_name || card.titles[0] || '主要名片'}
+                </span>
+              </button>
+
+              {identities.map((idn) => {
+                const isSelected = activeIdentity?.id === idn.id;
+                const label =
+                  idn.company_name ||
+                  idn.company?.official_name ||
+                  idn.titles[0] ||
+                  '附屬名片';
+                return (
+                  <button
+                    key={idn.id}
+                    type="button"
+                    onClick={() => {
+                      setEditing(false);
+                      setActiveIdentityId(idn.id);
+                    }}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                      isSelected
+                        ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200'
+                    }`}
+                  >
+                    <span className="max-w-[160px] truncate">{label}</span>
+                    {idn.is_historical && (
+                      <span
+                        className={`rounded px-1 py-0.5 text-[10px] font-bold ${
+                          isSelected
+                            ? 'bg-white/20 text-white'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        歷史
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeIdentity && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] dark:border-white/10">
+                <span className="text-slate-500 dark:text-zinc-400">
+                  正檢視附屬名片 · 禮品與互動紀錄共用
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onPromoteIdentity && (
+                    <button
+                      type="button"
+                      disabled={identityBusy}
+                      onClick={async () => {
+                        setIdentityBusy(true);
+                        try {
+                          await onPromoteIdentity(card.id, activeIdentity.id);
+                          setActiveIdentityId(null);
+                        } finally {
+                          setIdentityBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <ArrowUpCircle className="h-3.5 w-3.5" />
+                      設為主身份
+                    </button>
+                  )}
+                  {onSplitIdentity && (
+                    <button
+                      type="button"
+                      disabled={identityBusy}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `確定要將「${activeIdentity.company_name || '此附屬名片'}」拆回為獨立聯絡人嗎？`
+                          )
+                        ) {
+                          return;
+                        }
+                        setIdentityBusy(true);
+                        try {
+                          await onSplitIdentity(card.id, activeIdentity.id);
+                          setActiveIdentityId(null);
+                        } finally {
+                          setIdentityBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 cursor-pointer"
+                    >
+                      <Unlink2 className="h-3.5 w-3.5" />
+                      拆回獨立聯絡人
+                    </button>
+                  )}
+                  {onDeleteIdentity && (
+                    <button
+                      type="button"
+                      disabled={identityBusy}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `確定要移除「${activeIdentity.company_name || '此附屬名片'}」嗎？`
+                          )
+                        ) {
+                          return;
+                        }
+                        setIdentityBusy(true);
+                        try {
+                          await onDeleteIdentity(card.id, activeIdentity.id);
+                          setActiveIdentityId(null);
+                        } finally {
+                          setIdentityBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 font-semibold text-rose-600 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      移除
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 高清名片正反面預覽 Hero（支援左右手勢滑動切換正反面＋點擊放大燈箱） */}
         {activeImageUrl && (
           <div
@@ -332,7 +554,7 @@ export function CardDetail({
                 className="h-full w-full object-contain group-hover:scale-[1.01]"
               />
             </button>
-            {card.front_image_url && card.back_image_url && (
+            {activeFrontUrl && activeBackUrl && (
               <div className="pointer-events-none absolute left-1/2 bottom-3 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 backdrop-blur">
                 <span
                   className={`h-1.5 rounded-full transition-all ${
@@ -347,21 +569,23 @@ export function CardDetail({
               </div>
             )}
             <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={rotatingImage}
-                onClick={() => void handleRotateSavedImage90()}
-                className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 disabled:opacity-50 cursor-pointer"
-                title="順時針旋轉 90° 並自動儲存"
-              >
-                {rotatingImage ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RotateCw className="h-3.5 w-3.5" />
-                )}
-                轉 90°
-              </button>
-              {card.back_image_url && (
+              {!activeIdentity && (
+                <button
+                  type="button"
+                  disabled={rotatingImage}
+                  onClick={() => void handleRotateSavedImage90()}
+                  className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 disabled:opacity-50 cursor-pointer"
+                  title="順時針旋轉 90° 並自動儲存"
+                >
+                  {rotatingImage ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCw className="h-3.5 w-3.5" />
+                  )}
+                  轉 90°
+                </button>
+              )}
+              {activeBackUrl && (
                 <button
                   type="button"
                   onClick={() => setPreviewSide((s) => (s === 'front' ? 'back' : 'front'))}
@@ -416,17 +640,17 @@ export function CardDetail({
                 )}
               </div>
 
-              {(card.titles.length > 0 || card.department) && (
+              {(activeTitles.length > 0 || activeDepartment) && (
                 <p className="mt-1 text-sm font-semibold text-indigo-600 dark:text-indigo-400">
-                  {card.titles.join(' / ')}
-                  {card.department ? ` · ${card.department}` : ''}
+                  {activeTitles.join(' / ')}
+                  {activeDepartment ? ` · ${activeDepartment}` : ''}
                 </p>
               )}
 
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-zinc-300">
                 <Building2 className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
                 <span className="font-medium">
-                  {card.company_name || card.company?.official_name || '未填寫公司名稱'}
+                  {activeCompanyName || '未填寫公司名稱'}
                 </span>
                 {taxId && (
                   <button
@@ -497,7 +721,14 @@ export function CardDetail({
 
               <button
                 type="button"
-                onClick={editing ? () => setEditing(false) : startEditing}
+                onClick={() => {
+                  if (editing) {
+                    setEditing(false);
+                  } else {
+                    setActiveIdentityId(null);
+                    startEditing();
+                  }
+                }}
                 className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
               >
                 {editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
@@ -728,10 +959,10 @@ export function CardDetail({
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                     聯絡電話
                   </div>
-                  {card.phones.length === 0 ? (
+                  {activePhones.length === 0 ? (
                     <p className="text-xs text-slate-400 dark:text-zinc-500">未登錄電話</p>
                   ) : (
-                    card.phones.map((phone, i) => (
+                    activePhones.map((phone, i) => (
                       <a
                         key={i}
                         href={`tel:${phone.number.replace(/[^+\d]/g, '')}${phone.ext ? `,${phone.ext}` : ''}`}
@@ -758,7 +989,7 @@ export function CardDetail({
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                     電子郵件與網站
                   </div>
-                  {card.emails.map((email, i) => (
+                  {activeEmails.map((email, i) => (
                     <a
                       key={i}
                       href={`mailto:${email}`}
@@ -768,34 +999,34 @@ export function CardDetail({
                       <span className="truncate">{maskValue(email)}</span>
                     </a>
                   ))}
-                  {card.website && (
+                  {activeWebsite && (
                     <a
-                      href={normalizeWebsiteUrl(card.website)}
+                      href={normalizeWebsiteUrl(activeWebsite)}
                       target="_blank"
                       rel="noreferrer"
                       className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-sm text-indigo-600 hover:border-indigo-400/60 transition truncate dark:border-white/10 dark:bg-white/[0.04] dark:text-indigo-400"
                     >
                       <Globe className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{card.website}</span>
+                      <span className="truncate">{activeWebsite}</span>
                     </a>
                   )}
-                  {card.emails.length === 0 && !card.website && (
+                  {activeEmails.length === 0 && !activeWebsite && (
                     <p className="text-xs text-slate-400 dark:text-zinc-500">未登錄 Email 或網站</p>
                   )}
                 </div>
               </div>
 
               {/* 地址 */}
-              {card.address && (
+              {activeAddress && (
                 <a
-                  href={getGoogleMapsUrl(card.address)}
+                  href={getGoogleMapsUrl(activeAddress)}
                   target="_blank"
                   rel="noreferrer"
                   className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-700 hover:border-emerald-400/60 transition dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-200"
                 >
                   <span className="flex items-center gap-2">
                     <MapPin className="h-4 w-4 shrink-0 text-emerald-500" />
-                    {card.address}
+                    {activeAddress}
                   </span>
                   <span className="shrink-0 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                     地圖 →
@@ -817,10 +1048,10 @@ export function CardDetail({
                     {card.met_at}
                   </span>
                 )}
-                {card.industry_category && (
+                {activeIndustry && (
                   <span>
                     <strong className="text-slate-800 dark:text-zinc-200">產業：</strong>
-                    {card.industry_category}
+                    {activeIndustry}
                   </span>
                 )}
                 {card.referrer && (
@@ -954,9 +1185,10 @@ export function CardDetail({
           )}
         </section>
 
-        {/* 台灣經濟部商工登記情報卡 */}
+        {/* 台灣經濟部商工登記情報卡（依選取的身份名片自動聯動切換該公司情報） */}
         <MoeaCompanyCard
           card={card}
+          viewingIdentity={activeIdentity}
           onSelectCandidate={(cand) => onSelectCandidate(card.id, cand)}
           onResync={() => onResyncCompany(card.id)}
         />
@@ -984,11 +1216,11 @@ export function CardDetail({
 
       {lightboxOpen && (
         <ImageLightbox
-          frontUrl={card.front_image_url}
-          backUrl={card.back_image_url}
+          frontUrl={activeFrontUrl}
+          backUrl={activeBackUrl}
           side={previewSide}
           onSideChange={setPreviewSide}
-          title={`${card.full_name || ''} ${card.company_name || ''}`.trim()}
+          title={`${card.full_name || ''} ${activeCompanyName || ''}`.trim()}
           onClose={() => setLightboxOpen(false)}
         />
       )}
