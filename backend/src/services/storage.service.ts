@@ -16,19 +16,56 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/png': 'png',
 };
 
+/**
+ * 清洗 S3 / Cloudflare R2 Endpoint：
+ * - 自動去除前後空白與結尾斜線
+ * - 若使用者誤將 Cloudflare Bucket 頁面的完整 S3 API 網址（結尾含 `/<bucket>`）貼進 S3_ENDPOINT，
+ *   自動剝除結尾 `/<bucket>`，避免 forcePathStyle 拼出雙重路徑導致 Access Denied
+ */
+export function normalizeS3Endpoint(rawEndpoint: string, rawBucket: string): string {
+  let cleaned = rawEndpoint.trim().replace(/\/+$/, '');
+  const bucket = rawBucket.trim();
+  if (!cleaned || !bucket) return cleaned;
+
+  const suffix = `/${bucket}`;
+  if (cleaned.toLowerCase().endsWith(suffix.toLowerCase())) {
+    cleaned = cleaned.slice(0, cleaned.length - suffix.length).replace(/\/+$/, '');
+  }
+  return cleaned;
+}
+
+export function buildPublicObjectUrl(
+  rawPublicBaseUrl: string,
+  normalizedEndpoint: string,
+  rawBucket: string,
+  key: string
+): string {
+  const publicBase = rawPublicBaseUrl.trim().replace(/\/+$/, '');
+  const bucket = rawBucket.trim();
+  if (publicBase) {
+    return `${publicBase}/${key}`;
+  }
+  return `${normalizedEndpoint}/${bucket}/${key}`;
+}
+
 export class StorageService {
   private s3Client: S3Client | null = null;
 
   private getS3Client(): S3Client {
     if (!this.s3Client) {
+      const bucket = env.S3_BUCKET.trim();
+      const endpoint = normalizeS3Endpoint(env.S3_ENDPOINT, bucket);
       this.s3Client = new S3Client({
-        region: env.S3_REGION || 'auto',
-        endpoint: env.S3_ENDPOINT || undefined,
+        region: env.S3_REGION.trim() || 'auto',
+        endpoint: endpoint || undefined,
         credentials: {
-          accessKeyId: env.S3_ACCESS_KEY_ID,
-          secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+          accessKeyId: env.S3_ACCESS_KEY_ID.trim(),
+          secretAccessKey: env.S3_SECRET_ACCESS_KEY.trim(),
         },
         forcePathStyle: env.STORAGE_DRIVER === 'r2',
+        // AWS SDK v3.729+ 預設會送出 x-amz-checksum-crc32，Cloudflare R2 官方建議設為 WHEN_REQUIRED
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
       });
     }
     return this.s3Client;
@@ -52,33 +89,47 @@ export class StorageService {
       };
     }
 
+    const bucket = env.S3_BUCKET.trim();
+    const accessKeyId = env.S3_ACCESS_KEY_ID.trim();
+    const secretAccessKey = env.S3_SECRET_ACCESS_KEY.trim();
+
     if (
       (env.STORAGE_DRIVER === 'r2' || env.STORAGE_DRIVER === 's3') &&
-      env.S3_BUCKET &&
-      env.S3_ACCESS_KEY_ID &&
-      env.S3_SECRET_ACCESS_KEY
+      bucket &&
+      accessKeyId &&
+      secretAccessKey
     ) {
-      const client = this.getS3Client();
-      await client.send(
-        new PutObjectCommand({
-          Bucket: env.S3_BUCKET,
-          Key: key,
-          Body: buffer,
-          ContentType: mimeType,
-          CacheControl: 'public, max-age=31536000, immutable',
-        })
-      );
+      const endpoint = normalizeS3Endpoint(env.S3_ENDPOINT, bucket);
+      try {
+        const client = this.getS3Client();
+        await client.send(
+          new PutObjectCommand({
+            Bucket: bucket,
+            Key: key,
+            Body: buffer,
+            ContentType: mimeType,
+            CacheControl: 'public, max-age=31536000, immutable',
+          })
+        );
 
-      const base = (env.S3_PUBLIC_BASE_URL || env.S3_ENDPOINT).replace(/\/+$/, '');
-      const url = env.S3_PUBLIC_BASE_URL
-        ? `${base}/${key}`
-        : `${base}/${env.S3_BUCKET}/${key}`;
+        const url = buildPublicObjectUrl(env.S3_PUBLIC_BASE_URL, endpoint, bucket, key);
 
-      return {
-        url,
-        key,
-        driver: env.STORAGE_DRIVER,
-      };
+        return {
+          url,
+          key,
+          driver: env.STORAGE_DRIVER,
+        };
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `[Storage] ${env.STORAGE_DRIVER.toUpperCase()} 上傳失敗（bucket=${bucket}, endpoint=${endpoint}）：${reason}。已自動降級為 base64 保底，不中斷名片辨識。`
+        );
+        return {
+          url: `data:${mimeType};base64,${buffer.toString('base64')}`,
+          key,
+          driver: 'base64',
+        };
+      }
     }
 
     // 預設降級：儲存於本機 uploads 目錄並透過 Express 靜態路由提供
