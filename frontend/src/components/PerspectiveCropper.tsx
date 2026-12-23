@@ -107,12 +107,12 @@ export function PerspectiveCropper({
           {detecting ? (
             <span className="inline-flex items-center gap-1 text-slate-500">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              OpenCV / jscanify 邊緣偵測中...
+              偵測名片邊界中...
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-emerald-700">
               <Sparkles className="h-3.5 w-3.5" />
-              {detectedByCv ? '已透過 OpenCV + jscanify 自動定位四頂點' : '已套用預設框，請拖曳四頂點微調'}
+              {detectedByCv ? '已自動框選，可拖曳四角微調' : '已套用預設框，可拖曳四角微調'}
             </span>
           )}
         </div>

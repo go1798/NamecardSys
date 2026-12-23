@@ -212,14 +212,9 @@ export function AnalyticsDashboardModal({
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-[#3B82F6] via-[#6366F1] to-[#A855F7] text-white shadow-sm">
               <BarChart3 className="h-5 w-5" />
             </span>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                人脈數據看板
-              </h2>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                NCS鑫雲人脈系統 · 即時商務人脈分析
-              </p>
-            </div>
+            <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+              人脈數據看板
+            </h2>
           </div>
 
           <button

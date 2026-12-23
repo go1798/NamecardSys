@@ -230,7 +230,7 @@ export function AdminUsersSubPage({ currentUser, onToast }: AdminUsersSubPagePro
             <div>
               <p className="font-bold text-slate-800 dark:text-zinc-100">一般成員防複製保護</p>
               <p className="text-[11px] text-slate-400">
-                禁止非管理員帳號反白選取、右鍵存圖與 Ctrl/Cmd+C 複製快捷鍵
+                禁止一般成員反白選取、存圖與複製
               </p>
             </div>
             <button
@@ -251,7 +251,7 @@ export function AdminUsersSubPage({ currentUser, onToast }: AdminUsersSubPagePro
             <div>
               <p className="font-bold text-slate-800 dark:text-zinc-100">動態個人斜紋浮水印</p>
               <p className="text-[11px] text-slate-400">
-                於一般成員畫面疊加帳號信箱與日期淡浮水印，防止翻拍截圖外流
+                於一般成員畫面顯示帳號與日期浮水印
               </p>
             </div>
             <button

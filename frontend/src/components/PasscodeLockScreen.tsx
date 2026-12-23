@@ -302,12 +302,6 @@ export function PasscodeLockScreen({
           </button>
         </form>
 
-        {!needsInitialSetup && mode === 'login' && !webauthnRegistered && (
-          <p className="mt-4 text-center text-[11px] text-slate-400 dark:text-zinc-500">
-            💡 登入後可至「設定 → 應用加鎖與隱私」綁定個人專屬 Apple Face ID / Touch ID
-          </p>
-        )}
-
         {/* 台灣法規告知與條款查閱入口 */}
         <div className="mt-5 border-t border-slate-100 pt-3.5 text-center text-[11px] text-slate-400 dark:border-white/10 dark:text-zinc-500">
           <p>

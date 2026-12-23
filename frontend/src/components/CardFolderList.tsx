@@ -598,14 +598,9 @@ export function CardFolderList({
                 <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400">
                   <Tag className="h-4 w-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    將 {selectedIds.length} 張名片加入分組
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                    可複選多個分組標籤，或當場建立新分組
-                  </p>
-                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  將 {selectedIds.length} 張名片加入分組
+                </h3>
               </div>
               <button
                 type="button"
@@ -649,7 +644,7 @@ export function CardFolderList({
 
             {tags.length === 0 ? (
               <p className="py-4 text-center text-xs text-slate-400 dark:text-zinc-500">
-                尚無分組標籤，請先於上方輸入名稱新增分組。
+                尚無分組標籤
               </p>
             ) : (
               <div className="flex max-h-56 flex-wrap gap-2 overflow-y-auto py-1">
@@ -736,7 +731,7 @@ export function CardFolderList({
                     合併 {selectedCardsForMerge.length} 張名片為同一位聯絡人
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                    請指定哪一張做為「主身份名片」，其餘自動收進名片組
+                    請選擇主身份名片
                   </p>
                 </div>
               </div>
@@ -796,7 +791,7 @@ export function CardFolderList({
             </div>
 
             <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:bg-white/[0.04] dark:text-zinc-400">
-              合併後，所有名片圖檔、各公司商工資料、收送禮紀錄、互動紀錄與標籤都會完整集中到此聯絡人底下，事後也可隨時切換主身份或拆回獨立聯絡人。
+              合併後紀錄共用，事後可隨時拆分。
             </p>
 
             <div className="mt-4 flex justify-end gap-2">

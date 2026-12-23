@@ -148,7 +148,7 @@ export function HomeView({
 
       {/* 個人問候語（隨下方數位名片滑動切換即時更新姓名與職稱） */}
       <div>
-        <p className="text-base font-medium text-slate-400 dark:text-zinc-400">你好，</p>
+        <p className="text-base font-medium text-slate-400 dark:text-zinc-400">您好，</p>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
             {activeProfile?.full_name || 'NCS鑫雲人脈用戶'}
@@ -405,9 +405,6 @@ export function HomeView({
           >
             <Plus className="h-8 w-8 text-indigo-500 mb-2" />
             <p className="text-sm font-bold text-slate-800 dark:text-white">建立第一張個人數位名片</p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-              支援多組身份自由切換，面對面掃 QR Code 或傳 LINE 一鍵發送
-            </p>
           </button>
         )}
       </section>

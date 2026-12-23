@@ -224,7 +224,7 @@ export function ProfileShareSheet({
               ) : (
                 <Share2 className="h-4 w-4" />
               )}
-              傳送原紙本名片正面（LINE / AirDrop）
+              傳送原紙本名片正面
             </button>
 
             {profile.card_back_image_url && (
@@ -280,11 +280,6 @@ export function ProfileShareSheet({
                   {qrResult.error}
                 </div>
               )}
-              <p className="mt-2 text-center text-[11px] font-medium text-slate-500">
-                {qrMode === 'vcard'
-                  ? '對方用手機原生相機一掃，免網路直接跳出「加入聯絡人」'
-                  : '對方掃碼開啟公開名片頁（同時支援切換看您的紙本原圖）'}
-              </p>
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2.5">

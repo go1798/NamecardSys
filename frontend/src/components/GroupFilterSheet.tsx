@@ -199,7 +199,7 @@ export function GroupFilterSheet({
 
             {tags.length === 0 ? (
               <p className="px-2 py-2 text-xs text-slate-400 dark:text-zinc-500">
-                尚未建立自訂分組，點擊右上角「＋ 新增分組」即可建立。
+                尚未建立分組
               </p>
             ) : (
               <div className="max-h-56 space-y-1 overflow-y-auto">

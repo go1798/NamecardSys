@@ -294,14 +294,9 @@ export function ProfileEditorModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-white/10">
-          <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              {editingId ? '編輯我的數位名片' : '新增身份數位名片'}
-            </h3>
-            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              可直接掃描紙本名片自動帶入並保留原紙本圖檔
-            </p>
-          </div>
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            {editingId ? '編輯我的數位名片' : '新增身份數位名片'}
+          </h3>
           <button
             type="button"
             onClick={onClose}

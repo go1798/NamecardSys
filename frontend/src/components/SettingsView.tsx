@@ -405,7 +405,7 @@ export function SettingsView({
               <div className="flex items-center justify-between px-4 py-3.5 text-sm">
                 <span className="text-slate-600 dark:text-zinc-300">帳號權限</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-bold text-indigo-600 dark:text-indigo-300">
-                  {currentUser?.role === 'admin' ? '👑 系統管理員（無上限）' : `一般成員（月配額 ${currentUser?.monthly_scan_quota ?? 100} 次）`}
+                  {currentUser?.role === 'admin' ? '👑 系統管理員' : `一般成員 · 月配額 ${currentUser?.monthly_scan_quota ?? 100} 次`}
                 </span>
               </div>
               <div className="flex items-center justify-between px-4 py-3.5 text-sm">
@@ -656,7 +656,7 @@ export function SettingsView({
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
                     新增名片自動保存到通訊錄
                   </p>
-                  <p className="text-[11px] text-slate-400">建檔後自動觸發單筆 .vcf 下載</p>
+                  <p className="text-[11px] text-slate-400">建檔後自動下載 .vcf</p>
                 </div>
                 <ToggleSwitch
                   checked={preferences.autoSaveToContacts}
@@ -669,7 +669,7 @@ export function SettingsView({
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
                     保存名片時彈出分組設置
                   </p>
-                  <p className="text-[11px] text-slate-400">建檔完成立即挑選標籤分組</p>
+                  <p className="text-[11px] text-slate-400">建檔後立即選擇分組</p>
                 </div>
                 <ToggleSwitch
                   checked={preferences.promptGroupOnSave}
@@ -682,7 +682,7 @@ export function SettingsView({
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
                     保存圖片到相簿
                   </p>
-                  <p className="text-[11px] text-slate-400">掃描建檔後同步儲存高畫質名片圖</p>
+                  <p className="text-[11px] text-slate-400">建檔時同步儲存名片圖</p>
                 </div>
                 <ToggleSwitch
                   checked={preferences.autoDownloadCardImage}
@@ -760,7 +760,7 @@ export function SettingsView({
                 <div>
                   <p className="text-sm font-medium text-slate-900 dark:text-white">清理佔用空間</p>
                   <p className="text-[11px] text-slate-400">
-                    本機暫存約 {formatStorageBytes(cacheBytes)}（不影響雲端資料庫）
+                    本機暫存約 {formatStorageBytes(cacheBytes)}
                   </p>
                 </div>
               </div>
@@ -823,7 +823,7 @@ export function SettingsView({
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       簡報隱私遮罩模式
                     </p>
-                    <p className="text-[11px] text-slate-400">自動隱藏聯絡人電話與 Email 中段</p>
+                    <p className="text-[11px] text-slate-400">遮蔽電話與 Email 中段</p>
                   </div>
                 </div>
                 <ToggleSwitch checked={privacyMasked} onChange={onPrivacyMaskChange} />
@@ -834,7 +834,7 @@ export function SettingsView({
                   <Lock className="h-4 w-4 text-indigo-500" />
                   <div>
                     <p className="text-sm font-medium text-slate-900 dark:text-white">應用加鎖策略</p>
-                    <p className="text-[11px] text-slate-400">控制重新開啟 App 時是否需驗證</p>
+                    <p className="text-[11px] text-slate-400">重開 App 時的鎖定方式</p>
                   </div>
                 </div>
                 <select
@@ -861,7 +861,7 @@ export function SettingsView({
               </div>
 
               <p className="text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
-                綁定專屬於您帳號（{currentUser?.email || '目前帳號'}）的 Apple Face ID / Touch ID，下次開啟即可一鍵臉部辨識登入。
+                綁定後下次開啟可一鍵臉部／指紋解鎖登入。
               </p>
 
               {biometricDevices.length > 0 && (
@@ -948,7 +948,7 @@ export function SettingsView({
                 <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                   <Shield className="h-3.5 w-3.5" />
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  v3.2 · 多用戶雲端專屬架構
+                  v3.2
                 </p>
               </div>
             </div>

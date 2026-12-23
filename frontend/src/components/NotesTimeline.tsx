@@ -77,12 +77,7 @@ export function NotesTimeline({ notes, onAddNote, onDeleteNote }: NotesTimelineP
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
             <MessageSquarePlus className="h-4 w-4" />
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">互動紀錄</h3>
-            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              {expanded ? '上下滑動瀏覽聯繫與跟進紀錄' : '點擊展開查看或記錄互動重點'}
-            </p>
-          </div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">互動紀錄</h3>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -186,7 +181,7 @@ export function NotesTimeline({ notes, onAddNote, onDeleteNote }: NotesTimelineP
           <div className="mt-4">
             {notes.length === 0 ? (
               <p className="py-5 text-center text-xs text-slate-400 dark:text-zinc-500">
-                尚無互動紀錄，點右上「記一筆」即可新增聯繫備忘。
+                尚無互動紀錄
               </p>
             ) : (
               <div className="max-h-72 md:max-h-[440px] overflow-y-auto overscroll-contain pr-1">

@@ -104,15 +104,17 @@ export function MoeaCompanyCard({
                 </span>
               )}
             </h3>
-            <p className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
-              {company
-                ? `${ENTITY_TYPE_LABEL[company.entity_type]} · ${
-                    company.paid_in_capital || company.authorized_capital
-                      ? `資本額 ${formatCapitalInWan(company.paid_in_capital ?? company.authorized_capital)}`
-                      : company.registration_status || '點擊展開查看詳情'
-                  }`
-                : '點擊展開或重查商工與商號登記情報'}
-            </p>
+            {company && (
+              <p className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                {`${ENTITY_TYPE_LABEL[company.entity_type]}${
+                  company.paid_in_capital || company.authorized_capital
+                    ? ` · 資本額 ${formatCapitalInWan(company.paid_in_capital ?? company.authorized_capital)}`
+                    : company.registration_status
+                      ? ` · ${company.registration_status}`
+                      : ''
+                }`}
+              </p>
+            )}
           </div>
         </div>
 
@@ -147,18 +149,15 @@ export function MoeaCompanyCard({
           {!company ? (
         <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
           {viewingIdentity
-            ? '此附屬身份尚未連結經濟部商工資料；若需重新查詢，可先將此名片「設為主身份」後點擊「重查」。'
-            : '尚未連結經濟部商工資料。填寫統一編號或台灣公司全銜後點擊「重查」即可自動補齊。'}
+            ? '尚未連結商工資料，可先「設為主身份」後重查'
+            : '尚未連結商工資料，填寫統編或公司名稱後點擊「重查」'}
         </div>
       ) : company.match_status === 'not_applicable' ? (
         <div className="mt-4 rounded-xl border border-purple-500/25 bg-purple-500/10 p-4 text-xs text-purple-900 dark:text-purple-200">
           <p className="font-semibold">
-            {company.official_name}（{ENTITY_TYPE_LABEL[company.entity_type]}）
+            {company.official_name} · {ENTITY_TYPE_LABEL[company.entity_type]}
           </p>
-          <p className="mt-1 opacity-80">
-            此單位屬於協會、基金會、政府學校或純外商機構，非經濟部公司／商業登記管轄範圍（
-            <code className="rounded bg-purple-500/20 px-1 py-0.5">not_applicable</code>）。
-          </p>
+          <p className="mt-1 opacity-80">非經濟部公司／商業登記管轄範圍</p>
         </div>
       ) : (
         <div className="mt-4 space-y-4">

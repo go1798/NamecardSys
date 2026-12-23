@@ -261,10 +261,7 @@ export function WealthNetworkView({
   return (
     <div className="mx-auto max-w-4xl px-4 pt-5 pb-28 space-y-5">
       <div>
-        <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-          生日關懷 · 禮尚往來 · 商工情報
-        </p>
-        <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
           人財網
         </h1>
       </div>
@@ -295,7 +292,7 @@ export function WealthNetworkView({
 
         {totalWindowBirthdays === 0 ? (
           <p className="py-5 text-center text-xs text-slate-400 dark:text-zinc-500">
-            前後 7 日內無壽星；在名片詳情頁編輯「生日」即可自動納入提醒雷達。
+            前後 7 日內無壽星
           </p>
         ) : (
           <div className="space-y-2.5">
@@ -512,12 +509,7 @@ export function WealthNetworkView({
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
               <Gift className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">禮尚往來</h2>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                {giftPanelExpanded ? '輸入關鍵字查詢或滑動瀏覽紀錄' : '點擊展開查詢與管理收送禮紀錄'}
-              </p>
-            </div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">禮尚往來</h2>
           </div>
 
           <div className="flex items-center gap-1.5 text-xs">

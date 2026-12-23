@@ -165,12 +165,7 @@ export function GiftsSection({
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500">
             <Gift className="h-4 w-4" />
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">收送禮往來紀錄</h3>
-            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              {expanded ? '上下滑動瀏覽往來明細' : '點擊展開查看或紀錄收送禮'}
-            </p>
-          </div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">收送禮往來紀錄</h3>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -413,7 +408,7 @@ export function GiftsSection({
           <div className="mt-4">
             {gifts.length === 0 ? (
               <p className="py-4 text-center text-xs text-slate-400 dark:text-zinc-500">
-                尚無收送禮紀錄，點右上「記一筆」紀錄三節與生日禮品避免送重複。
+                尚無收送禮紀錄
               </p>
             ) : (
               <div className="max-h-72 md:max-h-[440px] space-y-2.5 md:space-y-3 overflow-y-auto overscroll-contain pr-1">

@@ -73,7 +73,7 @@ function formatFriendlyScanError(err: unknown): string {
     return '網路連線暫時不穩或伺服器喚醒中，請稍候幾秒後點擊「重新 AI 辨識」重試。';
   }
   if (raw && !raw.includes('{"error"') && !raw.startsWith('got status:')) {
-    return raw.includes('手動填寫') ? raw : `${raw}（您仍可點擊重新 AI 辨識或手動填寫建檔）`;
+    return raw;
   }
   return 'AI 辨識服務暫時無法回應，請稍候幾秒後點擊「重新 AI 辨識」或改為手動填寫。';
 }
@@ -564,9 +564,7 @@ export function ScanModal({
       setAiConfidence(parsed.ai_confidence);
       setNeedsReview(true);
       setStep('review');
-      setAutoRotateNotice(
-        '已完成本機免額度 OCR 辨識（零 AI Token 消耗），請快速核對各欄位內容'
-      );
+      setAutoRotateNotice('本機辨識完成，請核對欄位');
 
       // 免費連動台灣經濟部商工登記自動補齊（完全不消耗 AI 額度）
       if (!isDemoMode && (parsed.company_tax_id || parsed.company_name)) {
@@ -721,7 +719,7 @@ export function ScanModal({
               )}
             </h2>
             <p className="text-xs text-slate-500 dark:text-zinc-400">
-              步驟：{step === 'upload' ? '1. 拍攝／拖曳上傳正反面' : step === 'crop' ? '2. OpenCV 四頂點透視校正' : '3. 核對 AI 辨識與台灣商工情報'}
+              步驟：{step === 'upload' ? '1. 拍攝／上傳名片' : step === 'crop' ? '2. 調整名片邊框' : '3. 核對辨識與商工情報'}
             </p>
           </div>
           <button
@@ -819,7 +817,7 @@ export function ScanModal({
                       />
                       <p className="text-[11px] font-medium text-emerald-700">
                         <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
-                        正面已校正（{frontWarped.result.width}×{frontWarped.result.height} WebP）
+                        正面已完成
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                         <button
@@ -860,9 +858,6 @@ export function ScanModal({
                         <Camera className="h-6 w-6" />
                       </div>
                       <p className="text-sm font-bold text-slate-800 dark:text-white">名片正面 *</p>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-                        開啟即時相機自動抓邊＋自動快門，或從相簿／桌面拖曳上傳
-                      </p>
                       <div className="mt-4 flex flex-wrap justify-center gap-2">
                         <button
                           type="button"
@@ -911,7 +906,7 @@ export function ScanModal({
                       />
                       <p className="text-[11px] font-medium text-emerald-700">
                         <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
-                        背面已校正（{backWarped.result.width}×{backWarped.result.height} WebP）
+                        背面已完成
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                         <button
@@ -952,9 +947,6 @@ export function ScanModal({
                         <Upload className="h-6 w-6" />
                       </div>
                       <p className="text-sm font-bold text-slate-700 dark:text-zinc-200">名片背面</p>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-                        AI 會自動合併中英文正反面資訊為同一筆聯絡人
-                      </p>
                       <div className="mt-4 flex flex-wrap justify-center gap-2">
                         <button
                           type="button"
@@ -1205,10 +1197,10 @@ export function ScanModal({
                           />
                           <span>
                             <span className="font-bold text-slate-900 dark:text-white">
-                              併入「{targetLabel}」成為新身份名片（推薦）
+                              併入「{targetLabel}」成為新身份名片
                             </span>
                             <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-zinc-400">
-                              保留現有主名片，把這張加進該聯絡人的多身份名片組，禮品與互動紀錄共享不分散
+                              保留主名片，加入多身份名片組並共享紀錄
                             </span>
                           </span>
                         </button>
@@ -1234,10 +1226,10 @@ export function ScanModal({
                           />
                           <span>
                             <span className="font-bold text-slate-900 dark:text-white">
-                              更新「{targetLabel}」主名片（舊名片保留為歷史身份）
+                              更新「{targetLabel}」為主名片
                             </span>
                             <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-zinc-400">
-                              適合對方升遷或換公司時使用，這張設為預設主身份，舊名片自動歸檔留存
+                              設為預設主身份，舊名片自動保留為歷史名片
                             </span>
                           </span>
                         </button>
@@ -1262,7 +1254,7 @@ export function ScanModal({
                             }`}
                           />
                           <span className="font-semibold text-slate-700 dark:text-zinc-200">
-                            建立為獨立新聯絡人（不合併）
+                            建立為獨立新聯絡人
                           </span>
                         </button>
                       </div>
@@ -1275,7 +1267,7 @@ export function ScanModal({
               {lookingUpMoea && !selectedCompany && (
                 <div className="flex items-center gap-2 rounded-xl border border-teal-500/30 bg-teal-500/10 px-3.5 py-2 text-xs font-medium text-teal-800 dark:text-teal-200">
                   <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-teal-600 dark:text-teal-300" />
-                  <span>正在背景補查台灣經濟部商工與商號登記情報（您可先核對或編輯資料）...</span>
+                  <span>正在背景補查台灣經濟部商工與商號情報...</span>
                 </div>
               )}
 

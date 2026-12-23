@@ -537,7 +537,7 @@ export function LiveCameraScanner({
             {processingCapture && (
               <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/70 backdrop-blur-xs">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400 mb-2" />
-                <p className="text-sm font-semibold">正在執行透視拉平並輸出高畫質 WebP...</p>
+                <p className="text-sm font-semibold">正在處理名片影像...</p>
               </div>
             )}
 

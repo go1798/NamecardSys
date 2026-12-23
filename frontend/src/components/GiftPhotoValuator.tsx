@@ -226,7 +226,7 @@ export function GiftPhotoValuator({
                   </div>
 
                   <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                    已自動填入表單（可隨時修改）· {analysis.price_source}
+                    已自動填入表單 · {analysis.price_source}
                   </p>
 
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">

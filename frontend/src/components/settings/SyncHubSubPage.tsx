@@ -311,7 +311,7 @@ export function SyncHubSubPage({
             </span>
           </div>
           <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-            只匯出上次同步後新增的名片，下載後在 iPhone / Android 點擊檔案即可一鍵批次加入系統聯絡人，避免重複建檔。
+            僅匯出上次同步後的新增名片，點擊檔案即可匯入通訊錄。
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -347,7 +347,7 @@ export function SyncHubSubPage({
             通訊錄匯入與全帳號 JSON 備份還原
           </h3>
           <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-            完整 JSON 備份包含您帳號內所有名片正反面圖檔、互動備忘、收送禮照片、標籤與個人數位名片，隨時零廠商綁定自由遷移！
+            包含名片圖檔、互動、收送禮、標籤與個人名片完整資料。
           </p>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -418,7 +418,7 @@ export function SyncHubSubPage({
             className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            下載 CRM Leads CSV（含統編與商工資本額）
+            下載 CRM Leads CSV
           </button>
 
           <form onSubmit={handleSaveWebhook} className="pt-2 border-t border-slate-100 dark:border-white/10 space-y-2">
@@ -426,7 +426,7 @@ export function SyncHubSubPage({
               自動化 Webhook URL
             </label>
             <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              設定後，每當您建立一張新名片，系統將即時以 JSON POST 推送至指定網址（留空即可關閉）。
+              新增名片時自動以 JSON POST 推送至此網址。
             </p>
             <div className="flex gap-2">
               <input

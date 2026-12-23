@@ -382,10 +382,7 @@ export function CardDetail({
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
                 <Layers className="h-3.5 w-3.5" />
-                此聯絡人共有 {identities.length + 1} 張名片身份
-              </span>
-              <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-                點選可切換公司圖檔與商工情報
+                名片身份 · 共 {identities.length + 1} 張
               </span>
             </div>
 
@@ -447,9 +444,7 @@ export function CardDetail({
 
             {activeIdentity && (
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] dark:border-white/10">
-                <span className="text-slate-500 dark:text-zinc-400">
-                  正檢視附屬名片 · 禮品與互動紀錄共用
-                </span>
+                <span className="text-slate-500 dark:text-zinc-400">附屬名片</span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {onPromoteIdentity && (
                     <button
@@ -754,7 +749,7 @@ export function CardDetail({
             <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                此名片標記為<strong>待複核</strong>（低信心分數、多筆同名行號或疑似重複），確認無誤後可點「完成複核」。
+                此名片標記為<strong>待複核</strong>，確認無誤後可點「完成複核」。
               </span>
             </div>
           )}
