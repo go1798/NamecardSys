@@ -58,6 +58,7 @@ import {
 } from '../utils/webauthn';
 import { SyncHubSubPage } from './settings/SyncHubSubPage';
 import { AdminUsersSubPage } from './settings/AdminUsersSubPage';
+import { AssistantKeysPanel } from './settings/AssistantKeysPanel';
 import { LegalDocsModal, type LegalDocType } from './LegalDocsModal';
 
 interface SettingsViewProps {
@@ -907,6 +908,9 @@ export function SettingsView({
                     : '綁定這台裝置的 Face ID / Touch ID'}
               </button>
             </div>
+
+            {/* AI 助理唯讀金鑰（MCP / Muse） */}
+            <AssistantKeysPanel isDemoMode={isDemoMode} onToast={onToast} />
           </div>
         )}
 

@@ -319,3 +319,14 @@ export interface CardFilters {
   needs_review?: boolean;
   tag_id?: string;
 }
+
+export interface ApiKeySummary {
+  id: string;
+  name: string;
+  key_prefix: string;
+  scope: 'readonly';
+  include_gift_amounts: boolean;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}

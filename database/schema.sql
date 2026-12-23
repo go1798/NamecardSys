@@ -342,6 +342,33 @@ CREATE INDEX IF NOT EXISTS idx_card_identities_company_name_trgm ON card_identit
 CREATE INDEX IF NOT EXISTS idx_card_identities_tax_id_trgm ON card_identities USING GIN (company_tax_id gin_trgm_ops);
 
 -- =============================================================================
+-- 4.7 個人唯讀 AI 助理金鑰表（供 MCP Server / Muse 外部助理安全查詢，嚴格用戶隔離）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS api_keys (
+  id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id              UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name                 VARCHAR(80) NOT NULL,
+  key_prefix           VARCHAR(24) NOT NULL,
+  key_hash             VARCHAR(128) UNIQUE NOT NULL,
+  scope                VARCHAR(32) NOT NULL DEFAULT 'readonly',
+  include_gift_amounts BOOLEAN NOT NULL DEFAULT FALSE,
+  last_used_at         TIMESTAMPTZ,
+  revoked_at           TIMESTAMPTZ,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_api_keys_scope CHECK (scope IN ('readonly'))
+);
+
+DROP TRIGGER IF EXISTS trg_api_keys_updated_at ON api_keys;
+CREATE TRIGGER trg_api_keys_updated_at
+  BEFORE UPDATE ON api_keys
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_api_keys_hash_active ON api_keys(key_hash) WHERE revoked_at IS NULL;
+
+-- =============================================================================
 -- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）
 -- =============================================================================
 

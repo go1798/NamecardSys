@@ -788,4 +788,32 @@ export const apiClient = {
     const qs = params.toString();
     return `${API_BASE}/export/json-backup${qs ? `?${qs}` : ''}`;
   },
+
+  async listApiKeys(): Promise<{ items: import('../types').ApiKeySummary[] }> {
+    return apiFetch('/api-keys');
+  },
+
+  async createApiKey(payload: {
+    name: string;
+    include_gift_amounts?: boolean;
+  }): Promise<{ key: import('../types').ApiKeySummary; plaintext_key: string }> {
+    return apiFetch('/api-keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateApiKey(
+    id: string,
+    payload: { name?: string; include_gift_amounts?: boolean }
+  ): Promise<import('../types').ApiKeySummary> {
+    return apiFetch(`/api-keys/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async revokeApiKey(id: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api-keys/${id}`, { method: 'DELETE' });
+  },
 };

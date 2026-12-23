@@ -7,6 +7,7 @@ import { pool } from './db/pool.js';
 import { applySchema } from './db/migrate.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/auth.js';
+import { requireAssistantReadOnly } from './middleware/assistantAuth.js';
 import { createRateLimiter } from './middleware/security.js';
 import { healthRouter } from './routes/health.routes.js';
 import { authRouter } from './routes/auth.routes.js';
@@ -17,6 +18,8 @@ import { exportRouter } from './routes/export.routes.js';
 import { profilesRouter, publicProfilesRouter } from './routes/profiles.routes.js';
 import { giftsRouter } from './routes/gifts.routes.js';
 import { voiceRouter } from './routes/voice.routes.js';
+import { apiKeysRouter } from './routes/apiKeys.routes.js';
+import { assistantRouter } from './routes/assistant.routes.js';
 
 export function createApp(): express.Express {
   const app = express();
@@ -91,6 +94,13 @@ export function createApp(): express.Express {
     message: 'AI 辨識請求頻率已達每分鐘上限，請稍候再試',
   });
 
+  const assistantRateLimit = createRateLimiter({
+    keyPrefix: 'assistant',
+    windowMs: 60 * 1000,
+    max: 30,
+    message: 'AI 助理查詢頻率已達每分鐘上限（30 次），請稍候再試',
+  });
+
   app.use('/api/scan', requireAuth, aiRateLimit, scanRouter);
   app.use('/api/cards', requireAuth, apiRateLimit, cardsRouter);
   app.use('/api/tags', requireAuth, apiRateLimit, tagsRouter);
@@ -98,6 +108,8 @@ export function createApp(): express.Express {
   app.use('/api/my-profiles', requireAuth, apiRateLimit, profilesRouter);
   app.use('/api/gifts', requireAuth, apiRateLimit, giftsRouter);
   app.use('/api/voice', requireAuth, aiRateLimit, voiceRouter);
+  app.use('/api/api-keys', requireAuth, apiRateLimit, apiKeysRouter);
+  app.use('/api/assistant', requireAssistantReadOnly, assistantRateLimit, assistantRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: '找不到指定的 API 路徑' });
