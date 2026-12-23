@@ -5,12 +5,13 @@
   "private": true,
   "type": "module",
   "bin": {
-    "ncs-namecard-mcp": "./dist/index.js"
+    "ncs-namecard-mcp": "./ncs-namecard-mcp.mjs"
   },
   "scripts": {
     "build": "tsc",
+    "bundle": "../frontend/node_modules/.bin/esbuild src/index.ts --bundle --platform=node --target=node20 --format=esm --outfile=ncs-namecard-mcp.mjs",
     "typecheck": "tsc --noEmit",
-    "start": "node dist/index.js",
+    "start": "node ncs-namecard-mcp.mjs",
     "test": "node --test dist/__tests__/*.test.js"
   },
   "engines": {

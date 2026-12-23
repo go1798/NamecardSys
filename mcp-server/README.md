@@ -23,7 +23,7 @@ npx tsc
     "ncs-namecard": {
       "command": "node",
       "args": [
-        "/Users/mike/.gemini/antigravity/scratch/namecard-sys/mcp-server/dist/index.js"
+        "/Users/mike/.gemini/antigravity/scratch/namecard-sys/mcp-server/ncs-namecard-mcp.mjs"
       ],
       "env": {
         "NCS_API_BASE_URL": "https://namecard-sys-api.onrender.com/api",
