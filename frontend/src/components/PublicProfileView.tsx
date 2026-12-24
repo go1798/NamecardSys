@@ -96,19 +96,33 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
 
         {/* 頭像與基本資訊 */}
         <div className="relative px-6 pb-6 text-center">
-          <div className="mx-auto -mt-14 mb-3 flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[#18181b] bg-zinc-800 shadow-lg">
-            {profile.avatar_url ? (
+          {profile.show_company_logo !== false && profile.company_logo_url && (
+            <div className="absolute right-5 top-4 flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-white p-1 shadow-md">
               <img
-                src={profile.avatar_url}
-                alt={profile.full_name}
-                className="h-full w-full object-cover"
+                src={profile.company_logo_url}
+                alt="公司 Logo"
+                className="h-full w-full object-contain"
               />
-            ) : (
-              <span className="text-3xl font-extrabold text-white">
-                {profile.full_name.slice(0, 1)}
-              </span>
-            )}
-          </div>
+            </div>
+          )}
+
+          {profile.show_avatar !== false ? (
+            <div className="mx-auto -mt-14 mb-3 flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[#18181b] bg-zinc-800 shadow-lg">
+              {profile.avatar_url ? (
+                <img
+                  src={profile.avatar_url}
+                  alt={profile.full_name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="text-3xl font-extrabold text-white">
+                  {profile.full_name.slice(0, 1)}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="pt-5" />
+          )}
 
           <h1 className="text-2xl font-extrabold tracking-tight">{profile.full_name}</h1>
           {profile.english_name && (
@@ -192,12 +206,37 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
               </a>
             ))}
 
-            {profile.social_links?.line && (
+            {profile.social_links?.line && !(profile.extra_links ?? []).some((l) => l.platform === 'line') && (
               <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-emerald-300">
                 <Share2 className="h-4 w-4 shrink-0" />
                 <span>LINE ID: {profile.social_links.line}</span>
               </div>
             )}
+
+            {(profile.extra_links ?? []).map((lnk, idx) => {
+              const isUrl = /^https?:\/\//i.test(lnk.value) || lnk.value.includes('.');
+              const href = isUrl ? normalizeWebsiteUrl(lnk.value) : undefined;
+              return href ? (
+                <a
+                  key={`xl-${idx}`}
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-indigo-300 hover:bg-white/10"
+                >
+                  <span className="font-semibold text-zinc-200">{lnk.label || lnk.platform}</span>
+                  <span className="truncate text-xs">{lnk.value}</span>
+                </a>
+              ) : (
+                <div
+                  key={`xl-${idx}`}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-emerald-300"
+                >
+                  <span className="font-semibold text-zinc-200">{lnk.label || lnk.platform}</span>
+                  <span className="truncate text-xs">{lnk.value}</span>
+                </div>
+              );
+            })}
 
             {profile.address && (
               <a

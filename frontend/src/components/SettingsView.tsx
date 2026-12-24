@@ -18,6 +18,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Mail,
   Mic,
   Moon,
   Plus,
@@ -617,12 +618,12 @@ export function SettingsView({
           </div>
         )}
 
-        {/* 4. 通用（9 項真實可持久化的個人偏好） */}
+        {/* 4. 通用（極簡分組清單，所有設定即時持久化） */}
         {subPage === 'general' && (
           <div className="space-y-4">
             {/* 外觀主題 */}
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-2.5 dark:border-white/10 dark:bg-[#18181b]">
-              <p className="text-xs font-bold text-slate-500 dark:text-zinc-400">外觀主題</p>
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-3.5 space-y-2.5 dark:border-white/10 dark:bg-[#18181b]">
+              <p className="px-0.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">外觀主題</p>
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
@@ -639,8 +640,8 @@ export function SettingsView({
                       onClick={() => onThemeChange(val)}
                       className={`flex flex-col items-center gap-1 rounded-xl border py-2.5 text-xs font-semibold transition cursor-pointer ${
                         active
-                          ? 'border-indigo-500 bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300'
+                          ? 'border-sky-500 bg-sky-500/12 text-sky-600 dark:text-sky-300'
+                          : 'border-slate-200/80 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300'
                       }`}
                     >
                       <Icon className="h-4 w-4" />
@@ -651,15 +652,12 @@ export function SettingsView({
               </div>
             </div>
 
-            {/* 掃描與自動化開關 */}
+            {/* 自動化開關（單行極簡風格） */}
             <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                <div>
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    新增名片自動保存到通訊錄
-                  </p>
-                  <p className="text-[11px] text-slate-400">建檔後自動下載 .vcf</p>
-                </div>
+                <span className="text-sm font-medium text-slate-900 dark:text-white">
+                  新增名片自動保存到通訊錄
+                </span>
                 <ToggleSwitch
                   checked={preferences.autoSaveToContacts}
                   onChange={(v) => onPreferenceChange('autoSaveToContacts', v)}
@@ -667,12 +665,9 @@ export function SettingsView({
               </div>
 
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                <div>
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    保存名片時彈出分組設置
-                  </p>
-                  <p className="text-[11px] text-slate-400">建檔後立即選擇分組</p>
-                </div>
+                <span className="text-sm font-medium text-slate-900 dark:text-white">
+                  保存名片時彈出分組設置
+                </span>
                 <ToggleSwitch
                   checked={preferences.promptGroupOnSave}
                   onChange={(v) => onPreferenceChange('promptGroupOnSave', v)}
@@ -680,12 +675,9 @@ export function SettingsView({
               </div>
 
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                <div>
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    保存圖片到相簿
-                  </p>
-                  <p className="text-[11px] text-slate-400">建檔時同步儲存名片圖</p>
-                </div>
+                <span className="text-sm font-medium text-slate-900 dark:text-white">
+                  保存圖片到相簿
+                </span>
                 <ToggleSwitch
                   checked={preferences.autoDownloadCardImage}
                   onChange={(v) => onPreferenceChange('autoDownloadCardImage', v)}
@@ -693,87 +685,95 @@ export function SettingsView({
               </div>
             </div>
 
-            {/* 顯示、字體與 AI 辨識語言 */}
+            {/* 顯示、字體與 AI 辨識語言（右對齊精簡選單） */}
             <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <span className="text-sm font-medium text-slate-900 dark:text-white">字體大小</span>
-                <select
-                  value={preferences.fontSize}
-                  onChange={(e) => onPreferenceChange('fontSize', e.target.value as FontSizeOption)}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                >
-                  <option value="normal">標準</option>
-                  <option value="large">較大</option>
-                  <option value="xlarge">特大</option>
-                </select>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <select
+                    value={preferences.fontSize}
+                    onChange={(e) => onPreferenceChange('fontSize', e.target.value as FontSizeOption)}
+                    className="appearance-none bg-transparent text-right text-sm font-medium text-slate-500 focus:outline-none dark:text-zinc-400 cursor-pointer"
+                  >
+                    <option value="normal" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">標準</option>
+                    <option value="large" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">較大</option>
+                    <option value="xlarge" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">特大</option>
+                  </select>
+                  <ChevronRight className="h-4 w-4 shrink-0" />
+                </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <span className="text-sm font-medium text-slate-900 dark:text-white">AI 辨識語言</span>
-                <select
-                  value={preferences.ocrLanguage}
-                  onChange={(e) =>
-                    onPreferenceChange('ocrLanguage', e.target.value as OcrLanguageOption)
-                  }
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                >
-                  <option value="auto">自動偵測</option>
-                  <option value="zh-TW">繁體中文優先</option>
-                  <option value="en">英文優先</option>
-                  <option value="ja">日文優先</option>
-                </select>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <select
+                    value={preferences.ocrLanguage}
+                    onChange={(e) =>
+                      onPreferenceChange('ocrLanguage', e.target.value as OcrLanguageOption)
+                    }
+                    className="appearance-none bg-transparent text-right text-sm font-medium text-slate-500 focus:outline-none dark:text-zinc-400 cursor-pointer"
+                  >
+                    <option value="auto" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">自動偵測</option>
+                    <option value="zh-TW" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">繁體中文優先</option>
+                    <option value="en" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">英文優先</option>
+                    <option value="ja" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">日文優先</option>
+                  </select>
+                  <ChevronRight className="h-4 w-4 shrink-0" />
+                </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <span className="text-sm font-medium text-slate-900 dark:text-white">排列順序</span>
-                <select
-                  value={preferences.sortOrder}
-                  onChange={(e) =>
-                    onPreferenceChange('sortOrder', e.target.value as SortOrderOption)
-                  }
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                >
-                  <option value="date">按建立日期</option>
-                  <option value="name">按姓名筆畫 / A-Z</option>
-                  <option value="company">按公司名稱</option>
-                </select>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <select
+                    value={preferences.sortOrder}
+                    onChange={(e) =>
+                      onPreferenceChange('sortOrder', e.target.value as SortOrderOption)
+                    }
+                    className="appearance-none bg-transparent text-right text-sm font-medium text-slate-500 focus:outline-none dark:text-zinc-400 cursor-pointer"
+                  >
+                    <option value="date" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">按建立日期</option>
+                    <option value="name" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">按姓名筆畫 / A-Z</option>
+                    <option value="company" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">按公司名稱</option>
+                  </select>
+                  <ChevronRight className="h-4 w-4 shrink-0" />
+                </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <span className="text-sm font-medium text-slate-900 dark:text-white">顯示順序</span>
-                <select
-                  value={preferences.displayOrder}
-                  onChange={(e) =>
-                    onPreferenceChange('displayOrder', e.target.value as DisplayOrderOption)
-                  }
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                >
-                  <option value="zh_first">中文名 ‧ 英文名</option>
-                  <option value="en_first">英文名 ‧ 中文名</option>
-                  <option value="company_first">公司名稱優先</option>
-                </select>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <select
+                    value={preferences.displayOrder}
+                    onChange={(e) =>
+                      onPreferenceChange('displayOrder', e.target.value as DisplayOrderOption)
+                    }
+                    className="appearance-none bg-transparent text-right text-sm font-medium text-slate-500 focus:outline-none dark:text-zinc-400 cursor-pointer"
+                  >
+                    <option value="zh_first" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">中文名 ‧ 英文名</option>
+                    <option value="en_first" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">英文名 ‧ 中文名</option>
+                    <option value="company_first" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">公司名稱優先</option>
+                  </select>
+                  <ChevronRight className="h-4 w-4 shrink-0" />
+                </div>
               </div>
             </div>
 
             {/* 清理佔用空間 */}
-            <div className="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 dark:border-white/10 dark:bg-[#18181b]">
-              <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleClearCache}
+              className="flex w-full items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 text-left transition hover:bg-slate-50 dark:border-white/10 dark:bg-[#18181b] dark:hover:bg-white/[0.04] cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5 text-sm font-medium text-slate-900 dark:text-white">
                 <HardDrive className="h-4 w-4 text-slate-400" />
-                <div>
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">清理佔用空間</p>
-                  <p className="text-[11px] text-slate-400">
-                    本機暫存約 {formatStorageBytes(cacheBytes)}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleClearCache}
-                className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-zinc-200 cursor-pointer"
-              >
-                立即清理
-              </button>
-            </div>
+                清理佔用空間
+              </span>
+              <span className="flex items-center gap-1 text-sm text-slate-400">
+                {formatStorageBytes(cacheBytes)}
+                <ChevronRight className="h-4 w-4" />
+              </span>
+            </button>
           </div>
         )}
 
@@ -851,6 +851,27 @@ export function SettingsView({
                   <option value="30d">自動記住 30 天</option>
                   <option value="session">關閉即自動鎖定</option>
                 </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-white">
+                      AI 雲端辨識授權
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      關閉後掃描僅於本機辨識，圖片不上傳雲端 AI
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={preferences.aiCloudConsent}
+                  onChange={(v) => {
+                    onPreferenceChange('aiCloudConsent', v);
+                    onToast(v ? '已開啟 AI 雲端辨識授權' : '已關閉 AI 雲端辨識，將改用本機辨識');
+                  }}
+                />
               </div>
             </div>
 
@@ -1021,7 +1042,7 @@ export function SettingsView({
               </div>
             </div>
 
-            {/* 隱私權條款與服務條款入口 */}
+            {/* 隱私權條款、服務條款與聯繫我們 */}
             <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
               <button
                 type="button"
@@ -1039,6 +1060,16 @@ export function SettingsView({
                 <span>服務條款</span>
                 <ChevronRight className="h-4 w-4 text-slate-400" />
               </button>
+              <a
+                href="mailto:service@xindongli.com.tw?subject=NCS%E9%91%AB%E9%9B%B2%E4%BA%BA%E8%84%88%E7%B3%BB%E7%B5%B1%20%E6%84%8F%E8%A6%8B%E5%8F%8D%E9%A5%8B"
+                className="flex w-full items-center justify-between px-4 py-3.5 text-sm font-medium text-slate-900 hover:bg-slate-50 dark:text-white dark:hover:bg-white/[0.04]"
+              >
+                <span className="flex items-center gap-2">
+                  <Mail className="h-4 w-4 text-sky-500" />
+                  聯繫我們
+                </span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </a>
             </div>
 
             {/* 鑫動力整合行銷版權宣告專屬畫面 */}

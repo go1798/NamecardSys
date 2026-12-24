@@ -15,6 +15,7 @@ import type {
   MyProfile,
   NoteType,
   PhoneEntry,
+  ProfileExtraLink,
   ProfileThemePreset,
   SecuritySettings,
   SocialLinks,
@@ -95,6 +96,12 @@ export interface AddIdentityPayload extends CreateCardPayload {
   keep_old_as_historical?: boolean;
 }
 
+export interface PushPreferences {
+  notify_birthdays: boolean;
+  notify_followups: boolean;
+  notify_silent: boolean;
+}
+
 export interface ProfileUpsertPayload {
   slug?: string;
   identity_label: string;
@@ -102,6 +109,9 @@ export interface ProfileUpsertPayload {
   custom_bg_color?: string | null;
   custom_bg_image_url?: string | null;
   avatar_url?: string | null;
+  company_logo_url?: string | null;
+  show_avatar?: boolean;
+  show_company_logo?: boolean;
   card_front_image_url?: string | null;
   card_back_image_url?: string | null;
   full_name: string;
@@ -114,6 +124,7 @@ export interface ProfileUpsertPayload {
   website?: string | null;
   address?: string | null;
   social_links: SocialLinks;
+  extra_links?: ProfileExtraLink[];
   bio?: string | null;
   is_default?: boolean;
   is_public?: boolean;
@@ -866,9 +877,22 @@ export const apiClient = {
   async getPushPublicKey(): Promise<{
     public_key: string;
     subscribed_count: number;
+    preferences?: PushPreferences;
     cron_secret?: string;
   }> {
     return apiFetch('/push/public-key');
+  },
+
+  async updatePushPreferences(
+    patch: Partial<PushPreferences>
+  ): Promise<{
+    ok: boolean;
+    preferences: PushPreferences;
+  }> {
+    return apiFetch('/push/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
   },
 
   async subscribePush(sub: {

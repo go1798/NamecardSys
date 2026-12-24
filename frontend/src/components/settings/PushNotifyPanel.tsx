@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { BellOff, BellRing, Check, Copy, Loader2, Send } from 'lucide-react';
-import { apiClient } from '../../services/api';
+import { BellOff, BellRing, Check, Copy, Loader2, Send, VolumeX } from 'lucide-react';
+import { apiClient, type PushPreferences } from '../../services/api';
 import {
   getCurrentPushSubscription,
   isWebPushSupported,
@@ -13,16 +13,51 @@ interface PushNotifyPanelProps {
   onToast: (msg: string) => void;
 }
 
+function MiniToggle({
+  checked,
+  disabled,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-45 cursor-pointer ${
+        checked ? 'bg-sky-500' : 'bg-slate-300 dark:bg-zinc-700'
+      }`}
+    >
+      <span
+        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-5' : 'translate-x-0.5'
+        }`}
+      />
+    </button>
+  );
+}
+
 export function PushNotifyPanel({ isDemoMode, onToast }: PushNotifyPanelProps) {
   const supported = isWebPushSupported();
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [savingPref, setSavingPref] = useState(false);
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [subscribedCount, setSubscribedCount] = useState(0);
   const [thisDeviceActive, setThisDeviceActive] = useState(false);
   const [cronSecret, setCronSecret] = useState<string | null>(null);
   const [copiedCron, setCopiedCron] = useState(false);
+  const [prefs, setPrefs] = useState<PushPreferences>({
+    notify_birthdays: true,
+    notify_followups: true,
+    notify_silent: false,
+  });
 
   useEffect(() => {
     if (isDemoMode) return;
@@ -32,11 +67,35 @@ export function PushNotifyPanel({ isDemoMode, onToast }: PushNotifyPanelProps) {
         setPublicKey(res.public_key);
         setSubscribedCount(res.subscribed_count);
         setCronSecret(res.cron_secret ?? null);
+        if (res.preferences) {
+          setPrefs(res.preferences);
+        }
         setThisDeviceActive(Boolean(sub));
       })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [isDemoMode]);
+
+  const handleTogglePref = async (key: keyof PushPreferences, value: boolean) => {
+    const prev = prefs;
+    const next = { ...prefs, [key]: value };
+    setPrefs(next);
+    if (isDemoMode) {
+      onToast('已更新推播偏好（試用模式）');
+      return;
+    }
+    setSavingPref(true);
+    try {
+      const updated = await apiClient.updatePushPreferences({ [key]: value });
+      setPrefs(updated.preferences);
+      onToast('已更新推播細項設定');
+    } catch (err) {
+      setPrefs(prev);
+      onToast(err instanceof Error ? err.message : '更新推播偏好失敗');
+    } finally {
+      setSavingPref(false);
+    }
+  };
 
   const handleEnable = async () => {
     if (isDemoMode) {
@@ -147,6 +206,50 @@ export function PushNotifyPanel({ isDemoMode, onToast }: PushNotifyPanelProps) {
           )}
         </div>
       )}
+
+      {/* 推播細項開關（壽星 / 跟進 / 靜音） */}
+      <div className="overflow-hidden rounded-xl border border-indigo-500/20 bg-white/90 divide-y divide-slate-100 dark:border-white/10 dark:bg-[#111114] dark:divide-white/5">
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">壽星提醒推播</p>
+            <p className="text-[10px] text-slate-400">當日壽星自動發送提醒通知</p>
+          </div>
+          <MiniToggle
+            checked={prefs.notify_birthdays}
+            disabled={savingPref}
+            onChange={(v) => void handleTogglePref('notify_birthdays', v)}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">跟進排程推播</p>
+            <p className="text-[10px] text-slate-400">待辦互動排程到期自動提醒</p>
+          </div>
+          <MiniToggle
+            checked={prefs.notify_followups}
+            disabled={savingPref}
+            onChange={(v) => void handleTogglePref('notify_followups', v)}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <VolumeX className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <div>
+              <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                靜音推播（無提示音）
+              </p>
+              <p className="text-[10px] text-slate-400">僅顯示通知橫幅，不發出提示音</p>
+            </div>
+          </div>
+          <MiniToggle
+            checked={prefs.notify_silent}
+            disabled={savingPref}
+            onChange={(v) => void handleTogglePref('notify_silent', v)}
+          />
+        </div>
+      </div>
 
       {cronUrl && (
         <div className="rounded-xl border border-indigo-500/20 bg-white/80 p-3 space-y-1.5 dark:bg-[#111114]">

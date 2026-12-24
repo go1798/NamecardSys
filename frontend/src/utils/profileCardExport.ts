@@ -67,7 +67,9 @@ export const SOLID_COLOR_PRESETS = [
   { hex: '#3F3F46', label: '石墨灰' },
 ] as const;
 
-export function getProfileHeaderBackground(profile: MyProfile): {
+export function getProfileHeaderBackground(
+  profile: Pick<MyProfile, 'theme_preset' | 'custom_bg_color' | 'custom_bg_image_url'>
+): {
   style: CSSProperties;
   isCustomImage: boolean;
   accentColor: string;

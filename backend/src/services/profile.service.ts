@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { query, withTransaction } from '../db/pool.js';
-import type { MyProfile, PhoneEntry, ProfileThemePreset, SocialLinks } from '../types/index.js';
+import type {
+  MyProfile,
+  PhoneEntry,
+  ProfileExtraLink,
+  ProfileThemePreset,
+  SocialLinks,
+} from '../types/index.js';
 import type { CreateProfileInput, UpdateProfileInput } from '../schemas/validation.js';
 import { escapeVCardValue } from './vcard.service.js';
 
@@ -12,6 +18,9 @@ interface RawProfileRow {
   custom_bg_color: string | null;
   custom_bg_image_url: string | null;
   avatar_url: string | null;
+  company_logo_url: string | null;
+  show_avatar: boolean;
+  show_company_logo: boolean;
   card_front_image_url: string | null;
   card_back_image_url: string | null;
   full_name: string;
@@ -24,6 +33,7 @@ interface RawProfileRow {
   website: string | null;
   address: string | null;
   social_links: SocialLinks;
+  extra_links: ProfileExtraLink[];
   bio: string | null;
   is_default: boolean;
   is_public: boolean;
@@ -41,6 +51,9 @@ function mapProfileRow(row: RawProfileRow): MyProfile {
     custom_bg_color: row.custom_bg_color ?? null,
     custom_bg_image_url: row.custom_bg_image_url ?? null,
     avatar_url: row.avatar_url,
+    company_logo_url: row.company_logo_url ?? null,
+    show_avatar: row.show_avatar !== false,
+    show_company_logo: row.show_company_logo !== false,
     card_front_image_url: row.card_front_image_url ?? null,
     card_back_image_url: row.card_back_image_url ?? null,
     full_name: row.full_name,
@@ -53,6 +66,7 @@ function mapProfileRow(row: RawProfileRow): MyProfile {
     website: row.website,
     address: row.address,
     social_links: row.social_links ?? { line: null, linkedin: null, wechat: null },
+    extra_links: Array.isArray(row.extra_links) ? row.extra_links : [],
     bio: row.bio,
     is_default: Boolean(row.is_default),
     is_public: Boolean(row.is_public),
@@ -64,9 +78,10 @@ function mapProfileRow(row: RawProfileRow): MyProfile {
 
 const PROFILE_COLUMNS_SQL = `
   id, slug, identity_label, theme_preset, custom_bg_color, custom_bg_image_url,
-  avatar_url, card_front_image_url, card_back_image_url,
+  avatar_url, company_logo_url, show_avatar, show_company_logo,
+  card_front_image_url, card_back_image_url,
   full_name, english_name, title, company_name, company_tax_id,
-  phones, emails, website, address, social_links, bio,
+  phones, emails, website, address, social_links, extra_links, bio,
   is_default, is_public, sort_order, created_at, updated_at
 `;
 
@@ -161,17 +176,19 @@ export class ProfileService {
       const res = await client.query<RawProfileRow>(
         `
         INSERT INTO my_profiles (
-          user_id, slug, identity_label, theme_preset, custom_bg_color, custom_bg_image_url, avatar_url,
+          user_id, slug, identity_label, theme_preset, custom_bg_color, custom_bg_image_url,
+          avatar_url, company_logo_url, show_avatar, show_company_logo,
           card_front_image_url, card_back_image_url,
           full_name, english_name, title, company_name, company_tax_id,
-          phones, emails, website, address, social_links, bio,
+          phones, emails, website, address, social_links, extra_links, bio,
           is_default, is_public, sort_order
         ) VALUES (
-          $1::uuid, $2, $3, $4, $5, $6, $7,
-          $8, $9,
-          $10, $11, $12, $13, $14,
-          $15::jsonb, $16::jsonb, $17, $18, $19::jsonb, $20,
-          $21, $22, $23
+          $1::uuid, $2, $3, $4, $5, $6,
+          $7, $8, $9, $10,
+          $11, $12,
+          $13, $14, $15, $16, $17,
+          $18::jsonb, $19::jsonb, $20, $21, $22::jsonb, $23::jsonb, $24,
+          $25, $26, $27
         )
         RETURNING ${PROFILE_COLUMNS_SQL}
         `,
@@ -183,6 +200,9 @@ export class ProfileService {
           input.custom_bg_color ?? null,
           input.custom_bg_image_url ?? null,
           input.avatar_url ?? null,
+          input.company_logo_url ?? null,
+          input.show_avatar ?? true,
+          input.show_company_logo ?? true,
           input.card_front_image_url ?? null,
           input.card_back_image_url ?? null,
           input.full_name,
@@ -195,6 +215,7 @@ export class ProfileService {
           input.website ?? null,
           input.address ?? null,
           JSON.stringify(input.social_links ?? { line: null, linkedin: null, wechat: null }),
+          JSON.stringify(input.extra_links ?? []),
           input.bio ?? null,
           shouldBeDefault,
           input.is_public ?? true,
@@ -225,6 +246,9 @@ export class ProfileService {
       push('custom_bg_image_url', input.custom_bg_image_url);
     }
     if (input.avatar_url !== undefined) push('avatar_url', input.avatar_url);
+    if (input.company_logo_url !== undefined) push('company_logo_url', input.company_logo_url);
+    if (input.show_avatar !== undefined) push('show_avatar', input.show_avatar);
+    if (input.show_company_logo !== undefined) push('show_company_logo', input.show_company_logo);
     if (input.card_front_image_url !== undefined) {
       push('card_front_image_url', input.card_front_image_url);
     }
@@ -241,6 +265,7 @@ export class ProfileService {
     if (input.website !== undefined) push('website', input.website);
     if (input.address !== undefined) push('address', input.address);
     if (input.social_links !== undefined) push('social_links', input.social_links, true);
+    if (input.extra_links !== undefined) push('extra_links', input.extra_links, true);
     if (input.bio !== undefined) push('bio', input.bio);
     if (input.is_default !== undefined) push('is_default', input.is_default);
     if (input.is_public !== undefined) push('is_public', input.is_public);

@@ -237,6 +237,9 @@ export const createProfileSchema = z.object({
     .transform((v) => v || null),
   custom_bg_image_url: z.string().nullable().optional().transform((v) => v || null),
   avatar_url: z.string().nullable().optional().transform((v) => v || null),
+  company_logo_url: z.string().nullable().optional().transform((v) => v || null),
+  show_avatar: z.boolean().optional().default(true),
+  show_company_logo: z.boolean().optional().default(true),
   card_front_image_url: z.string().nullable().optional().transform((v) => v || null),
   card_back_image_url: z.string().nullable().optional().transform((v) => v || null),
   full_name: z.string().trim().min(1, '姓名不得為空').max(120),
@@ -265,6 +268,17 @@ export const createProfileSchema = z.object({
     instagram: null,
     whatsapp: null,
   }),
+  extra_links: z
+    .array(
+      z.object({
+        platform: z.string().trim().min(1).max(40),
+        label: z.string().trim().max(60).nullable().optional().transform((v) => v || null),
+        value: z.string().trim().min(1).max(512),
+      })
+    )
+    .max(30)
+    .optional()
+    .default([]),
   bio: z.string().trim().max(600).nullable().optional().transform((v) => v || null),
   is_default: z.boolean().default(false),
   is_public: z.boolean().default(true),

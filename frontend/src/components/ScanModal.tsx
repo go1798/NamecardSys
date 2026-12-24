@@ -49,6 +49,7 @@ interface ScanModalProps {
   tags: TagRecord[];
   existingCards?: CardRecord[];
   ocrLanguage?: string;
+  aiCloudConsent?: boolean;
   onClose: () => void;
   onSaveCard: (payload: CreateCardPayload) => Promise<CardRecord | void>;
   onAddIdentityToCard?: (targetCardId: string, payload: AddIdentityPayload) => Promise<void>;
@@ -91,6 +92,7 @@ export function ScanModal({
   tags,
   existingCards = [],
   ocrLanguage = 'auto',
+  aiCloudConsent = true,
   onClose,
   onSaveCard,
   onAddIdentityToCard,
@@ -383,6 +385,12 @@ export function ScanModal({
       return;
     }
 
+    // 隱私開關保護：若使用者已於「隱私設定」關閉 AI 雲端辨識授權，強制改走本機免上傳 OCR
+    if (!aiCloudConsent) {
+      await handleLocalFreeOcr('已依隱私設定關閉 AI 雲端辨識，本次完全於本機完成辨識');
+      return;
+    }
+
     setAnalyzing(true);
     setErrorMsg(null);
 
@@ -548,7 +556,7 @@ export function ScanModal({
     }
   };
 
-  const handleLocalFreeOcr = async () => {
+  const handleLocalFreeOcr = async (customNotice?: string) => {
     if (!frontWarped) {
       setStep('review');
       return;
@@ -602,7 +610,7 @@ export function ScanModal({
       setAiConfidence(parsed.ai_confidence);
       setNeedsReview(true);
       setStep('review');
-      setAutoRotateNotice('本機辨識完成，請核對欄位');
+      setAutoRotateNotice(customNotice || '本機辨識完成，請核對欄位');
 
       // 免費連動台灣經濟部商工登記自動補齊（完全不消耗 AI 額度）
       if (!isDemoMode && (parsed.company_tax_id || parsed.company_name)) {
@@ -1115,17 +1123,26 @@ export function ScanModal({
                     type="button"
                     disabled={!frontWarped || analyzing || runningLocalOcr}
                     onClick={handleAnalyzeWithAi}
-                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
+                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white shadow-sm disabled:opacity-40 cursor-pointer ${
+                      aiCloudConsent
+                        ? 'bg-indigo-600 hover:bg-indigo-700'
+                        : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
                   >
-                    {analyzing ? (
+                    {analyzing || runningLocalOcr ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        AI 快速辨識名片中...
+                        {aiCloudConsent ? 'AI 快速辨識名片中...' : '本機隱私辨識中...'}
                       </>
-                    ) : (
+                    ) : aiCloudConsent ? (
                       <>
                         <Sparkles className="h-4 w-4" />
                         啟動 AI 結構化辨識
+                      </>
+                    ) : (
+                      <>
+                        <Cpu className="h-4 w-4" />
+                        啟動本機隱私辨識
                       </>
                     )}
                   </button>

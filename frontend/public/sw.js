@@ -30,6 +30,7 @@ self.addEventListener('push', (event) => {
       body: payload.body,
       tag: payload.tag || 'ncs-notify',
       renotify: true,
+      silent: Boolean(payload.silent),
       data: { url: payload.url || './' },
     })
   );

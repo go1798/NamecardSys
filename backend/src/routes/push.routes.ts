@@ -18,17 +18,35 @@ pushRouter.get(
   '/public-key',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const [vapid, subscribedCount] = await Promise.all([
+    const [vapid, subscribedCount, preferences] = await Promise.all([
       webPushService.getOrInitVapidKeys(),
       webPushService.countUserSubscriptions(req.authUser!.id),
+      webPushService.getUserPreferences(req.authUser!.id),
     ]);
     const cronSecret =
       req.authUser!.role === 'admin' ? await webPushService.getOrInitCronSecret() : undefined;
     res.json({
       public_key: vapid.publicKey,
       subscribed_count: subscribedCount,
+      preferences,
       ...(cronSecret ? { cron_secret: cronSecret } : {}),
     });
+  })
+);
+
+const preferencesSchema = z.object({
+  notify_birthdays: z.boolean().optional(),
+  notify_followups: z.boolean().optional(),
+  notify_silent: z.boolean().optional(),
+});
+
+pushRouter.patch(
+  '/preferences',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const patch = preferencesSchema.parse(req.body);
+    const preferences = await webPushService.updateUserPreferences(req.authUser!.id, patch);
+    res.json({ ok: true, preferences });
   })
 );
 

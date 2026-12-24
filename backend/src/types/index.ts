@@ -173,6 +173,12 @@ export interface CardGift {
 
 export type ProfileThemePreset = 'violet' | 'obsidian' | 'emerald' | 'ocean' | 'gold' | 'crimson';
 
+export interface ProfileExtraLink {
+  platform: string;
+  label?: string | null;
+  value: string;
+}
+
 export interface MyProfile {
   id: string;
   slug: string;
@@ -181,6 +187,9 @@ export interface MyProfile {
   custom_bg_color?: string | null;
   custom_bg_image_url?: string | null;
   avatar_url: string | null;
+  company_logo_url?: string | null;
+  show_avatar?: boolean;
+  show_company_logo?: boolean;
   card_front_image_url: string | null;
   card_back_image_url: string | null;
   full_name: string;
@@ -193,6 +202,7 @@ export interface MyProfile {
   website: string | null;
   address: string | null;
   social_links: SocialLinks;
+  extra_links?: ProfileExtraLink[];
   bio: string | null;
   is_default: boolean;
   is_public: boolean;

@@ -16,6 +16,7 @@ export interface UserPreferences {
   sortOrder: SortOrderOption;
   displayOrder: DisplayOrderOption;
   lockPolicy: LockPolicyOption;
+  aiCloudConsent: boolean;
 }
 
 const PREFS_STORAGE_KEY = 'namecard_prefs_v1';
@@ -29,6 +30,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   sortOrder: 'date',
   displayOrder: 'zh_first',
   lockPolicy: '30d',
+  aiCloudConsent: true,
 };
 
 function readStoredPreferences(): UserPreferences {

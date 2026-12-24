@@ -99,15 +99,15 @@ export function AssistantKeysPanel({ isDemoMode, onToast }: AssistantKeysPanelPr
       <div className="flex items-center justify-between gap-2">
         <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-700 dark:text-emerald-300">
           <Bot className="h-4 w-4" />
-          AI 助理唯讀金鑰 · MCP
+          已連線應用程式 · Connected Apps
         </p>
         <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-          {keys.length} 組有效
+          {keys.length} 個已授權
         </span>
       </div>
 
       <p className="text-xs text-slate-600 dark:text-zinc-300">
-        供 Muse 或外部 MCP 助理唯讀查詢名片，嚴禁寫入與刪除。
+        管理 Muse 等外部 AI 助理透過 MCP 唯讀查詢名片的授權金鑰，嚴禁寫入或刪除資料。
       </p>
 
       {newlyCreatedKey && (

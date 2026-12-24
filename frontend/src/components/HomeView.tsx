@@ -310,22 +310,36 @@ export function HomeView({
                   </div>
 
                   <div className="relative px-5 pb-6 text-center">
-                    <div className="mx-auto -mt-14 mb-3 flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[#f1f2f6] bg-white shadow-md">
-                      {activeProfile.avatar_url ? (
+                    {activeProfile.show_company_logo !== false && activeProfile.company_logo_url && (
+                      <div className="absolute right-4 top-3 flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs">
                         <img
-                          src={activeProfile.avatar_url}
-                          alt={activeProfile.full_name}
-                          className="h-full w-full object-cover"
+                          src={activeProfile.company_logo_url}
+                          alt="公司 Logo"
+                          className="h-full w-full object-contain"
                         />
-                      ) : (
-                        <div
-                          className="flex h-full w-full items-center justify-center text-3xl font-extrabold text-white"
-                          style={{ backgroundColor: headerBg?.accentColor || '#6366F1' }}
-                        >
-                          {activeProfile.full_name.slice(0, 1)}
-                        </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
+
+                    {activeProfile.show_avatar !== false ? (
+                      <div className="mx-auto -mt-14 mb-3 flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[#f1f2f6] bg-white shadow-md">
+                        {activeProfile.avatar_url ? (
+                          <img
+                            src={activeProfile.avatar_url}
+                            alt={activeProfile.full_name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-full w-full items-center justify-center text-3xl font-extrabold text-white"
+                            style={{ backgroundColor: headerBg?.accentColor || '#6366F1' }}
+                          >
+                            {activeProfile.full_name.slice(0, 1)}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="pt-5" />
+                    )}
 
                     <h3 className="text-2xl font-extrabold tracking-tight text-slate-900">
                       {activeProfile.full_name}

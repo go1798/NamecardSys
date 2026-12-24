@@ -11,7 +11,9 @@ interface VersionSpec {
   align: number[];
 }
 
-const VERSION_SPECS: VersionSpec[] = [
+export type QrEcLevel = 'L' | 'H';
+
+const VERSION_SPECS_L: VersionSpec[] = [
   { version: 1, ecPerBlock: 7, blocks: [[1, 19]], align: [] },
   { version: 2, ecPerBlock: 10, blocks: [[1, 34]], align: [6, 18] },
   { version: 3, ecPerBlock: 15, blocks: [[1, 55]], align: [6, 22] },
@@ -26,6 +28,24 @@ const VERSION_SPECS: VersionSpec[] = [
   { version: 12, ecPerBlock: 24, blocks: [[2, 92], [2, 93]], align: [6, 32, 58] },
   { version: 13, ecPerBlock: 26, blocks: [[4, 107]], align: [6, 34, 62] },
   { version: 14, ecPerBlock: 30, blocks: [[3, 115], [1, 116]], align: [6, 26, 46, 66] },
+];
+
+// ISO/IEC 18004 EC Level H (30% 容錯，支援正中央嵌入個人頭像或公司 Logo)
+const VERSION_SPECS_H: VersionSpec[] = [
+  { version: 1, ecPerBlock: 17, blocks: [[1, 9]], align: [] },
+  { version: 2, ecPerBlock: 28, blocks: [[1, 16]], align: [6, 18] },
+  { version: 3, ecPerBlock: 22, blocks: [[2, 13]], align: [6, 22] },
+  { version: 4, ecPerBlock: 16, blocks: [[4, 9]], align: [6, 26] },
+  { version: 5, ecPerBlock: 22, blocks: [[2, 11], [2, 12]], align: [6, 30] },
+  { version: 6, ecPerBlock: 28, blocks: [[4, 15]], align: [6, 34] },
+  { version: 7, ecPerBlock: 26, blocks: [[4, 13], [1, 14]], align: [6, 22, 38] },
+  { version: 8, ecPerBlock: 26, blocks: [[4, 14], [2, 15]], align: [6, 24, 42] },
+  { version: 9, ecPerBlock: 24, blocks: [[4, 12], [4, 13]], align: [6, 26, 46] },
+  { version: 10, ecPerBlock: 28, blocks: [[6, 15], [2, 16]], align: [6, 28, 50] },
+  { version: 11, ecPerBlock: 24, blocks: [[3, 12], [8, 13]], align: [6, 30, 54] },
+  { version: 12, ecPerBlock: 28, blocks: [[7, 14], [4, 15]], align: [6, 32, 58] },
+  { version: 13, ecPerBlock: 22, blocks: [[12, 11], [4, 12]], align: [6, 34, 62] },
+  { version: 14, ecPerBlock: 24, blocks: [[11, 12], [5, 13]], align: [6, 26, 46, 66] },
 ];
 
 // GF(256) with primitive polynomial 0x11d
@@ -71,13 +91,13 @@ function appendBits(buf: number[], val: number, len: number): void {
   }
 }
 
-export function encodeQrMatrix(text: string): boolean[][] {
+export function encodeQrMatrix(text: string, ecLevel: QrEcLevel = 'L'): boolean[][] {
   const utf8 = new TextEncoder().encode(text);
+  const specs = ecLevel === 'H' ? VERSION_SPECS_H : VERSION_SPECS_L;
 
-  // 選擇可容納該 UTF-8 資料的最小版本（EC Level L）
   let spec: VersionSpec | null = null;
   let totalDataCodewords = 0;
-  for (const candidate of VERSION_SPECS) {
+  for (const candidate of specs) {
     const capacity = candidate.blocks.reduce((sum, [cnt, dc]) => sum + cnt * dc, 0);
     const charCountBits = candidate.version <= 9 ? 8 : 16;
     const neededBits = 4 + charCountBits + utf8.length * 8;
@@ -196,8 +216,9 @@ export function encodeQrMatrix(text: string): boolean[][] {
 
   // Reserve format info & dark module
   const drawFormatBits = (mask: number) => {
-    // EC Level L format indicator = 01
-    const data = (0b01 << 3) | mask;
+    // ISO 18004 format indicator: L = 01, H = 10
+    const ecIndicator = ecLevel === 'H' ? 0b10 : 0b01;
+    const data = (ecIndicator << 3) | mask;
     let rem = data;
     for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
     const formatBits = ((data << 10) | rem) ^ 0x5412;
@@ -262,8 +283,12 @@ export function encodeQrMatrix(text: string): boolean[][] {
 /**
  * 將字串渲染為高解析白色靜默邊框之 QR Code PNG Data URL
  */
-export function renderQrToDataUrl(text: string, pixelSize = 360): string {
-  const matrix = encodeQrMatrix(text);
+export function renderQrToDataUrl(
+  text: string,
+  pixelSize = 360,
+  ecLevel: QrEcLevel = 'L'
+): string {
+  const matrix = encodeQrMatrix(text, ecLevel);
   const quietZone = 4;
   const count = matrix.length + quietZone * 2;
   const scale = Math.max(2, Math.floor(pixelSize / count));
@@ -283,6 +308,95 @@ export function renderQrToDataUrl(text: string, pixelSize = 360): string {
       if (matrix[y][x]) {
         ctx.fillRect((x + quietZone) * scale, (y + quietZone) * scale, scale, scale);
       }
+    }
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+/**
+ * 產生高容錯（Level H, 30%）並於正中央嵌入個人頭像或公司 Logo 的高質感 QR Code PNG
+ * 若資料過長超出 Level H 容量，自動安全降級為 Level L 無圖標準 QR，確保永遠可掃描
+ */
+export async function renderQrWithCenterImage(
+  text: string,
+  pixelSize = 512,
+  centerImageUrl?: string | null
+): Promise<string> {
+  let useLevelH = Boolean(centerImageUrl);
+  let matrix: boolean[][];
+  try {
+    matrix = encodeQrMatrix(text, useLevelH ? 'H' : 'L');
+  } catch {
+    useLevelH = false;
+    matrix = encodeQrMatrix(text, 'L');
+  }
+
+  const quietZone = 4;
+  const count = matrix.length + quietZone * 2;
+  const scale = Math.max(3, Math.floor(pixelSize / count));
+  const canvasSize = count * scale;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasSize;
+  canvas.height = canvasSize;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvasSize, canvasSize);
+
+  ctx.fillStyle = '#0f172a';
+  for (let y = 0; y < matrix.length; y++) {
+    for (let x = 0; x < matrix.length; x++) {
+      if (matrix[y][x]) {
+        ctx.fillRect((x + quietZone) * scale, (y + quietZone) * scale, scale, scale);
+      }
+    }
+  }
+
+  if (useLevelH && centerImageUrl) {
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('logo load failed'));
+        el.src = centerImageUrl;
+      });
+      // 中央頭像佔寬度 20%（面積僅 4%，遠低於 Level H 30% 容錯上限，秒掃無礙）
+      const boxSize = Math.round(canvasSize * 0.21);
+      const pad = Math.round(boxSize * 0.12);
+      const x = Math.round((canvasSize - boxSize) / 2);
+      const y = Math.round((canvasSize - boxSize) / 2);
+      const r = Math.round(boxSize * 0.22);
+
+      // 白色圓角底框
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(x - pad, y - pad, boxSize + pad * 2, boxSize + pad * 2, r + 4);
+      ctx.fill();
+
+      // 裁切圓角並繪製頭像
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, y, boxSize, boxSize, r);
+      ctx.clip();
+      const aspect = (img.naturalWidth || 1) / (img.naturalHeight || 1);
+      let dw = boxSize;
+      let dh = boxSize;
+      let dx = x;
+      let dy = y;
+      if (aspect > 1) {
+        dw = boxSize * aspect;
+        dx = x - (dw - boxSize) / 2;
+      } else {
+        dh = boxSize / aspect;
+        dy = y - (dh - boxSize) / 2;
+      }
+      ctx.drawImage(img, dx, dy, dw, dh);
+      ctx.restore();
+    } catch {
+      // 載圖失敗仍保留清晰 QR
     }
   }
 

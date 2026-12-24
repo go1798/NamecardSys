@@ -1640,6 +1640,7 @@ export function App() {
           tags={tags}
           existingCards={statsSource}
           ocrLanguage={preferences.ocrLanguage}
+          aiCloudConsent={preferences.aiCloudConsent}
           onClose={() => setScanOpen(false)}
           onSaveCard={handleSaveNewCard}
           onAddIdentityToCard={handleAddIdentityToCard}

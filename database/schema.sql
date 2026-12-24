@@ -259,6 +259,10 @@ ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_front_image_url TEXT;
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS card_back_image_url TEXT;
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS custom_bg_color VARCHAR(16);
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS custom_bg_image_url TEXT;
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS company_logo_url TEXT;
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS show_avatar BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS show_company_logo BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS extra_links JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE my_profiles ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_my_profiles_user_id ON my_profiles(user_id);
 CREATE INDEX IF NOT EXISTS idx_my_profiles_user_order ON my_profiles(user_id, is_default DESC, sort_order ASC, created_at ASC);
@@ -373,15 +377,22 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_hash_active ON api_keys(key_hash) WHERE 
 -- 4.8 PWA Web Push 推播訂閱表（支援 iPhone 主畫面 / Android / 桌面鎖屏推播）
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS push_subscriptions (
-  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  endpoint    TEXT UNIQUE NOT NULL,
-  p256dh      TEXT NOT NULL,
-  auth_secret TEXT NOT NULL,
-  user_agent  TEXT,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id          UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint         TEXT UNIQUE NOT NULL,
+  p256dh           TEXT NOT NULL,
+  auth_secret      TEXT NOT NULL,
+  user_agent       TEXT,
+  notify_birthdays BOOLEAN NOT NULL DEFAULT TRUE,
+  notify_followups BOOLEAN NOT NULL DEFAULT TRUE,
+  notify_silent    BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS notify_birthdays BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS notify_followups BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS notify_silent BOOLEAN NOT NULL DEFAULT FALSE;
 
 DROP TRIGGER IF EXISTS trg_push_subscriptions_updated_at ON push_subscriptions;
 CREATE TRIGGER trg_push_subscriptions_updated_at

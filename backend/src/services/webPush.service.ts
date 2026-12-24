@@ -15,6 +15,13 @@ export interface PushPayload {
   body: string;
   url?: string;
   tag?: string;
+  silent?: boolean;
+}
+
+export interface PushPreferences {
+  notify_birthdays: boolean;
+  notify_followups: boolean;
+  notify_silent: boolean;
 }
 
 interface StoredSubRow {
@@ -23,6 +30,9 @@ interface StoredSubRow {
   endpoint: string;
   p256dh: string;
   auth_secret: string;
+  notify_birthdays?: boolean;
+  notify_followups?: boolean;
+  notify_silent?: boolean;
 }
 
 interface VapidKeyPair {
@@ -196,6 +206,54 @@ class WebPushService {
     return reload.rows[0]?.value || generated;
   }
 
+  public async getUserPreferences(userId: string): Promise<PushPreferences> {
+    const res = await query<{
+      notify_birthdays: boolean;
+      notify_followups: boolean;
+      notify_silent: boolean;
+    }>(
+      `SELECT notify_birthdays, notify_followups, notify_silent
+       FROM push_subscriptions
+       WHERE user_id = $1::uuid
+       ORDER BY updated_at DESC
+       LIMIT 1`,
+      [userId]
+    );
+    const row = res.rows[0];
+    return {
+      notify_birthdays: row ? Boolean(row.notify_birthdays) : true,
+      notify_followups: row ? Boolean(row.notify_followups) : true,
+      notify_silent: row ? Boolean(row.notify_silent) : false,
+    };
+  }
+
+  public async updateUserPreferences(
+    userId: string,
+    patch: Partial<PushPreferences>
+  ): Promise<PushPreferences> {
+    const fields: string[] = [];
+    const values: unknown[] = [userId];
+    if (patch.notify_birthdays !== undefined) {
+      values.push(Boolean(patch.notify_birthdays));
+      fields.push(`notify_birthdays = $${values.length}`);
+    }
+    if (patch.notify_followups !== undefined) {
+      values.push(Boolean(patch.notify_followups));
+      fields.push(`notify_followups = $${values.length}`);
+    }
+    if (patch.notify_silent !== undefined) {
+      values.push(Boolean(patch.notify_silent));
+      fields.push(`notify_silent = $${values.length}`);
+    }
+    if (fields.length > 0) {
+      await query(
+        `UPDATE push_subscriptions SET ${fields.join(', ')} WHERE user_id = $1::uuid`,
+        values
+      );
+    }
+    return this.getUserPreferences(userId);
+  }
+
   public async countUserSubscriptions(userId: string): Promise<number> {
     const res = await query<{ cnt: string }>(
       `SELECT COUNT(*)::text AS cnt FROM push_subscriptions WHERE user_id = $1::uuid`,
@@ -281,7 +339,8 @@ class WebPushService {
     payload: PushPayload
   ): Promise<{ sent: number; failed: number; total: number }> {
     const subs = await query<StoredSubRow>(
-      `SELECT id, user_id, endpoint, p256dh, auth_secret FROM push_subscriptions WHERE user_id = $1::uuid`,
+      `SELECT id, user_id, endpoint, p256dh, auth_secret, notify_birthdays, notify_followups, notify_silent
+       FROM push_subscriptions WHERE user_id = $1::uuid`,
       [userId]
     );
     if (subs.rows.length === 0) {
@@ -289,7 +348,13 @@ class WebPushService {
     }
     const vapid = await this.getOrInitVapidKeys();
     const results = await Promise.all(
-      subs.rows.map((sub) => this.sendToSubscription(sub, payload, vapid))
+      subs.rows.map((sub) =>
+        this.sendToSubscription(
+          sub,
+          { ...payload, silent: payload.silent ?? Boolean(sub.notify_silent) },
+          vapid
+        )
+      )
     );
     const sent = results.filter((r) => r.ok).length;
     return { sent, failed: results.length - sent, total: results.length };
@@ -309,22 +374,29 @@ class WebPushService {
     let notificationsSent = 0;
 
     for (const { user_id: userId } of usersRes.rows) {
+      const prefs = await this.getUserPreferences(userId);
+      if (!prefs.notify_birthdays && !prefs.notify_followups) continue;
+
       const [bdayRes, fuRes] = await Promise.all([
-        query<{ full_name: string | null; english_name: string | null; birthday: Date | string }>(
-          `SELECT full_name, english_name, birthday FROM cards WHERE user_id = $1::uuid AND birthday IS NOT NULL`,
-          [userId]
-        ),
-        query<{ full_name: string | null; english_name: string | null; content: string }>(
-          `
-          SELECT c.full_name, c.english_name, n.content
-          FROM card_notes n
-          JOIN cards c ON c.id = n.card_id
-          WHERE c.user_id = $1::uuid
-            AND n.next_followup_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei')::date
-          LIMIT 5
-          `,
-          [userId]
-        ),
+        prefs.notify_birthdays
+          ? query<{ full_name: string | null; english_name: string | null; birthday: Date | string }>(
+              `SELECT full_name, english_name, birthday FROM cards WHERE user_id = $1::uuid AND birthday IS NOT NULL`,
+              [userId]
+            )
+          : Promise.resolve({ rows: [] }),
+        prefs.notify_followups
+          ? query<{ full_name: string | null; english_name: string | null; content: string }>(
+              `
+              SELECT c.full_name, c.english_name, n.content
+              FROM card_notes n
+              JOIN cards c ON c.id = n.card_id
+              WHERE c.user_id = $1::uuid
+                AND n.next_followup_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei')::date
+              LIMIT 5
+              `,
+              [userId]
+            )
+          : Promise.resolve({ rows: [] }),
       ]);
 
       const todayBdays: string[] = [];
