@@ -34,6 +34,7 @@ interface RawCardRow {
   titles: string[];
   department: string | null;
   company_name: string | null;
+  company_sort_name?: string | null;
   company_tax_id: string | null;
   phones: PhoneEntry[];
   emails: string[];
@@ -397,7 +398,7 @@ function mapIdentityRow(row: RawIdentityRow): CardIdentityRecord {
 
 const CARD_BASE_COLUMNS_SQL = `
   id, company_id, referrer_id, full_name, english_name, nickname,
-  titles, department, company_name, company_tax_id,
+  titles, department, company_name, company_sort_name, company_tax_id,
   phones, emails, social_links, website, address, extra_addresses,
   front_image_url, back_image_url, crop_corners,
   met_at, industry_category, candidate_companies,
@@ -414,7 +415,7 @@ function buildCardSelectSql(
   return `
     SELECT
       c.id, c.company_id, c.referrer_id, c.full_name, c.english_name, c.nickname,
-      c.titles, c.department, c.company_name, c.company_tax_id,
+      c.titles, c.department, c.company_name, c.company_sort_name, c.company_tax_id,
       c.phones, c.emails, c.social_links, c.website, c.address, c.extra_addresses,
       ${
         includeImages
@@ -482,6 +483,7 @@ function mapCardRow(
     titles: Array.isArray(row.titles) ? row.titles : [],
     department: row.department,
     company_name: row.company_name,
+    company_sort_name: row.company_sort_name ?? null,
     company_tax_id: row.company_tax_id,
     phones: Array.isArray(row.phones) ? row.phones : [],
     emails: Array.isArray(row.emails) ? row.emails : [],
@@ -1193,7 +1195,7 @@ export class CardService {
         `
         INSERT INTO cards (
           user_id, company_id, referrer_id, full_name, english_name, nickname,
-          titles, department, company_name, company_tax_id,
+          titles, department, company_name, company_sort_name, company_tax_id,
           phones, emails, social_links, website, address, extra_addresses,
           front_image_url, back_image_url, crop_corners,
           met_at, industry_category, candidate_companies,
@@ -1201,12 +1203,12 @@ export class CardService {
           birthday, birthday_year_known, personal_preferences, memo
         ) VALUES (
           $1::uuid, $2, $3, $4, $5, $6,
-          $7::jsonb, $8, $9, $10,
-          $11::jsonb, $12::jsonb, $13::jsonb, $14, $15, $16::jsonb,
-          $17, $18, $19::jsonb,
-          $20, $21, $22::jsonb,
-          $23, $24, $25, $26,
-          $27::date, $28, $29, $30
+          $7::jsonb, $8, $9, $10, $11,
+          $12::jsonb, $13::jsonb, $14::jsonb, $15, $16, $17::jsonb,
+          $18, $19, $20::jsonb,
+          $21, $22, $23::jsonb,
+          $24, $25, $26, $27,
+          $28::date, $29, $30, $31
         )
         RETURNING ${CARD_BASE_COLUMNS_SQL}
         `,
@@ -1220,6 +1222,7 @@ export class CardService {
           JSON.stringify(input.titles ?? []),
           input.department ?? null,
           input.company_name ?? null,
+          input.company_sort_name ?? null,
           resolvedTaxId,
           JSON.stringify(input.phones ?? []),
           JSON.stringify(input.emails ?? []),
@@ -1320,6 +1323,7 @@ export class CardService {
       if (input.titles !== undefined) pushField('titles', input.titles, true);
       if (input.department !== undefined) pushField('department', input.department);
       if (input.company_name !== undefined) pushField('company_name', input.company_name);
+      if (input.company_sort_name !== undefined) pushField('company_sort_name', input.company_sort_name);
       if (input.company_tax_id !== undefined) pushField('company_tax_id', input.company_tax_id);
       if (input.phones !== undefined) pushField('phones', input.phones, true);
       if (input.emails !== undefined) pushField('emails', input.emails, true);

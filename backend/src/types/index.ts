@@ -258,6 +258,7 @@ export interface CardRecord {
   titles: string[];
   department: string | null;
   company_name: string | null;
+  company_sort_name?: string | null;
   company_tax_id: string | null;
   phones: PhoneEntry[];
   emails: string[];
@@ -298,6 +299,7 @@ export interface ExtractedCardData {
   titles: string[];
   department: string | null;
   company_name: string | null;
+  company_sort_name?: string | null;
   company_tax_id: string | null;
   phones: PhoneEntry[];
   emails: string[];

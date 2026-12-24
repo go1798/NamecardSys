@@ -176,6 +176,7 @@ export function parseVcfToCards(vcfContent: string): CreateCardInput[] {
       titles,
       department,
       company_name: companyName,
+      company_sort_name: null,
       company_tax_id: taxId,
       phones,
       emails,

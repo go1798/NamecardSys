@@ -124,6 +124,7 @@ ALTER TABLE cards ADD COLUMN IF NOT EXISTS synced_to_phone_at TIMESTAMPTZ;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS nickname VARCHAR(120);
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS memo TEXT;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS extra_addresses JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS company_sort_name VARCHAR(160);
 CREATE INDEX IF NOT EXISTS idx_cards_user_id ON cards(user_id);
 CREATE INDEX IF NOT EXISTS idx_cards_user_starred_updated ON cards(user_id, is_starred DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_cards_user_lower_full_name ON cards(user_id, LOWER(TRIM(full_name))) WHERE full_name IS NOT NULL;

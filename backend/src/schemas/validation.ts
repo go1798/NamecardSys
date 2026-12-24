@@ -76,6 +76,7 @@ export const createCardSchema = z.object({
   titles: z.array(z.string().trim().min(1).max(120)).default([]),
   department: z.string().trim().max(160).nullable().optional().transform((v) => v || null),
   company_name: z.string().trim().max(255).nullable().optional().transform((v) => v || null),
+  company_sort_name: z.string().trim().max(160).nullable().optional().transform((v) => v || null),
   company_tax_id: z
     .string()
     .trim()

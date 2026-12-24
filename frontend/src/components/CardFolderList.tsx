@@ -121,8 +121,8 @@ export function CardFolderList({
     }
     if (sortOrder === 'company') {
       const sorted = [...cards].sort((a, b) => {
-        const ca = a.company_name || a.company?.official_name || '未填寫公司';
-        const cb = b.company_name || b.company?.official_name || '未填寫公司';
+        const ca = a.company_sort_name || a.company_name || a.company?.official_name || '未填寫公司';
+        const cb = b.company_sort_name || b.company_name || b.company?.official_name || '未填寫公司';
         return ca.localeCompare(cb, 'zh-Hant');
       });
       return sorted.length > 0 ? [['依公司名稱排序', sorted] as [string, CardRecord[]]] : [];
