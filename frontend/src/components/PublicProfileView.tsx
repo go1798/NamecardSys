@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   Building2,
+  Check,
   Download,
+  ExternalLink,
   FlipHorizontal2,
   Globe,
   Loader2,
@@ -15,6 +17,7 @@ import { apiClient } from '../services/api';
 import { DEMO_PROFILES } from '../data/mockData';
 import { downloadProfileVcf, getProfileHeaderBackground } from '../utils/profileCardExport';
 import { getGoogleMapsUrl, normalizeWebsiteUrl } from '../utils/format';
+import { collectProfileSocialActions } from '../utils/socialLinkUrl';
 
 interface PublicProfileViewProps {
   slug: string;
@@ -25,6 +28,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showPaper, setShowPaper] = useState(false);
+  const [wechatCopied, setWechatCopied] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -206,37 +210,60 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
               </a>
             ))}
 
-            {profile.social_links?.line && !(profile.extra_links ?? []).some((l) => l.platform === 'line') && (
-              <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-emerald-300">
-                <Share2 className="h-4 w-4 shrink-0" />
-                <span>LINE ID: {profile.social_links.line}</span>
-              </div>
-            )}
-
-            {(profile.extra_links ?? []).map((lnk, idx) => {
-              const isUrl = /^https?:\/\//i.test(lnk.value) || lnk.value.includes('.');
-              const href = isUrl ? normalizeWebsiteUrl(lnk.value) : undefined;
-              return href ? (
+            {collectProfileSocialActions(profile).map((action, idx) =>
+              action.copyAndLaunchWechat ? (
+                <button
+                  key={`soc-${idx}`}
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(action.displayValue);
+                      setWechatCopied(action.displayValue);
+                      window.setTimeout(() => setWechatCopied(null), 2400);
+                    } catch {
+                      // ignore
+                    }
+                    window.location.href = 'weixin://';
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-left text-sm text-emerald-300 hover:bg-white/10 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Share2 className="h-4 w-4 shrink-0" />
+                    <span className="font-semibold text-zinc-200">{action.label}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 truncate text-xs">
+                    {wechatCopied === action.displayValue ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        已複製並開啟微信
+                      </>
+                    ) : (
+                      <>
+                        <span className="truncate">{action.displayValue}</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                      </>
+                    )}
+                  </span>
+                </button>
+              ) : action.href ? (
                 <a
-                  key={`xl-${idx}`}
-                  href={href}
+                  key={`soc-${idx}`}
+                  href={action.href}
                   target="_blank"
                   rel="noreferrer"
                   className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-indigo-300 hover:bg-white/10"
                 >
-                  <span className="font-semibold text-zinc-200">{lnk.label || lnk.platform}</span>
-                  <span className="truncate text-xs">{lnk.value}</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Share2 className="h-4 w-4 shrink-0" />
+                    <span className="font-semibold text-zinc-200">{action.label}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 truncate text-xs">
+                    <span className="truncate">{action.displayValue}</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  </span>
                 </a>
-              ) : (
-                <div
-                  key={`xl-${idx}`}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-emerald-300"
-                >
-                  <span className="font-semibold text-zinc-200">{lnk.label || lnk.platform}</span>
-                  <span className="truncate text-xs">{lnk.value}</span>
-                </div>
-              );
-            })}
+              ) : null
+            )}
 
             {profile.address && (
               <a

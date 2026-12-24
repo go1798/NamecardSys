@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  ExternalLink,
   FlipHorizontal2,
   Pencil,
   Plus,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { CardRecord, MyProfile, TagRecord } from '../types';
 import { getProfileHeaderBackground } from '../utils/profileCardExport';
+import { collectProfileSocialActions } from '../utils/socialLinkUrl';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 
 const AnalyticsDashboardModal = lazyWithRetry(() =>
@@ -354,6 +356,51 @@ export function HomeView({
                         {activeProfile.company_name}
                       </p>
                     )}
+
+                    {/* 已儲存的社群媒體帳號直接可點擊呼叫連結 */}
+                    {(() => {
+                      const actions = collectProfileSocialActions(activeProfile);
+                      if (actions.length === 0) return null;
+                      return (
+                        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5">
+                          {actions.map((action, idx) =>
+                            action.copyAndLaunchWechat ? (
+                              <button
+                                key={`home-soc-${idx}`}
+                                type="button"
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  try {
+                                    await navigator.clipboard.writeText(action.displayValue);
+                                  } catch {
+                                    // ignore
+                                  }
+                                  window.location.href = 'weixin://';
+                                }}
+                                title={`點擊複製並開啟 ${action.label}：${action.displayValue}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs hover:border-indigo-400 hover:text-indigo-600 cursor-pointer"
+                              >
+                                {action.label}
+                                <ExternalLink className="h-3 w-3 opacity-60" />
+                              </button>
+                            ) : action.href ? (
+                              <a
+                                key={`home-soc-${idx}`}
+                                href={action.href}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                title={`開啟 ${action.label}：${action.displayValue}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs hover:border-indigo-400 hover:text-indigo-600"
+                              >
+                                {action.label}
+                                <ExternalLink className="h-3 w-3 opacity-60" />
+                              </a>
+                            ) : null
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}

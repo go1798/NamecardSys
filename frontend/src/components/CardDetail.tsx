@@ -50,6 +50,7 @@ import type {
 } from '../types';
 import type { CreateGiftPayload, UpdateGiftPayload } from '../services/api';
 import { getGoogleMapsUrl, normalizeWebsiteUrl, PHONE_TYPE_LABEL } from '../utils/format';
+import { resolveSocialLinkUrl } from '../utils/socialLinkUrl';
 import { formatBirthdayDisplay } from '../utils/birthday';
 import { rotateWarpedImage, type PerspectiveWarpResult } from '../utils/opencvScanner';
 import { ImageLightbox } from './ImageLightbox';
@@ -1901,29 +1902,41 @@ export function CardDetail({
                       ))}
 
                       {card.social_links?.line && (
-                        <button
-                          type="button"
-                          onClick={() => void handleCopySocial('line', card.social_links.line!)}
-                          className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer"
-                        >
-                          <div className="min-w-0">
+                        <div className="flex items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50 dark:hover:bg-white/5">
+                          <a
+                            href={resolveSocialLinkUrl('line', card.social_links.line).href || '#'}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="min-w-0 flex-1"
+                          >
                             <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#06C755]">
                               <MessageCircle className="h-3 w-3" />
-                              LINE（點一下複製 ID）
+                              開啟 LINE 加好友
                             </p>
                             <p className="mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-white">
                               {card.social_links.line}
                             </p>
-                          </div>
-                          {copiedSocialKey === 'line' && (
-                            <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                          )}
-                        </button>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopySocial('line', card.social_links.line!)}
+                            title="複製 LINE ID"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 cursor-pointer"
+                          >
+                            {copiedSocialKey === 'line' ? (
+                              <Check className="h-4 w-4 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                       )}
 
                       {card.social_links?.whatsapp && (
                         <a
-                          href={`https://wa.me/${card.social_links.whatsapp.replace(/\D/g, '')}`}
+                          href={
+                            resolveSocialLinkUrl('whatsapp', card.social_links.whatsapp).href || '#'
+                          }
                           target="_blank"
                           rel="noreferrer"
                           className="block px-4 py-3 hover:bg-slate-50 dark:hover:bg-white/5"
@@ -2254,20 +2267,38 @@ export function CardDetail({
                   </p>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     {card.social_links?.line && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCopySocial('line', card.social_links.line!)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#06C755]/15 px-3 py-1.5 font-semibold text-[#059642] hover:bg-[#06C755]/25 dark:text-[#4ade80] cursor-pointer"
-                      >
-                        <SocialBrandIcon platform="line" className="h-3.5 w-3.5 shrink-0" />
-                        LINE: {card.social_links.line}
-                        {copiedSocialKey === 'line' && <Check className="h-3 w-3" />}
-                      </button>
+                      <div className="inline-flex items-center rounded-full bg-[#06C755]/15 text-[#059642] dark:text-[#4ade80]">
+                        <a
+                          href={resolveSocialLinkUrl('line', card.social_links.line).href || '#'}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 font-semibold hover:underline"
+                        >
+                          <SocialBrandIcon platform="line" className="h-3.5 w-3.5 shrink-0" />
+                          LINE: {card.social_links.line}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySocial('line', card.social_links.line!)}
+                          title="複製 LINE ID"
+                          className="pr-2.5 pl-1 py-1.5 hover:opacity-75 cursor-pointer"
+                        >
+                          {copiedSocialKey === 'line' ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <Copy className="h-3 w-3 opacity-70" />
+                          )}
+                        </button>
+                      </div>
                     )}
                     {card.social_links?.wechat && (
                       <button
                         type="button"
-                        onClick={() => void handleCopySocial('wechat', card.social_links.wechat!)}
+                        onClick={async () => {
+                          await handleCopySocial('wechat', card.social_links.wechat!);
+                          window.location.href = 'weixin://';
+                        }}
+                        title="複製 WeChat ID 並開啟微信"
                         className="inline-flex items-center gap-1.5 rounded-full bg-[#07C160]/15 px-3 py-1.5 font-semibold text-[#069449] hover:bg-[#07C160]/25 dark:text-[#34d399] cursor-pointer"
                       >
                         <SocialBrandIcon platform="wechat" className="h-3.5 w-3.5 shrink-0" />
@@ -2276,21 +2307,23 @@ export function CardDetail({
                       </button>
                     )}
                     {card.social_links?.whatsapp && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleCopySocial('whatsapp', card.social_links.whatsapp!)
+                      <a
+                        href={
+                          resolveSocialLinkUrl('whatsapp', card.social_links.whatsapp).href || '#'
                         }
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366]/15 px-3 py-1.5 font-semibold text-[#15803d] hover:bg-[#25D366]/25 dark:text-[#4ade80] cursor-pointer"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366]/15 px-3 py-1.5 font-semibold text-[#15803d] hover:bg-[#25D366]/25 dark:text-[#4ade80]"
                       >
                         <SocialBrandIcon platform="whatsapp" className="h-3.5 w-3.5 shrink-0" />
                         WhatsApp: {card.social_links.whatsapp}
-                        {copiedSocialKey === 'whatsapp' && <Check className="h-3 w-3" />}
-                      </button>
+                      </a>
                     )}
                     {card.social_links?.linkedin && (
                       <a
-                        href={normalizeWebsiteUrl(card.social_links.linkedin)}
+                        href={
+                          resolveSocialLinkUrl('linkedin', card.social_links.linkedin).href || '#'
+                        }
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66C2]/15 px-3 py-1.5 font-semibold text-[#0A66C2] dark:text-[#60a5fa] hover:underline"
@@ -2302,10 +2335,7 @@ export function CardDetail({
                     {card.social_links?.facebook && (
                       <a
                         href={
-                          /^https?:\/\//i.test(card.social_links.facebook) ||
-                          card.social_links.facebook.includes('.')
-                            ? normalizeWebsiteUrl(card.social_links.facebook)
-                            : `https://www.facebook.com/${encodeURIComponent(card.social_links.facebook.replace(/^@/, ''))}`
+                          resolveSocialLinkUrl('facebook', card.social_links.facebook).href || '#'
                         }
                         target="_blank"
                         rel="noreferrer"
@@ -2318,10 +2348,7 @@ export function CardDetail({
                     {card.social_links?.instagram && (
                       <a
                         href={
-                          /^https?:\/\//i.test(card.social_links.instagram) ||
-                          card.social_links.instagram.includes('.')
-                            ? normalizeWebsiteUrl(card.social_links.instagram)
-                            : `https://www.instagram.com/${encodeURIComponent(card.social_links.instagram.replace(/^@/, ''))}`
+                          resolveSocialLinkUrl('instagram', card.social_links.instagram).href || '#'
                         }
                         target="_blank"
                         rel="noreferrer"
