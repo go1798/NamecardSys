@@ -38,6 +38,23 @@ export interface PhoneEntry {
   type: PhoneType;
   number: string;
   ext: string | null;
+  label?: string | null;
+}
+
+export interface AddressEntry {
+  label: string;
+  address: string;
+}
+
+export interface AdditionalCompanyEntry {
+  company_name: string;
+  company_tax_id: string | null;
+  titles: string[];
+  department: string | null;
+  phones: PhoneEntry[];
+  emails: string[];
+  address: string | null;
+  website: string | null;
 }
 
 export interface SocialLinks {
@@ -209,6 +226,7 @@ export interface CardIdentityRecord {
   emails: string[];
   website: string | null;
   address: string | null;
+  extra_addresses?: AddressEntry[];
   front_image_url: string | null;
   back_image_url: string | null;
   industry_category: string | null;
@@ -236,6 +254,7 @@ export interface CardRecord {
   social_links: SocialLinks;
   website: string | null;
   address: string | null;
+  extra_addresses?: AddressEntry[];
   front_image_url: string | null;
   back_image_url: string | null;
   crop_corners: { front?: CropCorners; back?: CropCorners } | null;
@@ -281,6 +300,7 @@ export interface ExtractedCardData {
   needs_review: boolean;
   front_rotation_degrees: 0 | 90 | 180 | 270;
   back_rotation_degrees: 0 | 90 | 180 | 270;
+  additional_companies?: AdditionalCompanyEntry[];
 }
 
 export interface MoeaEnrichmentResult {

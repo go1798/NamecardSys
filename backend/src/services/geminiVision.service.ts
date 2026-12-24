@@ -28,7 +28,11 @@ export function resolveNamecardTimeoutMs(hasBackImage: boolean): number {
   return hasBackImage ? 24_000 : 18_000;
 }
 import { env } from '../config/env.js';
-import type { ExtractedCardData, PhoneEntry } from '../types/index.js';
+import type {
+  AdditionalCompanyEntry,
+  ExtractedCardData,
+  PhoneEntry,
+} from '../types/index.js';
 import {
   callGeminiWithRetry,
   clearGeminiModelCooldown,
@@ -153,6 +157,32 @@ const NAMECARD_RESPONSE_SCHEMA: Schema = {
       description:
         '背面名片圖片需要「順時針旋轉幾度」文字才會正向水平閱讀（規則同上）；若未提供背面圖片請回傳 "0"',
     },
+    additional_companies: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          company_name: { type: Type.STRING, description: '其他關聯公司／子公司／商號全銜' },
+          company_tax_id: {
+            type: Type.STRING,
+            nullable: true,
+            description: '該公司的 8 碼統一編號；未印製請回傳 null',
+          },
+          titles: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: '在該公司的職稱清單，無則空陣列',
+          },
+          department: { type: Type.STRING, nullable: true, description: '部門名稱，無則 null' },
+          address: { type: Type.STRING, nullable: true, description: '該公司地址，無則 null' },
+          phone: { type: Type.STRING, nullable: true, description: '該公司代表電話，無則 null' },
+          website: { type: Type.STRING, nullable: true, description: '該公司網站，無則 null' },
+        },
+        required: ['company_name', 'company_tax_id', 'titles', 'department', 'address', 'phone', 'website'],
+      },
+      description:
+        '若名片正反面同時印有多間不同公司／關係企業／集團子公司（例如背面列出 2~5 間公司與各自統編），主公司放 company_name，其餘不同公司依序放入此陣列；若僅有一間公司請回傳空陣列 []',
+    },
   },
   required: [
     'full_name',
@@ -171,6 +201,7 @@ const NAMECARD_RESPONSE_SCHEMA: Schema = {
     'ai_confidence',
     'front_rotation_degrees',
     'back_rotation_degrees',
+    'additional_companies',
   ],
 };
 
@@ -189,7 +220,8 @@ const SYSTEM_PROMPT = `你是一位極度嚴謹的名片結構化辨識專家，
    - 文字頂端朝上（正常水平閱讀）→ 填 "0"
    - 文字頂端朝右（3點鐘方向，由上往下讀）→ 需要逆時針轉90度，請填 "270"
    - 文字頂端朝左（9點鐘方向，由下往上讀）→ 需要順時針轉90度，請填 "90"
-   - 文字上下顛倒（6點鐘方向）→ 請填 "180"`;
+   - 文字上下顛倒（6點鐘方向）→ 請填 "180"
+9. 【多公司／關係企業拆分】若正反面印有多家不同公司名稱或不同統一編號（例如集團子公司清單），請將最主要的公司填入 company_name / company_tax_id，其餘不同公司依序填入 additional_companies（切勿重複填入與主公司相同的公司）。`;
 
 /**
  * 清洗統一編號為 8 碼純數字（不合法則回傳 null）
@@ -269,6 +301,38 @@ export function normalizeExtractedCard(raw: Record<string, unknown>): ExtractedC
   const industryCategory = cleanStr(raw.industry_category);
   const extraOcrText = cleanStr(raw.raw_ocr_text);
 
+  const rawExtraCompanies = Array.isArray(raw.additional_companies) ? raw.additional_companies : [];
+  const additional_companies: AdditionalCompanyEntry[] = [];
+  const seenExtra = new Set<string>();
+  const primaryNormName = companyName?.replace(/\s+/g, '').toLowerCase() ?? '';
+  for (const item of rawExtraCompanies) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const name = cleanStr(obj.company_name);
+    if (!name) continue;
+    const taxId = sanitizeTaxId(cleanStr(obj.company_tax_id));
+    const norm = name.replace(/\s+/g, '').toLowerCase();
+    if (
+      (primaryNormName && norm === primaryNormName) ||
+      (companyTaxId && taxId && taxId === companyTaxId) ||
+      seenExtra.has(norm)
+    ) {
+      continue;
+    }
+    seenExtra.add(norm);
+    const phoneStr = cleanStr(obj.phone);
+    additional_companies.push({
+      company_name: name,
+      company_tax_id: taxId,
+      titles: cleanStrArray(obj.titles),
+      department: cleanStr(obj.department),
+      phones: phoneStr ? [{ type: 'office', number: phoneStr, ext: null }] : [],
+      emails: [],
+      address: cleanStr(obj.address),
+      website: cleanStr(obj.website),
+    });
+  }
+
   // 若模型精簡略過 raw_ocr_text，自動以結構化欄位拼接全文檢索字串，減少 AI 輸出 Token 同時保留完整搜尋力
   const synthesizedOcr = [
     fullName,
@@ -279,6 +343,7 @@ export function normalizeExtractedCard(raw: Record<string, unknown>): ExtractedC
     companyTaxId,
     address,
     industryCategory,
+    additional_companies.map((c) => `${c.company_name} ${c.company_tax_id ?? ''}`).join(' '),
     extraOcrText,
   ]
     .filter(Boolean)
@@ -307,6 +372,7 @@ export function normalizeExtractedCard(raw: Record<string, unknown>): ExtractedC
     needs_review: ai_confidence < 0.75,
     front_rotation_degrees: cleanRotation(raw.front_rotation_degrees),
     back_rotation_degrees: cleanRotation(raw.back_rotation_degrees),
+    additional_companies,
   };
 }
 

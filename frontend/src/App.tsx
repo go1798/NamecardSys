@@ -1224,7 +1224,7 @@ export function App() {
       setActiveTab('cards');
       showToast(`已建立「${newCard.full_name || '新名片'}」（試用模式本機暫存）`);
       runPostSaveAutomations(newCard);
-      return;
+      return newCard;
     }
 
     const { card, duplicates } = await apiClient.createCard(payload);
@@ -1238,6 +1238,26 @@ export function App() {
         : `已成功建檔「${card.full_name || '新名片'}」`
     );
     runPostSaveAutomations(card);
+    return card;
+  };
+
+  const handleReplaceCardImage = async (
+    cardId: string,
+    imageBlob: Blob,
+    dataUrl: string,
+    side: 'front' | 'back',
+    reanalyze: boolean
+  ) => {
+    if (isDemoMode) {
+      const patch = side === 'front' ? { front_image_url: dataUrl } : { back_image_url: dataUrl };
+      await handleUpdateCard(cardId, patch);
+      return null;
+    }
+    const res = await apiClient.replaceCardImage(cardId, imageBlob, side, reanalyze);
+    setCards((prev) => prev.map((c) => (c.id === cardId ? res.card : c)));
+    setAllUnfilteredCards((prev) => prev.map((c) => (c.id === cardId ? res.card : c)));
+    showToast(side === 'front' ? '已更新名片正面圖檔' : '已更新名片背面圖檔');
+    return res.extracted;
   };
 
   const handleExportBatchVcf = (customFilters?: CardFilters) => {
@@ -1491,6 +1511,7 @@ export function App() {
                 onPromoteIdentity={handlePromoteIdentity}
                 onSplitIdentity={handleSplitIdentity}
                 onDeleteIdentity={handleDeleteIdentity}
+                onReplaceCardImage={handleReplaceCardImage}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-slate-400 dark:text-zinc-500">

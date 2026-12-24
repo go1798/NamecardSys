@@ -7,6 +7,7 @@ import {
   warpCardToWebP,
   type PerspectiveWarpResult,
 } from '../utils/opencvScanner';
+import { CARD_ENHANCE_LABELS, type CardEnhanceMode } from '../utils/cardImageEnhance';
 
 interface PerspectiveCropperProps {
   imageSrc: string;
@@ -40,6 +41,7 @@ export function PerspectiveCropper({
   const [detectedByCv, setDetectedByCv] = useState(false);
   const [warping, setWarping] = useState(false);
   const [orientationMode, setOrientationMode] = useState<'auto' | 'landscape' | 'portrait'>('auto');
+  const [enhanceMode, setEnhanceMode] = useState<CardEnhanceMode>('auto');
 
   const handleImageLoad = async () => {
     const img = imgRef.current;
@@ -84,7 +86,7 @@ export function PerspectiveCropper({
     if (!imgRef.current || !corners) return;
     setWarping(true);
     try {
-      const result = await warpCardToWebP(imgRef.current, corners, orientationMode);
+      const result = await warpCardToWebP(imgRef.current, corners, orientationMode, enhanceMode);
       onConfirm(result, corners);
     } finally {
       setWarping(false);
@@ -117,7 +119,22 @@ export function PerspectiveCropper({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['auto', 'original', 'high_contrast'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setEnhanceMode(m)}
+              className={`rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                enhanceMode === m
+                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {CARD_ENHANCE_LABELS[m]}
+            </button>
+          ))}
+          <span className="mx-0.5 text-slate-300">|</span>
           {(['auto', 'landscape', 'portrait'] as const).map((mode) => (
             <button
               key={mode}

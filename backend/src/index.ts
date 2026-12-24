@@ -20,6 +20,7 @@ import { giftsRouter } from './routes/gifts.routes.js';
 import { voiceRouter } from './routes/voice.routes.js';
 import { apiKeysRouter } from './routes/apiKeys.routes.js';
 import { assistantRouter } from './routes/assistant.routes.js';
+import { pushRouter } from './routes/push.routes.js';
 
 export function createApp(): express.Express {
   const app = express();
@@ -110,6 +111,7 @@ export function createApp(): express.Express {
   app.use('/api/voice', requireAuth, aiRateLimit, voiceRouter);
   app.use('/api/api-keys', requireAuth, apiRateLimit, apiKeysRouter);
   app.use('/api/assistant', requireAssistantReadOnly, assistantRateLimit, assistantRouter);
+  app.use('/api/push', apiRateLimit, pushRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: '找不到指定的 API 路徑' });

@@ -18,6 +18,9 @@ import { cardService } from '../services/card.service.js';
 import { giftService } from '../services/gift.service.js';
 import { userService } from '../services/user.service.js';
 import { parseVcfToCards } from '../services/vcfImport.service.js';
+import { cardImageUpload } from '../middleware/upload.js';
+import { storageService } from '../services/storage.service.js';
+import { geminiVisionService } from '../services/geminiVision.service.js';
 
 export const cardsRouter = Router();
 
@@ -132,6 +135,62 @@ cardsRouter.post(
       .catch(() => undefined);
 
     res.status(201).json(result);
+  })
+);
+
+/**
+ * POST /api/cards/:id/image
+ * 建檔後更換／補拍名片正面或背面圖檔（自動上傳 Cloudflare R2 / S3 / Base64，可選重跑 AI 辨識）
+ */
+cardsRouter.post(
+  '/:id/image',
+  cardImageUpload.single('image'),
+  asyncHandler(async (req, res) => {
+    const userId = req.authUser!.id;
+    const { id } = uuidParamSchema.parse(req.params);
+    const file = req.file;
+    if (!file) {
+      throw new HttpError(400, '請選擇要上傳的名片圖片（欄位名稱：image）');
+    }
+
+    const side = req.body?.side === 'back' ? 'back' : 'front';
+    const reanalyze = req.body?.reanalyze === 'true' || req.body?.reanalyze === true;
+
+    const existing = await cardService.getCardById(userId, id);
+    if (!existing) {
+      throw new HttpError(404, '找不到指定的名片');
+    }
+
+    const stored = await storageService.uploadImage(file.buffer, file.mimetype, side);
+    const patch =
+      side === 'front' ? { front_image_url: stored.url } : { back_image_url: stored.url };
+
+    const updated = await cardService.updateCard(userId, id, patch);
+    if (!updated) {
+      throw new HttpError(404, '找不到指定的名片');
+    }
+
+    let extracted = null;
+    if (reanalyze && geminiVisionService.isConfigured()) {
+      try {
+        extracted = await geminiVisionService.extractNamecard({
+          buffer: file.buffer,
+          mimeType: file.mimetype,
+        });
+      } catch (err) {
+        console.warn(
+          '[Cards] Optional reanalyze after image replacement failed:',
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+
+    res.json({
+      card: updated,
+      image_url: stored.url,
+      side,
+      extracted,
+    });
   })
 );
 

@@ -4,13 +4,17 @@ import {
   ArrowUpCircle,
   Building2,
   Cake,
+  Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Expand,
   FlipHorizontal2,
   Globe,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Mail,
@@ -18,6 +22,7 @@ import {
   Mic,
   Pencil,
   Phone,
+  Plus,
   RotateCw,
   Sparkles,
   Star,
@@ -28,22 +33,27 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AddressEntry,
   CandidateCompany,
   CardRecord,
+  ExtractedCardData,
   NoteType,
   PhoneEntry,
+  PhoneType,
   SocialLinks,
   TagRecord,
 } from '../types';
 import type { CreateGiftPayload, UpdateGiftPayload } from '../services/api';
 import { getGoogleMapsUrl, normalizeWebsiteUrl, PHONE_TYPE_LABEL } from '../utils/format';
 import { formatBirthdayDisplay } from '../utils/birthday';
-import { rotateWarpedImage } from '../utils/opencvScanner';
+import { rotateWarpedImage, type PerspectiveWarpResult } from '../utils/opencvScanner';
 import { ImageLightbox } from './ImageLightbox';
 import { MoeaCompanyCard } from './MoeaCompanyCard';
 import { NotesTimeline } from './NotesTimeline';
 import { GiftsSection } from './GiftsSection';
 import { SocialBrandIcon, SocialLinksEditor } from './SocialLinksEditor';
+import { PerspectiveCropper } from './PerspectiveCropper';
+import { LiveCameraScanner, type LiveCapturePayload } from './LiveCameraScanner';
 
 interface CardDetailProps {
   card: CardRecord;
@@ -72,6 +82,13 @@ interface CardDetailProps {
   onPromoteIdentity?: (cardId: string, identityId: string) => Promise<void>;
   onSplitIdentity?: (cardId: string, identityId: string) => Promise<void>;
   onDeleteIdentity?: (cardId: string, identityId: string) => Promise<void>;
+  onReplaceCardImage?: (
+    cardId: string,
+    imageBlob: Blob,
+    dataUrl: string,
+    side: 'front' | 'back',
+    reanalyze: boolean
+  ) => Promise<ExtractedCardData | null>;
   privacyMasked?: boolean;
   isDemoMode?: boolean;
   openGiftFormHint?: boolean;
@@ -96,6 +113,7 @@ export function CardDetail({
   onPromoteIdentity,
   onSplitIdentity,
   onDeleteIdentity,
+  onReplaceCardImage,
   privacyMasked = false,
   isDemoMode = false,
   openGiftFormHint = false,
@@ -108,6 +126,17 @@ export function CardDetail({
   const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rotatingImage, setRotatingImage] = useState(false);
+  const [showMoreInfo, setShowMoreInfo] = useState(false);
+
+  // 建檔後更換／補拍名片圖檔狀態
+  const [replaceModalOpen, setReplaceModalOpen] = useState(false);
+  const [replaceSide, setReplaceSide] = useState<'front' | 'back'>('front');
+  const [replaceReanalyze, setReplaceReanalyze] = useState(false);
+  const [replaceCameraOpen, setReplaceCameraOpen] = useState(false);
+  const [replaceCropSrc, setReplaceCropSrc] = useState<string | null>(null);
+  const [replacingImage, setReplacingImage] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeIdentityId, setActiveIdentityId] = useState<string | null>(null);
   const [identityBusy, setIdentityBusy] = useState(false);
   const [heroSwipeOffset, setHeroSwipeOffset] = useState(0);
@@ -126,8 +155,11 @@ export function CardDetail({
     department: card.department ?? '',
     company_name: card.company_name ?? '',
     company_tax_id: card.company_tax_id ?? '',
+    phones: (card.phones ?? []).map((p) => ({ ...p, label: p.label ?? '' })) as PhoneEntry[],
+    emails: [...(card.emails ?? [])] as string[],
     website: card.website ?? '',
     address: card.address ?? '',
+    extra_addresses: (card.extra_addresses ?? []).map((a) => ({ ...a })) as AddressEntry[],
     met_at: card.met_at ?? '',
     industry_category: card.industry_category ?? '',
     referrer_id: card.referrer_id ?? '',
@@ -150,6 +182,7 @@ export function CardDetail({
     setEditing(false);
     setEditError(null);
     setActiveIdentityId(null);
+    setShowMoreInfo(false);
   }, [card.id]);
 
   const identities = useMemo(() => card.identities ?? [], [card.identities]);
@@ -178,8 +211,16 @@ export function CardDetail({
       department: card.department ?? '',
       company_name: card.company_name ?? '',
       company_tax_id: card.company_tax_id ?? '',
+      phones: (card.phones ?? []).map((p) => ({
+        type: p.type,
+        number: p.number,
+        ext: p.ext ?? null,
+        label: p.label ?? '',
+      })),
+      emails: [...(card.emails ?? [])],
       website: card.website ?? '',
       address: card.address ?? '',
+      extra_addresses: (card.extra_addresses ?? []).map((a) => ({ ...a })),
       met_at: card.met_at ?? '',
       industry_category: card.industry_category ?? '',
       referrer_id: card.referrer_id ?? '',
@@ -205,6 +246,22 @@ export function CardDetail({
     setSavingEdit(true);
     setEditError(null);
     const cleanedTaxId = editDraft.company_tax_id.replace(/\D/g, '');
+    const cleanedPhones: PhoneEntry[] = editDraft.phones
+      .filter((p) => p.number.trim().length > 0)
+      .map((p) => ({
+        type: p.type,
+        number: p.number.trim(),
+        ext: p.ext?.trim() || null,
+        label: p.label?.trim() || null,
+      }));
+    const cleanedEmails = editDraft.emails.map((em) => em.trim()).filter(Boolean);
+    const cleanedExtraAddresses: AddressEntry[] = editDraft.extra_addresses
+      .filter((a) => a.address.trim().length > 0)
+      .map((a) => ({
+        label: a.label.trim() || '其他',
+        address: a.address.trim(),
+      }));
+
     try {
       await onUpdateCard(card.id, {
         full_name: editDraft.full_name.trim() || null,
@@ -217,8 +274,11 @@ export function CardDetail({
         department: editDraft.department.trim() || null,
         company_name: editDraft.company_name.trim() || null,
         company_tax_id: cleanedTaxId.length === 8 ? cleanedTaxId : null,
+        phones: cleanedPhones,
+        emails: cleanedEmails,
         website: editDraft.website.trim() || null,
         address: editDraft.address.trim() || null,
+        extra_addresses: cleanedExtraAddresses,
         met_at: editDraft.met_at.trim() || null,
         industry_category: editDraft.industry_category.trim() || null,
         referrer_id: editDraft.referrer_id || null,
@@ -242,6 +302,86 @@ export function CardDetail({
       );
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const commitReplacedImage = async (result: PerspectiveWarpResult) => {
+    if (!onReplaceCardImage) return;
+    setReplacingImage(true);
+    setReplaceError(null);
+    try {
+      const extracted = await onReplaceCardImage(
+        card.id,
+        result.blob,
+        result.dataUrl,
+        replaceSide,
+        replaceReanalyze
+      );
+      setPreviewSide(replaceSide);
+      setReplaceCropSrc(null);
+      setReplaceCameraOpen(false);
+      setReplaceModalOpen(false);
+      // 若勾選重跑 AI 且成功回傳，帶入缺少的欄位並開啟編輯讓使用者確認
+      if (extracted) {
+        setEditDraft({
+          full_name: extracted.full_name || card.full_name || '',
+          english_name: extracted.english_name || card.english_name || '',
+          nickname: card.nickname ?? '',
+          titles: (extracted.titles.length > 0 ? extracted.titles : card.titles).join(', '),
+          department: extracted.department || card.department || '',
+          company_name: extracted.company_name || card.company_name || '',
+          company_tax_id: extracted.company_tax_id || card.company_tax_id || '',
+          phones: (extracted.phones.length > 0 ? extracted.phones : card.phones).map((p) => ({
+            ...p,
+            label: p.label ?? '',
+          })),
+          emails: extracted.emails.length > 0 ? extracted.emails : card.emails,
+          website: extracted.website || card.website || '',
+          address: extracted.address || card.address || '',
+          extra_addresses: (card.extra_addresses ?? []).map((a) => ({ ...a })),
+          met_at: card.met_at ?? '',
+          industry_category: extracted.industry_category || card.industry_category || '',
+          referrer_id: card.referrer_id ?? '',
+          birthday: card.birthday ?? '',
+          birthday_year_known: card.birthday_year_known ?? true,
+          personal_preferences: card.personal_preferences ?? '',
+          memo: card.memo ?? '',
+          social_links: {
+            line: extracted.social_links?.line || card.social_links?.line || null,
+            wechat: extracted.social_links?.wechat || card.social_links?.wechat || null,
+            linkedin: extracted.social_links?.linkedin || card.social_links?.linkedin || null,
+            facebook: card.social_links?.facebook ?? null,
+            instagram: card.social_links?.instagram ?? null,
+            whatsapp: card.social_links?.whatsapp ?? null,
+          },
+        });
+        setEditing(true);
+      }
+    } catch (err) {
+      setReplaceError(err instanceof Error ? err.message : '更換圖檔失敗');
+    } finally {
+      setReplacingImage(false);
+    }
+  };
+
+  const handleReplaceFileChange = (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setReplaceCropSrc(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleReplaceLiveCapture = (payload: LiveCapturePayload) => {
+    setReplaceCameraOpen(false);
+    if (payload.warped) {
+      void commitReplacedImage(payload.warped);
+    } else if (payload.rawDataUrl) {
+      setReplaceCropSrc(payload.rawDataUrl);
     }
   };
 
@@ -523,83 +663,122 @@ export function CardDetail({
           </div>
         )}
 
-        {/* 高清名片正反面預覽 Hero（支援左右手勢滑動切換正反面＋點擊放大燈箱） */}
-        {activeImageUrl && (
-          <div
-            onTouchStart={handleHeroTouchStart}
-            onTouchMove={handleHeroTouchMove}
-            onTouchEnd={handleHeroTouchEnd}
-            className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-zinc-950 shadow-sm touch-pan-y dark:border-white/10"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                if (justSwipedRef.current) return;
-                setLightboxOpen(true);
-              }}
-              className="group relative block w-full aspect-[5/3] max-h-[280px] cursor-zoom-in"
+        {/* 高清名片正反面預覽 Hero（支援左右手勢滑動切換正反面＋點擊放大燈箱＋底部獨立操作列） */}
+        {activeImageUrl ? (
+          <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/10 dark:bg-[#18181b]">
+            <div
+              onTouchStart={handleHeroTouchStart}
+              onTouchMove={handleHeroTouchMove}
+              onTouchEnd={handleHeroTouchEnd}
+              className="relative bg-zinc-950 touch-pan-y"
             >
-              <img
-                src={activeImageUrl}
-                alt={card.full_name || '名片原圖'}
-                style={{
-                  transform: heroSwipeOffset ? `translateX(${heroSwipeOffset}px)` : undefined,
-                  transition: heroSwipeOffset ? 'none' : 'transform 200ms ease-out',
+              <button
+                type="button"
+                onClick={() => {
+                  if (justSwipedRef.current) return;
+                  setLightboxOpen(true);
                 }}
-                className="h-full w-full object-contain group-hover:scale-[1.01]"
-              />
-            </button>
-            {activeFrontUrl && activeBackUrl && (
-              <div className="pointer-events-none absolute left-1/2 bottom-3 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 backdrop-blur">
-                <span
-                  className={`h-1.5 rounded-full transition-all ${
-                    previewSide === 'front' ? 'w-4 bg-white' : 'w-1.5 bg-white/45'
-                  }`}
+                className="group relative block w-full aspect-[5/3] max-h-[280px] cursor-zoom-in"
+              >
+                <img
+                  src={activeImageUrl}
+                  alt={card.full_name || '名片原圖'}
+                  style={{
+                    transform: heroSwipeOffset ? `translateX(${heroSwipeOffset}px)` : undefined,
+                    transition: heroSwipeOffset ? 'none' : 'transform 200ms ease-out',
+                  }}
+                  className="h-full w-full object-contain group-hover:scale-[1.01]"
                 />
-                <span
-                  className={`h-1.5 rounded-full transition-all ${
-                    previewSide === 'back' ? 'w-4 bg-white' : 'w-1.5 bg-white/45'
-                  }`}
-                />
+              </button>
+              {activeFrontUrl && activeBackUrl && (
+                <div className="pointer-events-none absolute left-1/2 bottom-2.5 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 backdrop-blur">
+                  <span
+                    className={`h-1.5 rounded-full transition-all ${
+                      previewSide === 'front' ? 'w-4 bg-white' : 'w-1.5 bg-white/45'
+                    }`}
+                  />
+                  <span
+                    className={`h-1.5 rounded-full transition-all ${
+                      previewSide === 'back' ? 'w-4 bg-white' : 'w-1.5 bg-white/45'
+                    }`}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 圖片下方獨立工具列（手機舒適大按鈕，不遮擋名片內容） */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/80 px-3 py-2 dark:border-white/10 dark:bg-white/[0.03]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeBackUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewSide((s) => (s === 'front' ? 'back' : 'front'))}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/10 dark:text-zinc-100 cursor-pointer"
+                  >
+                    <FlipHorizontal2 className="h-4 w-4 text-indigo-500" />
+                    {previewSide === 'front' ? '背面' : '正面'}
+                  </button>
+                )}
+                {!activeIdentity && (
+                  <button
+                    type="button"
+                    disabled={rotatingImage}
+                    onClick={() => void handleRotateSavedImage90()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/10 dark:text-zinc-100 cursor-pointer"
+                    title="順時針旋轉 90° 並自動儲存"
+                  >
+                    {rotatingImage ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <RotateCw className="h-4 w-4" />
+                    )}
+                    轉 90°
+                  </button>
+                )}
+                {!activeIdentity && onReplaceCardImage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReplaceSide(previewSide);
+                      setReplaceError(null);
+                      setReplaceReanalyze(false);
+                      setReplaceModalOpen(true);
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4" />
+                    更換圖檔
+                  </button>
+                )}
               </div>
-            )}
-            <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
-              {!activeIdentity && (
-                <button
-                  type="button"
-                  disabled={rotatingImage}
-                  onClick={() => void handleRotateSavedImage90()}
-                  className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 disabled:opacity-50 cursor-pointer"
-                  title="順時針旋轉 90° 並自動儲存"
-                >
-                  {rotatingImage ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RotateCw className="h-3.5 w-3.5" />
-                  )}
-                  轉 90°
-                </button>
-              )}
-              {activeBackUrl && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewSide((s) => (s === 'front' ? 'back' : 'front'))}
-                  className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 cursor-pointer"
-                >
-                  <FlipHorizontal2 className="h-3.5 w-3.5" />
-                  {previewSide === 'front' ? '切換背面' : '切換正面'}
-                </button>
-              )}
+
               <button
                 type="button"
                 onClick={() => setLightboxOpen(true)}
-                className="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/10 dark:text-zinc-100 cursor-pointer"
               >
-                <Expand className="h-3.5 w-3.5" />
+                <Expand className="h-4 w-4" />
                 放大
               </button>
             </div>
           </div>
+        ) : (
+          !activeIdentity &&
+          onReplaceCardImage && (
+            <button
+              type="button"
+              onClick={() => {
+                setReplaceSide('front');
+                setReplaceError(null);
+                setReplaceReanalyze(false);
+                setReplaceModalOpen(true);
+              }}
+              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-3.5 text-sm font-semibold text-indigo-600 hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-white/15 dark:bg-[#18181b] dark:text-indigo-300 cursor-pointer"
+            >
+              <Camera className="h-4 w-4" />
+              補拍／上傳名片圖檔
+            </button>
+          )
         )}
 
         {/* 聯絡人基本資料卡 */}
@@ -665,53 +844,23 @@ export function CardDetail({
               </div>
             </div>
 
-            {/* 快捷按鈕組 */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* 快捷按鈕組（手機舒適大按鈕，電腦橫排精簡） */}
+            <div className="grid w-full grid-cols-4 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-1.5">
               <button
                 type="button"
                 onClick={() => onUpdateCard(card.id, { is_starred: !card.is_starred })}
-                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
+                className={`inline-flex min-h-[42px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-xl sm:rounded-full border px-3 py-2 sm:py-1.5 text-xs font-semibold cursor-pointer transition ${
                   card.is_starred
                     ? 'border-amber-400/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
                     : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10'
                 }`}
               >
                 <Star
-                  className={`h-3.5 w-3.5 ${
+                  className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${
                     card.is_starred ? 'fill-amber-400 text-amber-400' : ''
                   }`}
                 />
                 {card.is_starred ? '已星標' : '星標'}
-              </button>
-
-              {card.needs_review && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateCard(card.id, { needs_review: false })}
-                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-500/25 cursor-pointer"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  完成複核
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => onOpenVoiceForCard(card.id)}
-                className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 cursor-pointer"
-                title="語音口述互動紀錄"
-              >
-                <Mic className="h-3.5 w-3.5" />
-                語音記
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onExportSingleVcf(card)}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5 text-indigo-500" />
-                .vcf
               </button>
 
               <button
@@ -724,10 +873,19 @@ export function CardDetail({
                     startEditing();
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
+                className="inline-flex min-h-[42px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 sm:py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
               >
-                {editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                {editing ? <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> : <Pencil className="h-4 w-4 sm:h-3.5 sm:w-3.5" />}
                 {editing ? '取消' : '編輯'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onExportSingleVcf(card)}
+                className="inline-flex min-h-[42px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-slate-200 bg-slate-50 px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <Download className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-indigo-500" />
+                存通訊錄
               </button>
 
               <button
@@ -737,11 +895,33 @@ export function CardDetail({
                     void onDeleteCard(card.id);
                   }
                 }}
-                className="rounded-full border border-slate-200 bg-slate-50 p-1.5 text-slate-400 hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-500 dark:border-white/10 dark:bg-white/5 cursor-pointer"
+                className="inline-flex min-h-[42px] sm:min-h-[36px] items-center justify-center gap-1 rounded-xl sm:rounded-full border border-slate-200 bg-slate-50 px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-500 hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-500 dark:border-white/10 dark:bg-white/5 cursor-pointer"
                 title="刪除名片"
               >
                 <Trash2 className="h-4 w-4" />
+                <span className="sm:hidden">刪除</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenVoiceForCard(card.id)}
+                className="col-span-2 sm:col-span-1 inline-flex min-h-[40px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-sky-500/30 bg-sky-500/15 px-3 py-2 sm:py-1.5 text-xs font-semibold text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+                title="語音口述互動紀錄"
+              >
+                <Mic className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                語音記
+              </button>
+
+              {card.needs_review && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateCard(card.id, { needs_review: false })}
+                  className="col-span-2 sm:col-span-1 inline-flex min-h-[40px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-rose-500/30 bg-rose-500/15 px-3 py-2 sm:py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                >
+                  <CheckCircle2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  完成複核
+                </button>
+              )}
             </div>
           </div>
 
@@ -815,14 +995,203 @@ export function CardDetail({
                   className={`${inputCls} font-mono`}
                 />
               </label>
-              <label className="block text-xs sm:col-span-2">
-                <span className="font-medium text-slate-500 dark:text-zinc-400">地址</span>
+              {/* 動態聯絡電話（可自由新增多組並自訂標註） */}
+              <div className="sm:col-span-2 space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.03]">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 dark:text-zinc-200">
+                    聯絡電話
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditDraft({
+                        ...editDraft,
+                        phones: [
+                          ...editDraft.phones,
+                          { type: 'mobile', number: '', ext: null, label: '' },
+                        ],
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    新增電話
+                  </button>
+                </div>
+                {editDraft.phones.map((ph, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                    <select
+                      value={ph.type}
+                      onChange={(e) => {
+                        const next = [...editDraft.phones];
+                        next[idx] = { ...next[idx], type: e.target.value as PhoneType };
+                        setEditDraft({ ...editDraft, phones: next });
+                      }}
+                      className="col-span-4 sm:col-span-2 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                    >
+                      <option value="mobile">手機</option>
+                      <option value="office">公司</option>
+                      <option value="fax">傳真</option>
+                      <option value="other">其他</option>
+                    </select>
+                    <input
+                      value={ph.label ?? ''}
+                      onChange={(e) => {
+                        const next = [...editDraft.phones];
+                        next[idx] = { ...next[idx], label: e.target.value };
+                        setEditDraft({ ...editDraft, phones: next });
+                      }}
+                      placeholder="標註(例:秘書/專線)"
+                      className="col-span-8 sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                    />
+                    <input
+                      value={ph.number}
+                      onChange={(e) => {
+                        const next = [...editDraft.phones];
+                        next[idx] = { ...next[idx], number: e.target.value };
+                        setEditDraft({ ...editDraft, phones: next });
+                      }}
+                      placeholder="電話號碼"
+                      className="col-span-7 sm:col-span-4 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-mono text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                    />
+                    <input
+                      value={ph.ext ?? ''}
+                      onChange={(e) => {
+                        const next = [...editDraft.phones];
+                        next[idx] = { ...next[idx], ext: e.target.value || null };
+                        setEditDraft({ ...editDraft, phones: next });
+                      }}
+                      placeholder="分機"
+                      className="col-span-3 sm:col-span-2 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-mono text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditDraft({
+                          ...editDraft,
+                          phones: editDraft.phones.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="col-span-2 sm:col-span-1 flex h-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* 動態 Email 列表 */}
+              <div className="sm:col-span-2 space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.03]">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 dark:text-zinc-200">
+                    電子郵件
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditDraft({ ...editDraft, emails: [...editDraft.emails, ''] })
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    新增信箱
+                  </button>
+                </div>
+                {editDraft.emails.map((em, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5">
+                    <input
+                      type="email"
+                      value={em}
+                      onChange={(e) => {
+                        const next = [...editDraft.emails];
+                        next[idx] = e.target.value;
+                        setEditDraft({ ...editDraft, emails: next });
+                      }}
+                      placeholder="name@company.com"
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditDraft({
+                          ...editDraft,
+                          emails: editDraft.emails.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* 主地址 ＋ 多組附屬地址與標註 */}
+              <div className="sm:col-span-2 space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.03]">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 dark:text-zinc-200">
+                    地址
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditDraft({
+                        ...editDraft,
+                        extra_addresses: [
+                          ...editDraft.extra_addresses,
+                          { label: '分處', address: '' },
+                        ],
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    新增地址
+                  </button>
+                </div>
                 <input
                   value={editDraft.address}
                   onChange={(e) => setEditDraft({ ...editDraft, address: e.target.value })}
-                  className={inputCls}
+                  placeholder="主要地址（例：總公司地址）"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
                 />
-              </label>
+                {editDraft.extra_addresses.map((addr, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                    <input
+                      value={addr.label}
+                      onChange={(e) => {
+                        const next = [...editDraft.extra_addresses];
+                        next[idx] = { ...next[idx], label: e.target.value };
+                        setEditDraft({ ...editDraft, extra_addresses: next });
+                      }}
+                      placeholder="標註(工廠/分處/收件)"
+                      className="col-span-4 sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                    />
+                    <input
+                      value={addr.address}
+                      onChange={(e) => {
+                        const next = [...editDraft.extra_addresses];
+                        next[idx] = { ...next[idx], address: e.target.value };
+                        setEditDraft({ ...editDraft, extra_addresses: next });
+                      }}
+                      placeholder="完整地址"
+                      className="col-span-6 sm:col-span-8 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-[#111114] dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditDraft({
+                          ...editDraft,
+                          extra_addresses: editDraft.extra_addresses.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="col-span-2 sm:col-span-1 flex h-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
               <label className="block text-xs">
                 <span className="font-medium text-slate-500 dark:text-zinc-400">網站</span>
                 <input
@@ -973,7 +1342,7 @@ export function CardDetail({
                           )}
                         </span>
                         <span className="rounded-md bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 border border-slate-200 dark:border-white/10 dark:bg-white/10 dark:text-zinc-300">
-                          {PHONE_TYPE_LABEL[phone.type]}
+                          {phone.label || PHONE_TYPE_LABEL[phone.type]}
                         </span>
                       </a>
                     ))
@@ -1011,140 +1380,206 @@ export function CardDetail({
                 </div>
               </div>
 
-              {/* 地址 */}
-              {activeAddress && (
-                <a
-                  href={getGoogleMapsUrl(activeAddress)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-700 hover:border-emerald-400/60 transition dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-200"
-                >
-                  <span className="flex items-center gap-2">
-                    <MapPin className="h-4 w-4 shrink-0 text-emerald-500" />
-                    {activeAddress}
-                  </span>
-                  <span className="shrink-0 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                    地圖 →
-                  </span>
-                </a>
+              {/* 地址（主地址 ＋ 多組標註地址） */}
+              {(activeAddress || (!activeIdentity && (card.extra_addresses?.length ?? 0) > 0)) && (
+                <div className="space-y-1.5">
+                  {activeAddress && (
+                    <a
+                      href={getGoogleMapsUrl(activeAddress)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-700 hover:border-emerald-400/60 transition dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-200"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <MapPin className="h-4 w-4 shrink-0 text-emerald-500" />
+                        <span className="break-words">{activeAddress}</span>
+                      </span>
+                      <span className="shrink-0 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                        地圖 →
+                      </span>
+                    </a>
+                  )}
+                  {!activeIdentity &&
+                    (card.extra_addresses ?? []).map((item, idx) => (
+                      <a
+                        key={idx}
+                        href={getGoogleMapsUrl(item.address)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-700 hover:border-emerald-400/60 transition dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-200"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <MapPin className="h-4 w-4 shrink-0 text-emerald-500" />
+                          <span className="shrink-0 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-white/10 dark:bg-white/10 dark:text-zinc-300">
+                            {item.label || '其他'}
+                          </span>
+                          <span className="break-words">{item.address}</span>
+                        </span>
+                        <span className="shrink-0 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                          地圖 →
+                        </span>
+                      </a>
+                    ))}
+                </div>
               )}
 
-              {/* 生日 / 認識場合 / 產業 / 引薦人 / 社群 */}
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-slate-600 dark:text-zinc-400">
-                {card.birthday && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 font-semibold text-rose-600 dark:text-rose-300">
-                    <Cake className="h-3 w-3" />
-                    生日：{formatBirthdayDisplay(card.birthday, card.birthday_year_known)}
-                  </span>
-                )}
-                {card.met_at && (
-                  <span>
-                    <strong className="text-slate-800 dark:text-zinc-200">認識場合：</strong>
-                    {card.met_at}
-                  </span>
-                )}
-                {activeIndustry && (
-                  <span>
-                    <strong className="text-slate-800 dark:text-zinc-200">產業：</strong>
-                    {activeIndustry}
-                  </span>
-                )}
-                {card.referrer && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectReferrerCard(card.referrer!.id)}
-                    className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
-                  >
-                    <UserPlus className="h-3 w-3" />
-                    引薦人：{card.referrer.full_name}
-                  </button>
-                )}
-                {card.social_links?.line && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySocial('line', card.social_links.line!)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#06C755]/15 px-2.5 py-0.5 font-semibold text-[#059642] hover:bg-[#06C755]/25 dark:text-[#4ade80] cursor-pointer"
-                    title="點擊複製 LINE ID"
-                  >
-                    <SocialBrandIcon platform="line" className="h-3.5 w-3.5 shrink-0" />
-                    LINE: {card.social_links.line}
-                    {copiedSocialKey === 'line' && <Check className="h-3 w-3" />}
-                  </button>
-                )}
-                {card.social_links?.wechat && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySocial('wechat', card.social_links.wechat!)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#07C160]/15 px-2.5 py-0.5 font-semibold text-[#069449] hover:bg-[#07C160]/25 dark:text-[#34d399] cursor-pointer"
-                    title="點擊複製 WeChat ID"
-                  >
-                    <SocialBrandIcon platform="wechat" className="h-3.5 w-3.5 shrink-0" />
-                    WeChat: {card.social_links.wechat}
-                    {copiedSocialKey === 'wechat' && <Check className="h-3 w-3" />}
-                  </button>
-                )}
-                {card.social_links?.whatsapp && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySocial('whatsapp', card.social_links.whatsapp!)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366]/15 px-2.5 py-0.5 font-semibold text-[#15803d] hover:bg-[#25D366]/25 dark:text-[#4ade80] cursor-pointer"
-                    title="點擊複製 WhatsApp"
-                  >
-                    <SocialBrandIcon platform="whatsapp" className="h-3.5 w-3.5 shrink-0" />
-                    WhatsApp: {card.social_links.whatsapp}
-                    {copiedSocialKey === 'whatsapp' && <Check className="h-3 w-3" />}
-                  </button>
-                )}
-                {card.social_links?.linkedin && (
-                  <a
-                    href={normalizeWebsiteUrl(card.social_links.linkedin)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66C2]/15 px-2.5 py-0.5 font-semibold text-[#0A66C2] dark:text-[#60a5fa] hover:underline"
-                  >
-                    <SocialBrandIcon platform="linkedin" className="h-3.5 w-3.5 shrink-0" />
-                    LinkedIn
-                  </a>
-                )}
-                {card.social_links?.facebook && (
-                  <a
-                    href={
-                      /^https?:\/\//i.test(card.social_links.facebook) ||
-                      card.social_links.facebook.includes('.')
-                        ? normalizeWebsiteUrl(card.social_links.facebook)
-                        : `https://www.facebook.com/${encodeURIComponent(card.social_links.facebook.replace(/^@/, ''))}`
-                    }
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1877F2]/15 px-2.5 py-0.5 font-semibold text-[#1877F2] dark:text-[#60a5fa] hover:underline"
-                  >
-                    <SocialBrandIcon platform="facebook" className="h-3.5 w-3.5 shrink-0" />
-                    Facebook
-                  </a>
-                )}
-                {card.social_links?.instagram && (
-                  <a
-                    href={
-                      /^https?:\/\//i.test(card.social_links.instagram) ||
-                      card.social_links.instagram.includes('.')
-                        ? normalizeWebsiteUrl(card.social_links.instagram)
-                        : `https://www.instagram.com/${encodeURIComponent(card.social_links.instagram.replace(/^@/, ''))}`
-                    }
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#E1306C]/15 px-2.5 py-0.5 font-semibold text-[#db2777] dark:text-[#f472b6] hover:underline"
-                  >
-                    <SocialBrandIcon platform="instagram" className="h-3.5 w-3.5 shrink-0" />
-                    IG: {card.social_links.instagram}
-                  </a>
-                )}
-              </div>
+              {/* 社群聯絡（基本資訊） */}
+              {(card.social_links?.line ||
+                card.social_links?.wechat ||
+                card.social_links?.whatsapp ||
+                card.social_links?.linkedin ||
+                card.social_links?.facebook ||
+                card.social_links?.instagram) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                  {card.social_links?.line && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySocial('line', card.social_links.line!)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#06C755]/15 px-2.5 py-1 font-semibold text-[#059642] hover:bg-[#06C755]/25 dark:text-[#4ade80] cursor-pointer"
+                      title="點擊複製 LINE ID"
+                    >
+                      <SocialBrandIcon platform="line" className="h-3.5 w-3.5 shrink-0" />
+                      LINE: {card.social_links.line}
+                      {copiedSocialKey === 'line' && <Check className="h-3 w-3" />}
+                    </button>
+                  )}
+                  {card.social_links?.wechat && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySocial('wechat', card.social_links.wechat!)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#07C160]/15 px-2.5 py-1 font-semibold text-[#069449] hover:bg-[#07C160]/25 dark:text-[#34d399] cursor-pointer"
+                      title="點擊複製 WeChat ID"
+                    >
+                      <SocialBrandIcon platform="wechat" className="h-3.5 w-3.5 shrink-0" />
+                      WeChat: {card.social_links.wechat}
+                      {copiedSocialKey === 'wechat' && <Check className="h-3 w-3" />}
+                    </button>
+                  )}
+                  {card.social_links?.whatsapp && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySocial('whatsapp', card.social_links.whatsapp!)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366]/15 px-2.5 py-1 font-semibold text-[#15803d] hover:bg-[#25D366]/25 dark:text-[#4ade80] cursor-pointer"
+                      title="點擊複製 WhatsApp"
+                    >
+                      <SocialBrandIcon platform="whatsapp" className="h-3.5 w-3.5 shrink-0" />
+                      WhatsApp: {card.social_links.whatsapp}
+                      {copiedSocialKey === 'whatsapp' && <Check className="h-3 w-3" />}
+                    </button>
+                  )}
+                  {card.social_links?.linkedin && (
+                    <a
+                      href={normalizeWebsiteUrl(card.social_links.linkedin)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66C2]/15 px-2.5 py-1 font-semibold text-[#0A66C2] dark:text-[#60a5fa] hover:underline"
+                    >
+                      <SocialBrandIcon platform="linkedin" className="h-3.5 w-3.5 shrink-0" />
+                      LinkedIn
+                    </a>
+                  )}
+                  {card.social_links?.facebook && (
+                    <a
+                      href={
+                        /^https?:\/\//i.test(card.social_links.facebook) ||
+                        card.social_links.facebook.includes('.')
+                          ? normalizeWebsiteUrl(card.social_links.facebook)
+                          : `https://www.facebook.com/${encodeURIComponent(card.social_links.facebook.replace(/^@/, ''))}`
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#1877F2]/15 px-2.5 py-1 font-semibold text-[#1877F2] dark:text-[#60a5fa] hover:underline"
+                    >
+                      <SocialBrandIcon platform="facebook" className="h-3.5 w-3.5 shrink-0" />
+                      Facebook
+                    </a>
+                  )}
+                  {card.social_links?.instagram && (
+                    <a
+                      href={
+                        /^https?:\/\//i.test(card.social_links.instagram) ||
+                        card.social_links.instagram.includes('.')
+                          ? normalizeWebsiteUrl(card.social_links.instagram)
+                          : `https://www.instagram.com/${encodeURIComponent(card.social_links.instagram.replace(/^@/, ''))}`
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#E1306C]/15 px-2.5 py-1 font-semibold text-[#db2777] dark:text-[#f472b6] hover:underline"
+                    >
+                      <SocialBrandIcon platform="instagram" className="h-3.5 w-3.5 shrink-0" />
+                      IG: {card.social_links.instagram}
+                    </a>
+                  )}
+                </div>
+              )}
 
-              {/* 備註 */}
-              {card.memo && (
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700 whitespace-pre-wrap dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">
-                  <span className="font-bold text-slate-800 dark:text-zinc-100">備註：</span>
-                  {card.memo}
+              {/* 更多資訊（可收合分區：生日、喜好、認識場合、產業、引薦人、備註） */}
+              {(card.birthday ||
+                card.met_at ||
+                activeIndustry ||
+                card.referrer ||
+                card.personal_preferences ||
+                card.memo) && (
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 dark:border-white/10 dark:bg-white/[0.03]">
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreInfo((v) => !v)}
+                    className="flex min-h-[42px] w-full items-center justify-between px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  >
+                    <span>更多資訊</span>
+                    {showMoreInfo ? (
+                      <ChevronUp className="h-4 w-4 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-slate-400" />
+                    )}
+                  </button>
+
+                  {showMoreInfo && (
+                    <div className="space-y-2.5 border-t border-slate-200/70 px-3.5 py-3 text-xs text-slate-600 dark:border-white/10 dark:text-zinc-300">
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                        {card.birthday && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 font-semibold text-rose-600 dark:text-rose-300">
+                            <Cake className="h-3 w-3" />
+                            生日：{formatBirthdayDisplay(card.birthday, card.birthday_year_known)}
+                          </span>
+                        )}
+                        {card.met_at && (
+                          <span>
+                            <strong className="text-slate-800 dark:text-zinc-100">認識場合：</strong>
+                            {card.met_at}
+                          </span>
+                        )}
+                        {activeIndustry && (
+                          <span>
+                            <strong className="text-slate-800 dark:text-zinc-100">產業：</strong>
+                            {activeIndustry}
+                          </span>
+                        )}
+                        {card.referrer && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectReferrerCard(card.referrer!.id)}
+                            className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 font-semibold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+                          >
+                            <UserPlus className="h-3 w-3" />
+                            引薦人：{card.referrer.full_name}
+                          </button>
+                        )}
+                      </div>
+                      {card.personal_preferences && (
+                        <p>
+                          <strong className="text-slate-800 dark:text-zinc-100">個人喜好：</strong>
+                          {card.personal_preferences}
+                        </p>
+                      )}
+                      {card.memo && (
+                        <p className="whitespace-pre-wrap leading-relaxed">
+                          <strong className="text-slate-800 dark:text-zinc-100">備註：</strong>
+                          {card.memo}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1217,6 +1652,138 @@ export function CardDetail({
           onSideChange={setPreviewSide}
           title={`${card.full_name || ''} ${activeCompanyName || ''}`.trim()}
           onClose={() => setLightboxOpen(false)}
+        />
+      )}
+
+      {/* 建檔後更換／補拍名片圖檔彈窗 */}
+      {replaceModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => !replacingImage && setReplaceModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 pb-8 shadow-2xl sm:rounded-3xl sm:pb-5 dark:border-white/10 dark:bg-[#1c1c1e]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-white/10">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                更換／補拍名片圖檔
+              </h3>
+              <button
+                type="button"
+                disabled={replacingImage}
+                onClick={() => {
+                  setReplaceCropSrc(null);
+                  setReplaceModalOpen(false);
+                }}
+                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {replaceError && (
+              <div className="mb-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {replaceError}
+              </div>
+            )}
+
+            {replaceCropSrc ? (
+              <PerspectiveCropper
+                imageSrc={replaceCropSrc}
+                sideLabel={replaceSide === 'front' ? '名片正面' : '名片背面'}
+                onCancel={() => setReplaceCropSrc(null)}
+                onConfirm={(result) => void commitReplacedImage(result)}
+              />
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1 dark:bg-white/5">
+                  <button
+                    type="button"
+                    onClick={() => setReplaceSide('front')}
+                    className={`min-h-[42px] rounded-xl text-sm font-bold transition cursor-pointer ${
+                      replaceSide === 'front'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2c2c30] dark:text-white'
+                        : 'text-slate-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    名片正面
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReplaceSide('back')}
+                    className={`min-h-[42px] rounded-xl text-sm font-bold transition cursor-pointer ${
+                      replaceSide === 'back'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2c2c30] dark:text-white'
+                        : 'text-slate-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    名片背面
+                  </button>
+                </div>
+
+                {!isDemoMode && (
+                  <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={replaceReanalyze}
+                      onChange={(e) => setReplaceReanalyze(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    換圖後重跑 AI 辨識並帶入編輯
+                  </label>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    disabled={replacingImage}
+                    onClick={() => setReplaceCameraOpen(true)}
+                    className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {replacingImage ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Camera className="h-4 w-4" />
+                    )}
+                    即時抓邊拍照
+                  </button>
+                  <button
+                    type="button"
+                    disabled={replacingImage}
+                    onClick={() => replaceFileInputRef.current?.click()}
+                    className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-white/15 dark:bg-white/10 dark:text-white cursor-pointer"
+                  >
+                    <ImageIcon className="h-4 w-4" />
+                    從相簿選取
+                  </button>
+                </div>
+
+                <input
+                  ref={replaceFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleReplaceFileChange(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {replaceCameraOpen && (
+        <LiveCameraScanner
+          sideLabel={replaceSide === 'front' ? '名片正面' : '名片背面'}
+          onCapture={handleReplaceLiveCapture}
+          onClose={() => setReplaceCameraOpen(false)}
+          onFallbackUpload={() => {
+            setReplaceCameraOpen(false);
+            replaceFileInputRef.current?.click();
+          }}
         />
       )}
     </main>

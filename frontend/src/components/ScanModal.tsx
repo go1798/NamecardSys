@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AdditionalCompanyEntry,
   CandidateCompany,
   CardRecord,
   CropCorners,
@@ -30,6 +31,11 @@ import {
   rotateWarpedImage,
   type PerspectiveWarpResult,
 } from '../utils/opencvScanner';
+import {
+  applyCardEnhanceMode,
+  CARD_ENHANCE_LABELS,
+  type CardEnhanceMode,
+} from '../utils/cardImageEnhance';
 import { formatCapitalInWan } from '../utils/format';
 import { runLocalBusinessCardOcr, type LocalOcrProgress } from '../utils/localCardOcr';
 import { PerspectiveCropper } from './PerspectiveCropper';
@@ -44,7 +50,7 @@ interface ScanModalProps {
   existingCards?: CardRecord[];
   ocrLanguage?: string;
   onClose: () => void;
-  onSaveCard: (payload: CreateCardPayload) => Promise<void>;
+  onSaveCard: (payload: CreateCardPayload) => Promise<CardRecord | void>;
   onAddIdentityToCard?: (targetCardId: string, payload: AddIdentityPayload) => Promise<void>;
 }
 
@@ -151,6 +157,33 @@ export function ScanModal({
   const [mergeTargetCardId, setMergeTargetCardId] = useState<string | null>(null);
   const [userChoseNew, setUserChoseNew] = useState(false);
   const [lookingUpMoea, setLookingUpMoea] = useState(false);
+  const [additionalCompanies, setAdditionalCompanies] = useState<AdditionalCompanyEntry[]>([]);
+  const [selectedAdditionalIdx, setSelectedAdditionalIdx] = useState<number[]>([]);
+  const [enhancingSide, setEnhancingSide] = useState<'front' | 'back' | null>(null);
+
+  const handleChangeEnhanceMode = async (side: 'front' | 'back', mode: CardEnhanceMode) => {
+    const target = side === 'front' ? frontWarped : backWarped;
+    const baseDataUrl = target?.result.originalDataUrl || target?.result.dataUrl;
+    if (!target || !baseDataUrl) return;
+    setEnhancingSide(side);
+    try {
+      const updated = await applyCardEnhanceMode(baseDataUrl, mode);
+      const nextResult: PerspectiveWarpResult = {
+        ...target.result,
+        blob: updated.blob,
+        dataUrl: updated.dataUrl,
+        originalDataUrl: baseDataUrl,
+        enhanceMode: mode,
+      };
+      if (side === 'front') {
+        setFrontWarped({ ...target, result: nextResult });
+      } else {
+        setBackWarped({ ...target, result: nextResult });
+      }
+    } finally {
+      setEnhancingSide(null);
+    }
+  };
 
   // 即時合併後端去重結果與本機名片庫比對（支援本機 OCR、手動修改姓名/電話與試用模式）
   const effectiveDuplicates = useMemo<DuplicateMatch[]>(() => {
@@ -230,6 +263,8 @@ export function ScanModal({
     setPendingRawSrc(null);
     setFrontWarped(null);
     setBackWarped(null);
+    setAdditionalCompanies([]);
+    setSelectedAdditionalIdx([]);
     setErrorMsg(null);
     setAutoRotateNotice(null);
     setFrontImageUrl(null);
@@ -471,6 +506,9 @@ export function ScanModal({
       setMoeaResult(res.moea);
       setSelectedCompany(res.moea.selected);
       setDuplicates(res.duplicates);
+      const extras = res.extracted.additional_companies ?? [];
+      setAdditionalCompanies(extras);
+      setSelectedAdditionalIdx(extras.map((_, idx) => idx));
       setStep('review');
 
       // 第二階段：若辨識出統編或公司／商號名稱，改於背景靜默補查台灣經濟部商工情報（不阻擋核對與編輯）
@@ -672,6 +710,7 @@ export function ScanModal({
 
       const targetId =
         mergeTargetCardId ?? effectiveDuplicates[0]?.card_id ?? null;
+      let savedCardId: string | null = null;
       if (
         onAddIdentityToCard &&
         effectiveDuplicates.length > 0 &&
@@ -683,8 +722,40 @@ export function ScanModal({
           mode: mergeMode,
           keep_old_as_historical: true,
         });
+        savedCardId = targetId;
       } else {
-        await onSaveCard(basePayload);
+        const created = await onSaveCard(basePayload);
+        savedCardId = created?.id ?? null;
+      }
+
+      // 若 AI 在名片正反面辨識出多家關係企業且使用者已勾選，自動存入同一人的多身份名片組
+      if (savedCardId && onAddIdentityToCard && selectedAdditionalIdx.length > 0) {
+        for (const idx of selectedAdditionalIdx) {
+          const extra = additionalCompanies[idx];
+          if (!extra) continue;
+          try {
+            await onAddIdentityToCard(savedCardId, {
+              ...basePayload,
+              company_name: extra.company_name,
+              company_tax_id: extra.company_tax_id,
+              titles: extra.titles.length > 0 ? extra.titles : basePayload.titles,
+              department: extra.department,
+              phones: extra.phones.length > 0 ? extra.phones : [],
+              emails: extra.emails,
+              address: extra.address,
+              website: extra.website,
+              front_image_url: backImageUrl || frontImageUrl,
+              back_image_url: null,
+              selected_company: null,
+              candidate_companies: [],
+              skip_moea_lookup: false,
+              mode: 'append',
+              keep_old_as_historical: false,
+            });
+          } catch {
+            // 單家附屬公司寫入失敗不中斷主建檔流程
+          }
+        }
       }
 
       // 若還有批次佇列中的下一張名片，自動接續校正
@@ -819,6 +890,23 @@ export function ScanModal({
                         <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
                         正面已完成
                       </p>
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        {(['auto', 'original', 'high_contrast'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            disabled={enhancingSide === 'front'}
+                            onClick={() => void handleChangeEnhanceMode('front', m)}
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                              (frontWarped.result.enhanceMode ?? 'auto') === m
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 dark:border-white/10 dark:bg-white/10 dark:text-zinc-300'
+                            }`}
+                          >
+                            {CARD_ENHANCE_LABELS[m]}
+                          </button>
+                        ))}
+                      </div>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                         <button
                           type="button"
@@ -908,6 +996,23 @@ export function ScanModal({
                         <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
                         背面已完成
                       </p>
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        {(['auto', 'original', 'high_contrast'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            disabled={enhancingSide === 'back'}
+                            onClick={() => void handleChangeEnhanceMode('back', m)}
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                              (backWarped.result.enhanceMode ?? 'auto') === m
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 dark:border-white/10 dark:bg-white/10 dark:text-zinc-300'
+                            }`}
+                          >
+                            {CARD_ENHANCE_LABELS[m]}
+                          </button>
+                        ))}
+                      </div>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                         <button
                           type="button"
@@ -1262,6 +1367,54 @@ export function ScanModal({
                   </div>
                 );
               })()}
+
+              {/* AI 偵測到名片上印有多家關聯公司／關係企業：勾選後自動加入多身份名片組 */}
+              {additionalCompanies.length > 0 && (
+                <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3 space-y-2 text-xs">
+                  <p className="font-bold text-indigo-800 dark:text-indigo-200">
+                    偵測到名片含其他 {additionalCompanies.length} 家關聯公司（勾選將自動併入多身份）
+                  </p>
+                  <div className="space-y-1.5">
+                    {additionalCompanies.map((comp, idx) => {
+                      const checked = selectedAdditionalIdx.includes(idx);
+                      return (
+                        <label
+                          key={idx}
+                          className="flex items-start gap-2 rounded-lg bg-white/90 px-2.5 py-2 cursor-pointer dark:bg-[#18181b]"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedAdditionalIdx((prev) =>
+                                prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+                              )
+                            }
+                            className="mt-0.5 rounded border-slate-300 text-indigo-600"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-slate-900 dark:text-white">
+                              {comp.company_name}
+                              {comp.company_tax_id && (
+                                <span className="ml-1.5 font-mono text-[11px] font-normal text-indigo-600 dark:text-indigo-300">
+                                  統編 {comp.company_tax_id}
+                                </span>
+                              )}
+                            </p>
+                            {(comp.titles.length > 0 || comp.address || comp.phones[0]) && (
+                              <p className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                                {[comp.titles.join('/'), comp.phones[0]?.number, comp.address]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* 背景商工補查提示（不阻擋核對與儲存） */}
               {lookingUpMoea && !selectedCompany && (

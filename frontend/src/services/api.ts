@@ -1,4 +1,5 @@
 import type {
+  AddressEntry,
   AnalyzeScanResponse,
   AuditLogRecord,
   CandidateCompany,
@@ -7,6 +8,7 @@ import type {
   CardNote,
   CardRecord,
   DuplicateMatch,
+  ExtractedCardData,
   GiftDirection,
   GiftPhotoAnalysisResult,
   MoeaEnrichmentResult,
@@ -67,6 +69,7 @@ export interface CreateCardPayload {
   social_links: SocialLinks;
   website: string | null;
   address: string | null;
+  extra_addresses?: AddressEntry[];
   front_image_url: string | null;
   back_image_url: string | null;
   met_at: string | null;
@@ -815,5 +818,77 @@ export const apiClient = {
 
   async revokeApiKey(id: string): Promise<{ ok: boolean }> {
     return apiFetch(`/api-keys/${id}`, { method: 'DELETE' });
+  },
+
+  async replaceCardImage(
+    cardId: string,
+    imageBlob: Blob,
+    side: 'front' | 'back',
+    reanalyze = false
+  ): Promise<{
+    card: CardRecord;
+    image_url: string;
+    side: 'front' | 'back';
+    extracted: ExtractedCardData | null;
+  }> {
+    const form = new FormData();
+    form.append('image', imageBlob, `${side}.webp`);
+    form.append('side', side);
+    if (reanalyze) form.append('reanalyze', 'true');
+    const token = getStoredAuthToken();
+    const res = await fetch(`${API_BASE}/cards/${cardId}/image`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = text;
+    }
+    if (!res.ok) {
+      const msg =
+        data && typeof data === 'object' && 'error' in data
+          ? String((data as { error: unknown }).error)
+          : `上傳失敗 (${res.status})`;
+      throw new Error(msg);
+    }
+    return data as {
+      card: CardRecord;
+      image_url: string;
+      side: 'front' | 'back';
+      extracted: ExtractedCardData | null;
+    };
+  },
+
+  async getPushPublicKey(): Promise<{
+    public_key: string;
+    subscribed_count: number;
+    cron_secret?: string;
+  }> {
+    return apiFetch('/push/public-key');
+  },
+
+  async subscribePush(sub: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+  }): Promise<{ ok: boolean; subscribed_count: number }> {
+    return apiFetch('/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(sub),
+    });
+  },
+
+  async unsubscribePush(endpoint?: string): Promise<{ ok: boolean; subscribed_count: number }> {
+    return apiFetch('/push/subscribe', {
+      method: 'DELETE',
+      body: JSON.stringify(endpoint ? { endpoint } : {}),
+    });
+  },
+
+  async sendTestPush(): Promise<{ ok: boolean; sent: number; failed: number; total: number }> {
+    return apiFetch('/push/test', { method: 'POST' });
   },
 };

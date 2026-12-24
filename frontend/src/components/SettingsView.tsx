@@ -59,6 +59,7 @@ import {
 import { SyncHubSubPage } from './settings/SyncHubSubPage';
 import { AdminUsersSubPage } from './settings/AdminUsersSubPage';
 import { AssistantKeysPanel } from './settings/AssistantKeysPanel';
+import { PushNotifyPanel } from './settings/PushNotifyPanel';
 import { LegalDocsModal, type LegalDocType } from './LegalDocsModal';
 
 interface SettingsViewProps {
@@ -778,33 +779,37 @@ export function SettingsView({
 
         {/* 5. 生日與跟進通知 */}
         {subPage === 'notify' && (
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3 dark:border-white/10 dark:bg-[#18181b]">
-            <p className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-              <Bell className="h-4 w-4 text-rose-500" />
-              近期提醒統計
-            </p>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl bg-rose-50 p-3 dark:bg-rose-500/10">
-                <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300">前後 7 日壽星</p>
-                <p className="mt-1 text-2xl font-extrabold text-rose-600 dark:text-rose-300">
-                  {birthdayCount} <span className="text-xs font-normal">位</span>
-                </p>
+          <div className="space-y-4">
+            <PushNotifyPanel isDemoMode={isDemoMode} onToast={onToast} />
+
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3 dark:border-white/10 dark:bg-[#18181b]">
+              <p className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                <Bell className="h-4 w-4 text-rose-500" />
+                近期提醒統計
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl bg-rose-50 p-3 dark:bg-rose-500/10">
+                  <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300">前後 7 日壽星</p>
+                  <p className="mt-1 text-2xl font-extrabold text-rose-600 dark:text-rose-300">
+                    {birthdayCount} <span className="text-xs font-normal">位</span>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-indigo-50 p-3 dark:bg-indigo-500/10">
+                  <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">待跟進事項</p>
+                  <p className="mt-1 text-2xl font-extrabold text-indigo-600 dark:text-indigo-300">
+                    {followupCount} <span className="text-xs font-normal">筆</span>
+                  </p>
+                </div>
               </div>
-              <div className="rounded-xl bg-indigo-50 p-3 dark:bg-indigo-500/10">
-                <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">待跟進事項</p>
-                <p className="mt-1 text-2xl font-extrabold text-indigo-600 dark:text-indigo-300">
-                  {followupCount} <span className="text-xs font-normal">筆</span>
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={onExportBirthdaysIcs}
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                <Cake className="h-4 w-4" />
+                匯出年度生日提醒至 iPhone / Google 行事曆 (.ics)
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onExportBirthdaysIcs}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
-            >
-              <Cake className="h-4 w-4" />
-              匯出年度生日提醒至 iPhone / Google 行事曆 (.ics)
-            </button>
           </div>
         )}
 

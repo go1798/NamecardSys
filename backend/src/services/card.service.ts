@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { query, withTransaction } from '../db/pool.js';
 import type {
+  AddressEntry,
   CandidateCompany,
   CardGift,
   CardIdentityRecord,
@@ -39,6 +40,7 @@ interface RawCardRow {
   social_links: SocialLinks;
   website: string | null;
   address: string | null;
+  extra_addresses?: AddressEntry[];
   front_image_url: string | null;
   back_image_url: string | null;
   crop_corners: CardRecord['crop_corners'];
@@ -200,6 +202,7 @@ interface RawIdentityRow {
   emails: string[];
   website: string | null;
   address: string | null;
+  extra_addresses?: AddressEntry[];
   front_image_url: string | null;
   back_image_url: string | null;
   industry_category: string | null;
@@ -379,6 +382,7 @@ function mapIdentityRow(row: RawIdentityRow): CardIdentityRecord {
     emails: Array.isArray(row.emails) ? row.emails : [],
     website: row.website,
     address: row.address,
+    extra_addresses: Array.isArray(row.extra_addresses) ? row.extra_addresses : [],
     front_image_url: row.front_image_url,
     back_image_url: row.back_image_url,
     industry_category: row.industry_category,
@@ -394,7 +398,7 @@ function mapIdentityRow(row: RawIdentityRow): CardIdentityRecord {
 const CARD_BASE_COLUMNS_SQL = `
   id, company_id, referrer_id, full_name, english_name, nickname,
   titles, department, company_name, company_tax_id,
-  phones, emails, social_links, website, address,
+  phones, emails, social_links, website, address, extra_addresses,
   front_image_url, back_image_url, crop_corners,
   met_at, industry_category, candidate_companies,
   raw_ocr_text, ai_confidence, is_starred, needs_review,
@@ -411,7 +415,7 @@ function buildCardSelectSql(
     SELECT
       c.id, c.company_id, c.referrer_id, c.full_name, c.english_name, c.nickname,
       c.titles, c.department, c.company_name, c.company_tax_id,
-      c.phones, c.emails, c.social_links, c.website, c.address,
+      c.phones, c.emails, c.social_links, c.website, c.address, c.extra_addresses,
       ${
         includeImages
           ? 'c.front_image_url, c.back_image_url, c.crop_corners'
@@ -484,6 +488,7 @@ function mapCardRow(
     social_links: row.social_links ?? { line: null, linkedin: null, wechat: null },
     website: row.website,
     address: row.address,
+    extra_addresses: Array.isArray(row.extra_addresses) ? row.extra_addresses : [],
     front_image_url: row.front_image_url,
     back_image_url: row.back_image_url,
     crop_corners: row.crop_corners ?? null,
@@ -1189,7 +1194,7 @@ export class CardService {
         INSERT INTO cards (
           user_id, company_id, referrer_id, full_name, english_name, nickname,
           titles, department, company_name, company_tax_id,
-          phones, emails, social_links, website, address,
+          phones, emails, social_links, website, address, extra_addresses,
           front_image_url, back_image_url, crop_corners,
           met_at, industry_category, candidate_companies,
           raw_ocr_text, ai_confidence, is_starred, needs_review,
@@ -1197,11 +1202,11 @@ export class CardService {
         ) VALUES (
           $1::uuid, $2, $3, $4, $5, $6,
           $7::jsonb, $8, $9, $10,
-          $11::jsonb, $12::jsonb, $13::jsonb, $14, $15,
-          $16, $17, $18::jsonb,
-          $19, $20, $21::jsonb,
-          $22, $23, $24, $25,
-          $26::date, $27, $28, $29
+          $11::jsonb, $12::jsonb, $13::jsonb, $14, $15, $16::jsonb,
+          $17, $18, $19::jsonb,
+          $20, $21, $22::jsonb,
+          $23, $24, $25, $26,
+          $27::date, $28, $29, $30
         )
         RETURNING ${CARD_BASE_COLUMNS_SQL}
         `,
@@ -1221,6 +1226,7 @@ export class CardService {
           JSON.stringify(input.social_links ?? { line: null, linkedin: null, wechat: null }),
           input.website ?? null,
           input.address ?? null,
+          JSON.stringify(input.extra_addresses ?? []),
           input.front_image_url ?? null,
           input.back_image_url ?? null,
           input.crop_corners ? JSON.stringify(input.crop_corners) : null,
@@ -1320,6 +1326,7 @@ export class CardService {
       if (input.social_links !== undefined) pushField('social_links', input.social_links, true);
       if (input.website !== undefined) pushField('website', input.website);
       if (input.address !== undefined) pushField('address', input.address);
+      if (input.extra_addresses !== undefined) pushField('extra_addresses', input.extra_addresses, true);
       if (input.front_image_url !== undefined) pushField('front_image_url', input.front_image_url);
       if (input.back_image_url !== undefined) pushField('back_image_url', input.back_image_url);
       if (input.crop_corners !== undefined) pushField('crop_corners', input.crop_corners, true);

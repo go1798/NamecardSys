@@ -236,11 +236,11 @@ export function CardFolderList({
             type="button"
             onClick={onOpenNotifications}
             aria-label="查看提醒通知"
-            className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-700 hover:bg-slate-200/70 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
+            className="relative flex h-11 w-11 items-center justify-center rounded-full text-slate-700 hover:bg-slate-200/70 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
           >
-            <Bell className="h-5 w-5" strokeWidth={1.9} />
+            <Bell className="h-[22px] w-[22px]" strokeWidth={1.9} />
             {alertCount > 0 && (
-              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-[#f5f5f7] dark:ring-[#0b0b0d]" />
+              <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-[#f5f5f7] dark:ring-[#0b0b0d]" />
             )}
           </button>
 
@@ -252,9 +252,9 @@ export function CardFolderList({
             type="button"
             onClick={onOpenAddModal}
             aria-label="新增或上傳名片"
-            className="flex h-9 w-9 items-center justify-center rounded-full text-slate-700 hover:bg-slate-200/70 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
+            className="flex h-11 w-11 items-center justify-center rounded-full text-slate-700 hover:bg-slate-200/70 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
           >
-            <PlusCircle className="h-[22px] w-[22px]" strokeWidth={1.9} />
+            <PlusCircle className="h-6 w-6" strokeWidth={1.9} />
           </button>
         </div>
 
@@ -312,36 +312,36 @@ export function CardFolderList({
             <button
               type="button"
               onClick={onOpenGroupSheet}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition cursor-pointer ${
                 isFiltered
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-white text-slate-700 border border-slate-200/80 hover:bg-slate-100 dark:border-white/5 dark:bg-[#1c1c1e] dark:text-zinc-200 dark:hover:bg-[#27272a]'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200/80 hover:bg-slate-100 dark:border-white/10 dark:bg-[#1c1c1e] dark:text-zinc-200 dark:hover:bg-[#27272a]'
               }`}
             >
-              <Layers className="h-3.5 w-3.5" />
+              <Layers className="h-4 w-4" />
               分組
             </button>
 
             <button
               type="button"
               onClick={() => (manageMode ? exitManageMode() : setManageMode(true))}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition cursor-pointer ${
                 manageMode
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-white text-slate-700 border border-slate-200/80 hover:bg-slate-100 dark:border-white/5 dark:bg-[#1c1c1e] dark:text-zinc-200 dark:hover:bg-[#27272a]'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200/80 hover:bg-slate-100 dark:border-white/10 dark:bg-[#1c1c1e] dark:text-zinc-200 dark:hover:bg-[#27272a]'
               }`}
             >
-              <ListChecks className="h-3.5 w-3.5" />
+              <ListChecks className="h-4 w-4" />
               {manageMode ? '完成' : '管理'}
             </button>
           </div>
         </div>
 
-        {/* 批次管理操作條 */}
+        {/* 批次管理操作條（大按鈕友善設計） */}
         {manageMode && (
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white">
-            <span>已選取 {selectedIds.length} 張名片</span>
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="mt-3 space-y-2 rounded-2xl bg-indigo-600 p-3 text-xs font-semibold text-white shadow-md">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold">已選取 {selectedIds.length} 張名片</span>
               <button
                 type="button"
                 onClick={() =>
@@ -349,10 +349,12 @@ export function CardFolderList({
                     selectedIds.length === cards.length ? [] : cards.map((c) => c.id)
                   )
                 }
-                className="rounded-lg bg-white/15 px-2.5 py-1 hover:bg-white/25 cursor-pointer"
+                className="min-h-[36px] rounded-xl bg-white/20 px-3.5 py-1.5 text-xs font-bold hover:bg-white/30 cursor-pointer"
               >
-                {selectedIds.length === cards.length ? '取消全選' : '全選'}
+                {selectedIds.length === cards.length ? '取消全選' : '全選全部'}
               </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               {onBatchAssignTags && (
                 <button
                   type="button"
@@ -361,9 +363,9 @@ export function CardFolderList({
                     setBatchTagIds([]);
                     setBatchTagModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-2.5 py-1 text-white shadow-xs hover:bg-violet-600 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-violet-500 px-3 py-2 text-xs font-bold text-white shadow-xs hover:bg-violet-600 disabled:opacity-40 cursor-pointer"
                 >
-                  <Tag className="h-3.5 w-3.5" />
+                  <Tag className="h-4 w-4" />
                   設分組
                 </button>
               )}
@@ -371,9 +373,9 @@ export function CardFolderList({
                 <button
                   type="button"
                   onClick={openMergeModal}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-white shadow-xs hover:bg-emerald-600 cursor-pointer"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-600 cursor-pointer"
                 >
-                  <GitMerge className="h-3.5 w-3.5" />
+                  <GitMerge className="h-4 w-4" />
                   合併為同一人
                 </button>
               )}
@@ -385,10 +387,10 @@ export function CardFolderList({
                   onExportSelectedVcf(chosen);
                   exitManageMode();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/20 px-2.5 py-1 hover:bg-white/30 disabled:opacity-40 cursor-pointer"
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-white/20 px-3 py-2 text-xs font-bold hover:bg-white/30 disabled:opacity-40 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5" />
-                .vcf
+                <Download className="h-4 w-4" />
+                匯出 .vcf
               </button>
               <button
                 type="button"
@@ -399,9 +401,9 @@ export function CardFolderList({
                     exitManageMode();
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-rose-500 px-2.5 py-1 hover:bg-rose-600 disabled:opacity-40 cursor-pointer"
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-rose-500 px-3 py-2 text-xs font-bold hover:bg-rose-600 disabled:opacity-40 cursor-pointer"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-4 w-4" />
                 刪除
               </button>
             </div>
@@ -560,7 +562,7 @@ export function CardFolderList({
                         </p>
                       </div>
 
-                      {/* 右側 ••• 快捷操作選單 */}
+                      {/* 右側 ••• 快捷操作選單（44×44px 手指舒適區） */}
                       {!manageMode && (
                         <button
                           type="button"
@@ -569,9 +571,9 @@ export function CardFolderList({
                             setActionCard(card);
                           }}
                           aria-label="名片快捷操作"
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 dark:text-zinc-500 dark:hover:bg-white/10 dark:hover:text-zinc-200 cursor-pointer"
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/80 hover:text-slate-700 dark:text-zinc-500 dark:hover:bg-white/10 dark:hover:text-zinc-200 cursor-pointer"
                         >
-                          <MoreHorizontal className="h-4 w-4" />
+                          <MoreHorizontal className="h-5 w-5" />
                         </button>
                       )}
                     </div>

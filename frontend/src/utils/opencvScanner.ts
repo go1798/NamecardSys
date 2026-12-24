@@ -1,5 +1,6 @@
 import type { CropCorners, CropPoint } from '../types';
 import { encodeCanvasCompact } from './imageCompress';
+import { enhanceCardCanvas, type CardEnhanceMode } from './cardImageEnhance';
 
 /**
  * 台灣標準名片尺寸 90mm × 54mm（比例 5:3）
@@ -17,6 +18,9 @@ export const CARD_MAX_BYTES = 95 * 1024;
 export interface PerspectiveWarpResult {
   blob: Blob;
   dataUrl: string;
+  /** 未套用影像增強的拉平原圖（供使用者一鍵切回「原圖」或改切「高對比」） */
+  originalDataUrl?: string;
+  enhanceMode?: CardEnhanceMode;
   width: number;
   height: number;
   orientation: 'landscape' | 'portrait';
@@ -849,7 +853,8 @@ function warpSourceWithPureCanvas(
 export async function warpCardToWebP(
   source: HTMLImageElement | HTMLCanvasElement,
   corners: CropCorners,
-  forcedOrientation?: 'auto' | 'landscape' | 'portrait'
+  forcedOrientation?: 'auto' | 'landscape' | 'portrait',
+  enhanceMode: CardEnhanceMode = 'auto'
 ): Promise<PerspectiveWarpResult> {
   const srcW = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
   const srcH = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
@@ -922,15 +927,30 @@ export async function warpCardToWebP(
     outputCanvas = warpSourceWithPureCanvas(source, srcW, srcH, corners, outW, outH);
   }
 
-  const encoded = encodeCanvasCompact(outputCanvas, {
+  // 保留拉平後的未增強原圖供使用者隨時無損切回原圖／高對比
+  const originalEncoded = encodeCanvasCompact(outputCanvas, {
     quality: CARD_WEBP_QUALITY,
     maxBytes: CARD_MAX_BYTES,
     minQuality: 0.64,
   });
 
+  const finalCanvas =
+    enhanceMode === 'original' ? outputCanvas : enhanceCardCanvas(outputCanvas, enhanceMode);
+
+  const encoded =
+    enhanceMode === 'original'
+      ? originalEncoded
+      : encodeCanvasCompact(finalCanvas, {
+          quality: CARD_WEBP_QUALITY,
+          maxBytes: CARD_MAX_BYTES,
+          minQuality: 0.64,
+        });
+
   return {
     blob: encoded.blob,
     dataUrl: encoded.dataUrl,
+    originalDataUrl: originalEncoded.dataUrl,
+    enhanceMode,
     width: outW,
     height: outH,
     orientation,

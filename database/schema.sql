@@ -123,6 +123,7 @@ ALTER TABLE cards ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON 
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS synced_to_phone_at TIMESTAMPTZ;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS nickname VARCHAR(120);
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS memo TEXT;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS extra_addresses JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_cards_user_id ON cards(user_id);
 CREATE INDEX IF NOT EXISTS idx_cards_user_starred_updated ON cards(user_id, is_starred DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_cards_user_lower_full_name ON cards(user_id, LOWER(TRIM(full_name))) WHERE full_name IS NOT NULL;
@@ -367,6 +368,28 @@ CREATE TRIGGER trg_api_keys_updated_at
 
 CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_api_keys_hash_active ON api_keys(key_hash) WHERE revoked_at IS NULL;
+
+-- =============================================================================
+-- 4.8 PWA Web Push 推播訂閱表（支援 iPhone 主畫面 / Android / 桌面鎖屏推播）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint    TEXT UNIQUE NOT NULL,
+  p256dh      TEXT NOT NULL,
+  auth_secret TEXT NOT NULL,
+  user_agent  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_push_subscriptions_updated_at ON push_subscriptions;
+CREATE TRIGGER trg_push_subscriptions_updated_at
+  BEFORE UPDATE ON push_subscriptions
+  FOR EACH ROW
+  EXECUTE FUNCTION set_updated_at();
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id ON push_subscriptions(user_id);
 
 -- =============================================================================
 -- 5. 效能索引（外鍵、JSONB jsonb_path_ops、pg_trgm 模糊搜尋 GIN 索引）

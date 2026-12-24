@@ -4,6 +4,18 @@ export const phoneEntrySchema = z.object({
   type: z.enum(['mobile', 'office', 'fax', 'other']).default('other'),
   number: z.string().trim().min(1).max(64),
   ext: z.string().trim().max(24).nullable().optional().transform((v) => v || null),
+  label: z
+    .string()
+    .trim()
+    .max(40)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v || null)),
+});
+
+export const addressEntrySchema = z.object({
+  label: z.string().trim().max(40).default('其他'),
+  address: z.string().trim().min(1).max(512),
 });
 
 export const socialLinksSchema = z
@@ -86,6 +98,7 @@ export const createCardSchema = z.object({
   }),
   website: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
   address: z.string().trim().max(512).nullable().optional().transform((v) => v || null),
+  extra_addresses: z.array(addressEntrySchema).max(10).optional(),
   front_image_url: z.string().nullable().optional().transform((v) => v || null),
   back_image_url: z.string().nullable().optional().transform((v) => v || null),
   crop_corners: z
