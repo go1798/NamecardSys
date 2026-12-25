@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
+import { assertSafeWebhookUrl } from '../middleware/security.js';
 import {
   addIdentityBodySchema,
   batchAddTagsSchema,
@@ -109,14 +110,15 @@ cardsRouter.post(
     const payload = createCardSchema.parse(req.body);
     const result = await cardService.createCard(userId, payload);
 
-    // 非同步觸發用戶自訂 CRM Webhook（Make / Zapier / n8n / HubSpot）
+    // 非同步觸發用戶自訂 CRM Webhook（Make / Zapier / n8n / HubSpot，送出前再防 DNS Rebinding SSRF）
     void userService
       .findById(userId)
-      .then((user) => {
+      .then(async (user) => {
         if (!user?.webhook_url) return;
+        const safeUrl = await assertSafeWebhookUrl(user.webhook_url);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 5000);
-        return fetch(user.webhook_url, {
+        return fetch(safeUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'User-Agent': 'NamecardSys-Webhook/3.0' },
           body: JSON.stringify({

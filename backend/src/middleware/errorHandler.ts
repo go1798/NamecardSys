@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import { ZodError } from 'zod';
+import { env } from '../config/env.js';
 
 export class HttpError extends Error {
   public readonly statusCode: number;
@@ -74,9 +75,14 @@ export function errorHandler(
     }
   }
 
-  console.error('[Unhandled Error]', err);
+  console.error('[Unhandled Error]', err instanceof Error ? err.message : 'Unknown error');
   res.status(500).json({
-    error: err instanceof Error ? err.message : '伺服器內部錯誤',
+    error:
+      env.NODE_ENV === 'production'
+        ? '伺服器發生未預期錯誤，請稍後再試'
+        : err instanceof Error
+          ? err.message
+          : '伺服器內部錯誤',
   });
 }
 

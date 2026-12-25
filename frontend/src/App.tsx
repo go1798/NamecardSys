@@ -40,7 +40,9 @@ import { PasscodeLockScreen } from './components/PasscodeLockScreen';
 import {
   SecurityWatermarkOverlay,
   useAntiCopyGuard,
+  useSiteProtectionGuard,
 } from './components/SecurityWatermarkOverlay';
+import { checkAntiCloneHost } from './utils/antiCloneGuard';
 import { WealthNetworkView } from './components/WealthNetworkView';
 import { SettingsView } from './components/SettingsView';
 import { ScanModal } from './components/ScanModal';
@@ -375,7 +377,26 @@ export function App() {
   const isNonAdminMember = Boolean(currentUser && currentUser.role !== 'admin' && !isDemoMode);
   const enforceAntiCopy = isNonAdminMember && securitySettings.anti_copy_enabled;
   const enforceWatermark = isNonAdminMember && securitySettings.watermark_enabled;
+  const antiCloneStatus = useMemo(() => checkAntiCloneHost(), []);
+  useSiteProtectionGuard(Boolean(currentUser && !isDemoMode));
   useAntiCopyGuard(enforceAntiCopy);
+
+  if (antiCloneStatus.blocked) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0b0b0d] px-6 text-center text-white space-y-4">
+        <p className="text-lg font-extrabold tracking-wide">偵測到非官方授權網域</p>
+        <p className="max-w-sm text-xs leading-relaxed text-zinc-400">
+          為保護您的帳號與名片個資安全，NCS鑫雲人脈系統已停用非官方鏡像或嵌框連線，請返回官方入口使用。
+        </p>
+        <a
+          href={antiCloneStatus.officialUrl}
+          className="rounded-full bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-indigo-700"
+        >
+          前往官方系統
+        </a>
+      </div>
+    );
+  }
 
   // 公開數位名片連結（#/p/:slug）直接免登入展示
   if (publicSlug) {
@@ -1341,14 +1362,17 @@ export function App() {
 
   return (
     <div
-      className={`flex h-dvh w-full flex-col overflow-hidden bg-[#f5f5f7] text-slate-900 dark:bg-[#0b0b0d] dark:text-[#f5f5f7] ${
+      className={`ncs-protected-app flex h-dvh w-full flex-col overflow-hidden bg-[#f5f5f7] text-slate-900 dark:bg-[#0b0b0d] dark:text-[#f5f5f7] ${
         enforceAntiCopy ? 'select-none' : ''
       }`}
     >
-      {/* 動態個人斜紋浮水印（管理員開啟時針對一般成員生效） */}
+      {/* 動態個人斜紋防竄改浮水印（MutationObserver 自癒＋異常上報稽核） */}
       <SecurityWatermarkOverlay
         enabled={enforceWatermark}
         label={currentUser?.email || ''}
+        onTamperDetected={(detail) => {
+          void apiClient.reportSecurityAlert('watermark_tampered', detail);
+        }}
       />
       {/* 電腦／平板版頂部橫向導覽列（>= 768px 固定常駐顯示，手機版改顯示底部懸浮導覽列） */}
       <DesktopTopNav
@@ -1398,11 +1422,6 @@ export function App() {
               setActiveTab('cards');
             }}
             onOpenNotifications={() => setNotificationSheetOpen(true)}
-            onOpenVoiceMemo={() => {
-              setVoiceTargetCardId(selectedCard?.id ?? statsSource[0]?.id ?? null);
-              setVoiceModalOpen(true);
-            }}
-            onOpenQuickScan={handleOpenQuickCamera}
             onEditProfile={(p) => {
               setEditingProfile(p);
               setProfileEditorOpen(true);

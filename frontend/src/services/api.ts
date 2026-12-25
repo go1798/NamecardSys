@@ -340,11 +340,41 @@ export const apiClient = {
     });
   },
 
-  async changePassword(current_password: string, new_password: string): Promise<{ ok: boolean }> {
-    return apiFetch('/auth/change-password', {
+  async changePassword(
+    current_password: string,
+    new_password: string
+  ): Promise<{ ok: boolean; token?: string }> {
+    const res = await apiFetch<{ ok: boolean; token?: string }>('/auth/change-password', {
       method: 'POST',
       body: JSON.stringify({ current_password, new_password }),
     });
+    if (res.token) setStoredAuthToken(res.token);
+    return res;
+  },
+
+  async logoutAllDevices(keepCurrent = false): Promise<{ ok: boolean; token?: string }> {
+    const res = await apiFetch<{ ok: boolean; token?: string }>('/auth/logout-all', {
+      method: 'POST',
+      body: JSON.stringify({ keep_current: keepCurrent }),
+    });
+    if (keepCurrent && res.token) {
+      setStoredAuthToken(res.token);
+    }
+    return res;
+  },
+
+  async reportSecurityAlert(
+    event: 'watermark_tampered' | 'clone_domain_blocked' | 'devtools_copy_blocked',
+    detail?: Record<string, unknown>
+  ): Promise<void> {
+    try {
+      await apiFetch('/auth/security-alert', {
+        method: 'POST',
+        body: JSON.stringify({ event, detail }),
+      });
+    } catch {
+      // 靜默失敗不干擾使用者主流程
+    }
   },
 
   // --- 管理員專屬 API ---

@@ -14,13 +14,14 @@ import { cardToVCard, escapeVCardValue } from '../services/vcard.service.js';
 import { generateExcelBackup } from '../services/excel.service.js';
 import { parseVcfToCards } from '../services/vcfImport.service.js';
 import { hashPassword, verifyPasswordHash } from '../services/user.service.js';
-import { issueUserToken, parseUserToken } from '../middleware/auth.js';
+import { issueUserToken, isTokenVersionValid, parseUserToken } from '../middleware/auth.js';
 import { generateCsvByFormat } from '../services/syncExport.service.js';
 import {
   extractJsonObjectFromText,
   normalizeGiftAnalysis,
 } from '../services/giftVision.service.js';
 import {
+  assertSafeWebhookUrl,
   checkLoginLockout,
   clearLoginFailure,
   consumeDownloadTicket,
@@ -377,5 +378,29 @@ describe('Enterprise Security Controls (One-Time Download Ticket & Login Lockout
     assert.equal(checkLoginLockout(email).locked, true);
     clearLoginFailure(email);
     assert.equal(checkLoginLockout(email).locked, false);
+  });
+
+  it('invalidates older token versions after password change or logout-all', () => {
+    const oldToken = issueUserToken('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'member', 1);
+    const parsedOld = parseUserToken(oldToken);
+    assert.ok(parsedOld);
+    assert.equal(isTokenVersionValid(parsedOld!, 1), true);
+    assert.equal(isTokenVersionValid(parsedOld!, 2), false);
+
+    const freshToken = issueUserToken('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'member', 2);
+    const parsedFresh = parseUserToken(freshToken);
+    assert.ok(parsedFresh);
+    assert.equal(isTokenVersionValid(parsedFresh!, 2), true);
+  });
+
+  it('blocks SSRF webhook URLs targeting localhost, private IPs, metadata, or plain HTTP', async () => {
+    await assert.rejects(() => assertSafeWebhookUrl('http://hooks.example.com/test', { skipDnsLookup: true }));
+    await assert.rejects(() => assertSafeWebhookUrl('https://localhost:3001/hook', { skipDnsLookup: true }));
+    await assert.rejects(() => assertSafeWebhookUrl('https://127.0.0.1/hook', { skipDnsLookup: true }));
+    await assert.rejects(() => assertSafeWebhookUrl('https://169.254.169.254/latest/meta-data/', { skipDnsLookup: true }));
+    await assert.rejects(() => assertSafeWebhookUrl('https://192.168.1.10/hook', { skipDnsLookup: true }));
+    await assert.rejects(() => assertSafeWebhookUrl('https://10.0.0.5/hook', { skipDnsLookup: true }));
+    const ok = await assertSafeWebhookUrl('https://hook.us1.make.com/abc123', { skipDnsLookup: true });
+    assert.equal(ok, 'https://hook.us1.make.com/abc123');
   });
 });

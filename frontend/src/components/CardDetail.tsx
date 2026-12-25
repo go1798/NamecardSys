@@ -15,7 +15,6 @@ import {
   FileText,
   FlipHorizontal2,
   Globe,
-  Image as ImageIcon,
   Layers,
   Loader2,
   Mail,
@@ -26,7 +25,6 @@ import {
   MoreHorizontal,
   Pencil,
   Phone,
-  Plus,
   RotateCw,
   Share2,
   Sparkles,
@@ -35,7 +33,6 @@ import {
   Unlink2,
   UserPlus,
   Users,
-  X,
 } from 'lucide-react';
 import type {
   AddressEntry,
@@ -44,7 +41,6 @@ import type {
   ExtractedCardData,
   NoteType,
   PhoneEntry,
-  PhoneType,
   SocialLinks,
   TagRecord,
 } from '../types';
@@ -57,11 +53,11 @@ import { ImageLightbox } from './ImageLightbox';
 import { MoeaCompanyCard } from './MoeaCompanyCard';
 import { NotesTimeline } from './NotesTimeline';
 import { GiftsSection } from './GiftsSection';
-import { SocialBrandIcon, SocialLinksEditor } from './SocialLinksEditor';
-import { PerspectiveCropper } from './PerspectiveCropper';
-import { LiveCameraScanner, type LiveCapturePayload } from './LiveCameraScanner';
+import { SocialBrandIcon } from './SocialLinksEditor';
 import { ContactShareSheet } from './ContactShareSheet';
 import { CardNotesDrawer } from './CardNotesDrawer';
+import { CardEditView, type CardEditDraft } from './CardEditView';
+import { CardImageReplaceModal } from './CardImageReplaceModal';
 
 interface CardDetailProps {
   card: CardRecord;
@@ -151,7 +147,6 @@ export function CardDetail({
   const [editing, setEditing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-  const [editShowMore, setEditShowMore] = useState(false);
   const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rotatingImage, setRotatingImage] = useState(false);
@@ -164,15 +159,9 @@ export function CardDetail({
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
 
-  // 建檔後更換／補拍名片圖檔狀態
+  // 建檔後更換／補拍名片圖檔狀態（由 CardImageReplaceModal 獨立承擔相機與裁切邏輯）
   const [replaceModalOpen, setReplaceModalOpen] = useState(false);
   const [replaceSide, setReplaceSide] = useState<'front' | 'back'>('front');
-  const [replaceReanalyze, setReplaceReanalyze] = useState(false);
-  const [replaceCameraOpen, setReplaceCameraOpen] = useState(false);
-  const [replaceCropSrc, setReplaceCropSrc] = useState<string | null>(null);
-  const [replacingImage, setReplacingImage] = useState(false);
-  const [replaceError, setReplaceError] = useState<string | null>(null);
-  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeIdentityId, setActiveIdentityId] = useState<string | null>(null);
   const [identityBusy, setIdentityBusy] = useState(false);
   const [heroSwipeOffset, setHeroSwipeOffset] = useState(0);
@@ -183,7 +172,7 @@ export function CardDetail({
   });
   const justSwipedRef = useRef(false);
 
-  const [editDraft, setEditDraft] = useState({
+  const [editDraft, setEditDraft] = useState<CardEditDraft>({
     full_name: card.full_name ?? '',
     english_name: card.english_name ?? '',
     nickname: card.nickname ?? '',
@@ -218,7 +207,6 @@ export function CardDetail({
     setPreviewSide('front');
     setEditing(false);
     setEditError(null);
-    setEditShowMore(false);
     setActiveIdentityId(null);
     setShowMoreInfo(false);
     setContactMenuOpen(false);
@@ -249,7 +237,6 @@ export function CardDetail({
     setEditError(null);
     setContactMenuOpen(false);
     setMoreMenuOpen(false);
-    setEditShowMore(false);
     setEditDraft({
       full_name: card.full_name ?? '',
       english_name: card.english_name ?? '',
@@ -354,83 +341,55 @@ export function CardDetail({
     }
   };
 
-  const commitReplacedImage = async (result: PerspectiveWarpResult) => {
+  const commitReplacedImage = async (
+    result: PerspectiveWarpResult,
+    side: 'front' | 'back',
+    reanalyze: boolean
+  ) => {
     if (!onReplaceCardImage) return;
-    setReplacingImage(true);
-    setReplaceError(null);
-    try {
-      const extracted = await onReplaceCardImage(
-        card.id,
-        result.blob,
-        result.dataUrl,
-        replaceSide,
-        replaceReanalyze
-      );
-      setPreviewSide(replaceSide);
-      setReplaceCropSrc(null);
-      setReplaceCameraOpen(false);
-      setReplaceModalOpen(false);
-      if (extracted) {
-        setEditDraft({
-          full_name: extracted.full_name || card.full_name || '',
-          english_name: extracted.english_name || card.english_name || '',
-          nickname: card.nickname ?? '',
-          titles: (extracted.titles.length > 0 ? extracted.titles : card.titles).join(', '),
-          department: extracted.department || card.department || '',
-          company_name: extracted.company_name || card.company_name || '',
-          company_sort_name: card.company_sort_name ?? '',
-          company_tax_id: extracted.company_tax_id || card.company_tax_id || '',
-          phones: (extracted.phones.length > 0 ? extracted.phones : card.phones).map((p) => ({
-            ...p,
-            label: p.label ?? '',
-          })),
-          emails: extracted.emails.length > 0 ? extracted.emails : card.emails,
-          website: extracted.website || card.website || '',
-          address: extracted.address || card.address || '',
-          extra_addresses: (card.extra_addresses ?? []).map((a) => ({ ...a })),
-          met_at: card.met_at ?? '',
-          industry_category: extracted.industry_category || card.industry_category || '',
-          referrer_id: card.referrer_id ?? '',
-          birthday: card.birthday ?? '',
-          birthday_year_known: card.birthday_year_known ?? true,
-          personal_preferences: card.personal_preferences ?? '',
-          memo: card.memo ?? '',
-          social_links: {
-            line: extracted.social_links?.line || card.social_links?.line || null,
-            wechat: extracted.social_links?.wechat || card.social_links?.wechat || null,
-            linkedin: extracted.social_links?.linkedin || card.social_links?.linkedin || null,
-            facebook: card.social_links?.facebook ?? null,
-            instagram: card.social_links?.instagram ?? null,
-            whatsapp: card.social_links?.whatsapp ?? null,
-          },
-        });
-        setEditing(true);
-      }
-    } catch (err) {
-      setReplaceError(err instanceof Error ? err.message : '更換圖檔失敗');
-    } finally {
-      setReplacingImage(false);
-    }
-  };
-
-  const handleReplaceFileChange = (files: FileList | null) => {
-    const file = files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setReplaceCropSrc(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleReplaceLiveCapture = (payload: LiveCapturePayload) => {
-    setReplaceCameraOpen(false);
-    if (payload.warped) {
-      void commitReplacedImage(payload.warped);
-    } else if (payload.rawDataUrl) {
-      setReplaceCropSrc(payload.rawDataUrl);
+    const extracted = await onReplaceCardImage(
+      card.id,
+      result.blob,
+      result.dataUrl,
+      side,
+      reanalyze
+    );
+    setPreviewSide(side);
+    if (extracted) {
+      setEditDraft({
+        full_name: extracted.full_name || card.full_name || '',
+        english_name: extracted.english_name || card.english_name || '',
+        nickname: card.nickname ?? '',
+        titles: (extracted.titles.length > 0 ? extracted.titles : card.titles).join(', '),
+        department: extracted.department || card.department || '',
+        company_name: extracted.company_name || card.company_name || '',
+        company_sort_name: card.company_sort_name ?? '',
+        company_tax_id: extracted.company_tax_id || card.company_tax_id || '',
+        phones: (extracted.phones.length > 0 ? extracted.phones : card.phones).map((p) => ({
+          ...p,
+          label: p.label ?? '',
+        })),
+        emails: extracted.emails.length > 0 ? extracted.emails : card.emails,
+        website: extracted.website || card.website || '',
+        address: extracted.address || card.address || '',
+        extra_addresses: (card.extra_addresses ?? []).map((a) => ({ ...a })),
+        met_at: card.met_at ?? '',
+        industry_category: extracted.industry_category || card.industry_category || '',
+        referrer_id: card.referrer_id ?? '',
+        birthday: card.birthday ?? '',
+        birthday_year_known: card.birthday_year_known ?? true,
+        personal_preferences: card.personal_preferences ?? '',
+        memo: card.memo ?? '',
+        social_links: {
+          line: extracted.social_links?.line || card.social_links?.line || null,
+          wechat: extracted.social_links?.wechat || card.social_links?.wechat || null,
+          linkedin: extracted.social_links?.linkedin || card.social_links?.linkedin || null,
+          facebook: card.social_links?.facebook ?? null,
+          instagram: card.social_links?.instagram ?? null,
+          whatsapp: card.social_links?.whatsapp ?? null,
+        },
+      });
+      setEditing(true);
     }
   };
 
@@ -593,578 +552,41 @@ export function CardDetail({
     Boolean(activeAddress);
 
   // =========================================================================
-  // 編輯模式：頂部原圖固定釘選對照 ＋ 極簡行內輸入表單（對齊參考圖 2 & 3）
+  // 編輯模式（已獨立拆分為 CardEditView + CardImageReplaceModal 模組）
   // =========================================================================
   if (editing) {
-    const editImageUrl =
-      previewSide === 'back' && card.back_image_url
-        ? card.back_image_url
-        : card.front_image_url ?? null;
-
-    const inlineInputCls =
-      'w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-white dark:placeholder:text-zinc-500';
-
     return (
-      <main className="flex h-full flex-col overflow-hidden bg-[#f5f5f7] dark:bg-[#0b0b0d]">
-        {/* 頂部固定操作列：取消 | 編輯名片 | 保存 */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#141417]">
-          <button
-            type="button"
-            disabled={savingEdit}
-            onClick={() => {
-              setEditError(null);
-              setEditing(false);
-            }}
-            className="text-sm font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50 dark:text-zinc-300 dark:hover:text-white cursor-pointer"
-          >
-            取消
-          </button>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">編輯名片</h2>
-          <button
-            type="button"
-            disabled={savingEdit}
-            onClick={() => void handleSaveEdit()}
-            className="inline-flex items-center gap-1 rounded-full bg-sky-500 px-4 py-1.5 text-sm font-bold text-white shadow-xs hover:bg-sky-600 disabled:opacity-55 cursor-pointer"
-          >
-            {savingEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            保存
-          </button>
-        </div>
-
-        {/* 固定釘選在頂部的原圖對照區（下方表單捲動時，原圖常駐不動！） */}
-        {editImageUrl && (
-          <div className="shrink-0 border-b border-slate-200/80 bg-[#111114] px-4 py-2.5 dark:border-white/10">
-            <div className="mx-auto max-w-2xl">
-              <div
-                onTouchStart={handleHeroTouchStart}
-                onTouchMove={handleHeroTouchMove}
-                onTouchEnd={handleHeroTouchEnd}
-                className="relative overflow-hidden rounded-xl bg-black/80 touch-pan-y"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (justSwipedRef.current) return;
-                    setLightboxOpen(true);
-                  }}
-                  className="block w-full h-[170px] sm:h-[205px] cursor-zoom-in"
-                >
-                  <img
-                    src={editImageUrl}
-                    alt="名片對照原圖"
-                    style={{
-                      transform: heroSwipeOffset ? `translateX(${heroSwipeOffset}px)` : undefined,
-                      transition: heroSwipeOffset ? 'none' : 'transform 200ms ease-out',
-                    }}
-                    className="h-full w-full object-contain"
-                  />
-                </button>
-
-                {/* 原圖浮動小操作（切換正反面 / 放大） */}
-                <div className="absolute right-2 bottom-2 flex items-center gap-1.5">
-                  {card.back_image_url && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewSide((s) => (s === 'front' ? 'back' : 'front'))}
-                      className="inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 cursor-pointer"
-                    >
-                      <FlipHorizontal2 className="h-3 w-3" />
-                      {previewSide === 'front' ? '看背面' : '看正面'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setLightboxOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur hover:bg-black/85 cursor-pointer"
-                  >
-                    <Expand className="h-3 w-3" />
-                    放大
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 下方獨立捲動的極簡行內表單 */}
-        <form
-          onSubmit={(e) => void handleSaveEdit(e)}
-          className="flex-1 overflow-y-auto px-4 pt-4 pb-28 sm:px-6"
-        >
-          <div className="mx-auto max-w-2xl space-y-4">
-            {editError && (
-              <div className="flex items-center gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-300">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{editError}</span>
-              </div>
-            )}
-
-            {/* 1. 姓名 / 英文名 / 暱稱 */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  姓名
-                </span>
-                <input
-                  value={editDraft.full_name}
-                  onChange={(e) => setEditDraft({ ...editDraft, full_name: e.target.value })}
-                  placeholder="輸入中文姓名"
-                  className={inlineInputCls}
-                />
-              </div>
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  英文名
-                </span>
-                <input
-                  value={editDraft.english_name}
-                  onChange={(e) => setEditDraft({ ...editDraft, english_name: e.target.value })}
-                  placeholder="例：Crystal Kuo"
-                  className={inlineInputCls}
-                />
-              </div>
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  暱稱
-                </span>
-                <input
-                  value={editDraft.nickname}
-                  onChange={(e) => setEditDraft({ ...editDraft, nickname: e.target.value })}
-                  placeholder="例：陳董、阿明哥"
-                  className={inlineInputCls}
-                />
-              </div>
-            </div>
-
-            {/* 2. 聯絡電話（對齊參考圖 2 藍色左標 ＋ 行內輸入 ＋ 添加電話） */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
-              {editDraft.phones.map((ph, idx) => (
-                <div key={idx} className="px-4 py-2.5 space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={ph.type}
-                      onChange={(e) => {
-                        const next = [...editDraft.phones];
-                        next[idx] = { ...next[idx], type: e.target.value as PhoneType };
-                        setEditDraft({ ...editDraft, phones: next });
-                      }}
-                      className="w-20 shrink-0 appearance-none bg-transparent text-xs font-bold text-sky-600 focus:outline-none dark:text-sky-400 cursor-pointer"
-                    >
-                      <option value="mobile" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">手機</option>
-                      <option value="office" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">工作電話</option>
-                      <option value="fax" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">工作傳真</option>
-                      <option value="other" className="bg-white text-slate-900 dark:bg-[#18181b] dark:text-white">其他電話</option>
-                    </select>
-                    <input
-                      value={ph.number}
-                      onChange={(e) => {
-                        const next = [...editDraft.phones];
-                        next[idx] = { ...next[idx], number: e.target.value };
-                        setEditDraft({ ...editDraft, phones: next });
-                      }}
-                      placeholder="電話號碼"
-                      className={`${inlineInputCls} font-mono`}
-                    />
-                    <input
-                      value={ph.ext ?? ''}
-                      onChange={(e) => {
-                        const next = [...editDraft.phones];
-                        next[idx] = { ...next[idx], ext: e.target.value || null };
-                        setEditDraft({ ...editDraft, phones: next });
-                      }}
-                      placeholder="#分機"
-                      className="w-16 shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-xs font-mono text-slate-700 focus:outline-none dark:bg-white/5 dark:text-zinc-300"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditDraft({
-                          ...editDraft,
-                          phones: editDraft.phones.filter((_, i) => i !== idx),
-                        })
-                      }
-                      className="rounded-lg p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-2 pl-[88px]">
-                    <input
-                      value={ph.label ?? ''}
-                      onChange={(e) => {
-                        const next = [...editDraft.phones];
-                        next[idx] = { ...next[idx], label: e.target.value };
-                        setEditDraft({ ...editDraft, phones: next });
-                      }}
-                      placeholder="自訂標註（選填，例：秘書專線、總機）"
-                      className="w-full bg-transparent text-[11px] text-slate-500 placeholder:text-slate-400 focus:outline-none dark:text-zinc-400"
-                    />
-                  </div>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() =>
-                  setEditDraft({
-                    ...editDraft,
-                    phones: [
-                      ...editDraft.phones,
-                      { type: 'mobile', number: '', ext: null, label: '' },
-                    ],
-                  })
-                }
-                className="flex w-full items-center gap-2.5 px-4 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:text-zinc-200 dark:hover:bg-white/[0.03] cursor-pointer"
-              >
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-white">
-                  <Plus className="h-3.5 w-3.5" />
-                </span>
-                添加電話
-              </button>
-            </div>
-
-            {/* 3. 電子信箱（藍色左標 ＋ 添加信箱） */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
-              {editDraft.emails.map((em, idx) => (
-                <div key={idx} className="flex items-center gap-2 px-4 py-3">
-                  <span className="w-20 shrink-0 text-xs font-bold text-sky-600 dark:text-sky-400">
-                    {idx === 0 ? '工作信箱' : `信箱 ${idx + 1}`}
-                  </span>
-                  <input
-                    type="email"
-                    value={em}
-                    onChange={(e) => {
-                      const next = [...editDraft.emails];
-                      next[idx] = e.target.value;
-                      setEditDraft({ ...editDraft, emails: next });
-                    }}
-                    placeholder="name@company.com"
-                    className={inlineInputCls}
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditDraft({
-                        ...editDraft,
-                        emails: editDraft.emails.filter((_, i) => i !== idx),
-                      })
-                    }
-                    className="rounded-lg p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() =>
-                  setEditDraft({ ...editDraft, emails: [...editDraft.emails, ''] })
-                }
-                className="flex w-full items-center gap-2.5 px-4 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:text-zinc-200 dark:hover:bg-white/[0.03] cursor-pointer"
-              >
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-white">
-                  <Plus className="h-3.5 w-3.5" />
-                </span>
-                添加信箱
-              </button>
-            </div>
-
-            {/* 4. 公司 / 部門 / 職位 / 統編 */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  公司
-                </span>
-                <input
-                  value={editDraft.company_name}
-                  onChange={(e) => setEditDraft({ ...editDraft, company_name: e.target.value })}
-                  placeholder="公司或商號名稱"
-                  className={inlineInputCls}
-                />
-              </div>
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  部門
-                </span>
-                <input
-                  value={editDraft.department}
-                  onChange={(e) => setEditDraft({ ...editDraft, department: e.target.value })}
-                  placeholder="部門名稱"
-                  className={inlineInputCls}
-                />
-              </div>
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  職位
-                </span>
-                <input
-                  value={editDraft.titles}
-                  onChange={(e) => setEditDraft({ ...editDraft, titles: e.target.value })}
-                  placeholder="多職稱請用逗號分隔"
-                  className={inlineInputCls}
-                />
-              </div>
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  統一編號
-                </span>
-                <input
-                  value={editDraft.company_tax_id}
-                  onChange={(e) => setEditDraft({ ...editDraft, company_tax_id: e.target.value })}
-                  maxLength={8}
-                  placeholder="8 碼統一編號"
-                  className={`${inlineInputCls} font-mono`}
-                />
-              </div>
-            </div>
-
-            {/* 5. 地址 ＋ 添加地址 */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-white/10 dark:bg-[#18181b] dark:divide-white/5">
-              <div className="flex items-center gap-3 px-4 py-3">
-                <span className="w-20 shrink-0 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                  主要地址
-                </span>
-                <input
-                  value={editDraft.address}
-                  onChange={(e) => setEditDraft({ ...editDraft, address: e.target.value })}
-                  placeholder="公司或聯絡地址"
-                  className={inlineInputCls}
-                />
-              </div>
-              {editDraft.extra_addresses.map((addr, idx) => (
-                <div key={idx} className="flex items-center gap-2 px-4 py-2.5">
-                  <input
-                    value={addr.label}
-                    onChange={(e) => {
-                      const next = [...editDraft.extra_addresses];
-                      next[idx] = { ...next[idx], label: e.target.value };
-                      setEditDraft({ ...editDraft, extra_addresses: next });
-                    }}
-                    placeholder="標註"
-                    className="w-20 shrink-0 bg-transparent text-xs font-bold text-sky-600 focus:outline-none dark:text-sky-400"
-                  />
-                  <input
-                    value={addr.address}
-                    onChange={(e) => {
-                      const next = [...editDraft.extra_addresses];
-                      next[idx] = { ...next[idx], address: e.target.value };
-                      setEditDraft({ ...editDraft, extra_addresses: next });
-                    }}
-                    placeholder="完整地址"
-                    className={inlineInputCls}
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditDraft({
-                        ...editDraft,
-                        extra_addresses: editDraft.extra_addresses.filter((_, i) => i !== idx),
-                      })
-                    }
-                    className="rounded-lg p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() =>
-                  setEditDraft({
-                    ...editDraft,
-                    extra_addresses: [
-                      ...editDraft.extra_addresses,
-                      { label: '分處', address: '' },
-                    ],
-                  })
-                }
-                className="flex w-full items-center gap-2.5 px-4 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:text-zinc-200 dark:hover:bg-white/[0.03] cursor-pointer"
-              >
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-white">
-                  <Plus className="h-3.5 w-3.5" />
-                </span>
-                添加地址
-              </button>
-            </div>
-
-            {/* 6. 在名片夾中使用此公司名排序（對應圖 3 優化 6） */}
-            <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#18181b]">
-              <p className="text-[11px] font-medium text-slate-400 dark:text-zinc-500">
-                在名片夾中使用此公司名排序
-              </p>
-              <input
-                value={editDraft.company_sort_name}
-                onChange={(e) =>
-                  setEditDraft({ ...editDraft, company_sort_name: e.target.value })
-                }
-                placeholder={
-                  editDraft.company_name
-                    ? `留空則使用「${editDraft.company_name}」；可填簡稱如：昇恆昌`
-                    : '輸入排序簡稱（選填）'
-                }
-                className="mt-1 w-full bg-transparent text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-white dark:placeholder:text-zinc-500"
-              />
-            </div>
-
-            {/* 7. 漸進展開：添加更多資訊（網站、社群、認識場合、產業、引薦人、生日、喜好、備註） */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white dark:border-white/10 dark:bg-[#18181b]">
-              <button
-                type="button"
-                onClick={() => setEditShowMore((v) => !v)}
-                className="flex w-full items-center justify-between px-4 py-3.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:text-zinc-200 dark:hover:bg-white/[0.03] cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-white">
-                    <Plus className="h-3.5 w-3.5" />
-                  </span>
-                  添加更多資訊（社群、生日、喜好、備註）
-                </span>
-                {editShowMore ? (
-                  <ChevronUp className="h-4 w-4 text-slate-400" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-slate-400" />
-                )}
-              </button>
-
-              {editShowMore && (
-                <div className="border-t border-slate-100 p-4 space-y-3.5 dark:border-white/10">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <label className="block text-xs">
-                      <span className="font-medium text-slate-500 dark:text-zinc-400">網站</span>
-                      <input
-                        value={editDraft.website}
-                        onChange={(e) => setEditDraft({ ...editDraft, website: e.target.value })}
-                        placeholder="https://..."
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                      />
-                    </label>
-                    <label className="block text-xs">
-                      <span className="font-medium text-slate-500 dark:text-zinc-400">認識場合</span>
-                      <input
-                        value={editDraft.met_at}
-                        onChange={(e) => setEditDraft({ ...editDraft, met_at: e.target.value })}
-                        placeholder="例：扶輪社例會、商展"
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                      />
-                    </label>
-                    <label className="block text-xs">
-                      <span className="font-medium text-slate-500 dark:text-zinc-400">產業分類</span>
-                      <input
-                        value={editDraft.industry_category}
-                        onChange={(e) =>
-                          setEditDraft({ ...editDraft, industry_category: e.target.value })
-                        }
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                      />
-                    </label>
-                    <label className="block text-xs">
-                      <span className="font-medium text-slate-500 dark:text-zinc-400">引薦人</span>
-                      <select
-                        value={editDraft.referrer_id}
-                        onChange={(e) =>
-                          setEditDraft({ ...editDraft, referrer_id: e.target.value })
-                        }
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                      >
-                        <option value="">無引薦人</option>
-                        {otherCards.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.full_name || c.english_name}（{c.company_name || '無公司'}）
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block text-xs">
-                      <span className="font-medium text-slate-500 dark:text-zinc-400">生日</span>
-                      <input
-                        type="date"
-                        value={editDraft.birthday}
-                        onChange={(e) => setEditDraft({ ...editDraft, birthday: e.target.value })}
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                      />
-                      <span className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
-                        <input
-                          type="checkbox"
-                          checked={!editDraft.birthday_year_known}
-                          onChange={(e) =>
-                            setEditDraft({
-                              ...editDraft,
-                              birthday_year_known: !e.target.checked,
-                            })
-                          }
-                        />
-                        僅記錄月／日
-                      </span>
-                    </label>
-                    <label className="block text-xs">
-                      <span className="font-medium text-slate-500 dark:text-zinc-400">
-                        個人喜好與送禮禁忌
-                      </span>
-                      <input
-                        value={editDraft.personal_preferences}
-                        onChange={(e) =>
-                          setEditDraft({ ...editDraft, personal_preferences: e.target.value })
-                        }
-                        placeholder="例：偏好烏龍茶、不喝酒、吃素"
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                      />
-                    </label>
-                  </div>
-
-                  <SocialLinksEditor
-                    value={editDraft.social_links}
-                    onChange={(next) => setEditDraft({ ...editDraft, social_links: next })}
-                  />
-
-                  <label className="block text-xs">
-                    <span className="font-medium text-slate-500 dark:text-zinc-400">置頂備註</span>
-                    <textarea
-                      rows={3}
-                      value={editDraft.memo}
-                      onChange={(e) => setEditDraft({ ...editDraft, memo: e.target.value })}
-                      placeholder="記錄重要人脈背景、合作細節或提醒事項"
-                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-white/10 dark:bg-[#111114] dark:text-white"
-                    />
-                  </label>
-                </div>
-              )}
-            </div>
-
-            {/* 8. 添加／更換背面（對應圖 3） */}
-            {onReplaceCardImage && (
-              <button
-                type="button"
-                onClick={() => {
-                  setReplaceSide(card.front_image_url ? 'back' : 'front');
-                  setReplaceError(null);
-                  setReplaceReanalyze(false);
-                  setReplaceModalOpen(true);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-[#18181b] dark:text-zinc-200 dark:hover:bg-white/[0.04] cursor-pointer"
-              >
-                <Camera className="h-4 w-4 text-sky-500" />
-                {card.back_image_url
-                  ? '更換名片正面／背面圖檔'
-                  : card.front_image_url
-                    ? '添加背面名片圖檔'
-                    : '補拍／上傳名片圖檔'}
-              </button>
-            )}
-
-            {/* 9. 底部全寬紅色「刪除名片」按鈕 */}
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm(`確定要刪除「${displayName}」的名片嗎？`)) {
-                  void onDeleteCard(card.id);
-                }
-              }}
-              className="w-full rounded-2xl bg-rose-500 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-rose-600 transition cursor-pointer"
-            >
-              刪除名片
-            </button>
-          </div>
-        </form>
-
+      <>
+        <CardEditView
+          card={card}
+          otherCards={otherCards}
+          displayName={displayName}
+          draft={editDraft}
+          saving={savingEdit}
+          error={editError}
+          previewSide={previewSide}
+          heroSwipeOffset={heroSwipeOffset}
+          hasReplaceHandler={Boolean(onReplaceCardImage)}
+          onDraftChange={setEditDraft}
+          onPreviewSideChange={setPreviewSide}
+          onHeroTouchStart={handleHeroTouchStart}
+          onHeroTouchMove={handleHeroTouchMove}
+          onHeroTouchEnd={handleHeroTouchEnd}
+          onOpenLightbox={() => {
+            if (justSwipedRef.current) return;
+            setLightboxOpen(true);
+          }}
+          onOpenReplaceImage={(side) => {
+            setReplaceSide(side);
+            setReplaceModalOpen(true);
+          }}
+          onSave={handleSaveEdit}
+          onCancel={() => {
+            setEditError(null);
+            setEditing(false);
+          }}
+          onDelete={() => onDeleteCard(card.id)}
+        />
         {lightboxOpen && (
           <ImageLightbox
             frontUrl={card.front_image_url}
@@ -1175,139 +597,15 @@ export function CardDetail({
             onClose={() => setLightboxOpen(false)}
           />
         )}
-
-        {/* 更換／補拍名片圖檔彈窗（編輯模式內也直接可用） */}
-        {replaceModalOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center sm:p-4"
-            onClick={() => !replacingImage && setReplaceModalOpen(false)}
-          >
-            <div
-              className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 pb-8 shadow-2xl sm:rounded-3xl sm:pb-5 dark:border-white/10 dark:bg-[#1c1c1e]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-white/10">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  更換／補拍名片圖檔
-                </h3>
-                <button
-                  type="button"
-                  disabled={replacingImage}
-                  onClick={() => {
-                    setReplaceCropSrc(null);
-                    setReplaceModalOpen(false);
-                  }}
-                  className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              {replaceError && (
-                <div className="mb-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                  {replaceError}
-                </div>
-              )}
-
-              {replaceCropSrc ? (
-                <PerspectiveCropper
-                  imageSrc={replaceCropSrc}
-                  sideLabel={replaceSide === 'front' ? '名片正面' : '名片背面'}
-                  onCancel={() => setReplaceCropSrc(null)}
-                  onConfirm={(result) => void commitReplacedImage(result)}
-                />
-              ) : (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1 dark:bg-white/5">
-                    <button
-                      type="button"
-                      onClick={() => setReplaceSide('front')}
-                      className={`min-h-[42px] rounded-xl text-sm font-bold transition cursor-pointer ${
-                        replaceSide === 'front'
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2c2c30] dark:text-white'
-                          : 'text-slate-500 dark:text-zinc-400'
-                      }`}
-                    >
-                      名片正面
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReplaceSide('back')}
-                      className={`min-h-[42px] rounded-xl text-sm font-bold transition cursor-pointer ${
-                        replaceSide === 'back'
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2c2c30] dark:text-white'
-                          : 'text-slate-500 dark:text-zinc-400'
-                      }`}
-                    >
-                      名片背面
-                    </button>
-                  </div>
-
-                  {!isDemoMode && (
-                    <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={replaceReanalyze}
-                        onChange={(e) => setReplaceReanalyze(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600"
-                      />
-                      換圖後重跑 AI 辨識並帶入編輯
-                    </label>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      disabled={replacingImage}
-                      onClick={() => setReplaceCameraOpen(true)}
-                      className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                    >
-                      {replacingImage ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Camera className="h-4 w-4" />
-                      )}
-                      即時抓邊拍照
-                    </button>
-                    <button
-                      type="button"
-                      disabled={replacingImage}
-                      onClick={() => replaceFileInputRef.current?.click()}
-                      className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-white/15 dark:bg-white/10 dark:text-white cursor-pointer"
-                    >
-                      <ImageIcon className="h-4 w-4" />
-                      從相簿選取
-                    </button>
-                  </div>
-
-                  <input
-                    ref={replaceFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      handleReplaceFileChange(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {replaceCameraOpen && (
-          <LiveCameraScanner
-            sideLabel={replaceSide === 'front' ? '名片正面' : '名片背面'}
-            onCapture={handleReplaceLiveCapture}
-            onClose={() => setReplaceCameraOpen(false)}
-            onFallbackUpload={() => {
-              setReplaceCameraOpen(false);
-              replaceFileInputRef.current?.click();
-            }}
-          />
-        )}
-      </main>
+        <CardImageReplaceModal
+          key={`${card.id}-${replaceSide}-${replaceModalOpen ? 'open' : 'closed'}`}
+          isOpen={replaceModalOpen}
+          initialSide={replaceSide}
+          isDemoMode={isDemoMode}
+          onCommitImage={commitReplacedImage}
+          onClose={() => setReplaceModalOpen(false)}
+        />
+      </>
     );
   }
 
@@ -1547,8 +845,6 @@ export function CardDetail({
                     type="button"
                     onClick={() => {
                       setReplaceSide(previewSide);
-                      setReplaceError(null);
-                      setReplaceReanalyze(false);
                       setReplaceModalOpen(true);
                     }}
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300 cursor-pointer"
@@ -1576,8 +872,6 @@ export function CardDetail({
               type="button"
               onClick={() => {
                 setReplaceSide('front');
-                setReplaceError(null);
-                setReplaceReanalyze(false);
                 setReplaceModalOpen(true);
               }}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-3 text-xs font-semibold text-sky-600 hover:border-sky-400 hover:bg-sky-50/40 dark:border-white/15 dark:bg-[#18181b] dark:text-sky-300 cursor-pointer"
@@ -1722,8 +1016,6 @@ export function CardDetail({
                         onClick={() => {
                           setMoreMenuOpen(false);
                           setReplaceSide(previewSide);
-                          setReplaceError(null);
-                          setReplaceReanalyze(false);
                           setReplaceModalOpen(true);
                         }}
                         className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 dark:text-zinc-200 dark:hover:bg-white/10 cursor-pointer"
@@ -2538,137 +1830,15 @@ export function CardDetail({
         />
       )}
 
-      {/* 建檔後更換／補拍名片圖檔彈窗 */}
-      {replaceModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center sm:p-4"
-          onClick={() => !replacingImage && setReplaceModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 pb-8 shadow-2xl sm:rounded-3xl sm:pb-5 dark:border-white/10 dark:bg-[#1c1c1e]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-white/10">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                更換／補拍名片圖檔
-              </h3>
-              <button
-                type="button"
-                disabled={replacingImage}
-                onClick={() => {
-                  setReplaceCropSrc(null);
-                  setReplaceModalOpen(false);
-                }}
-                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {replaceError && (
-              <div className="mb-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {replaceError}
-              </div>
-            )}
-
-            {replaceCropSrc ? (
-              <PerspectiveCropper
-                imageSrc={replaceCropSrc}
-                sideLabel={replaceSide === 'front' ? '名片正面' : '名片背面'}
-                onCancel={() => setReplaceCropSrc(null)}
-                onConfirm={(result) => void commitReplacedImage(result)}
-              />
-            ) : (
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1 dark:bg-white/5">
-                  <button
-                    type="button"
-                    onClick={() => setReplaceSide('front')}
-                    className={`min-h-[42px] rounded-xl text-sm font-bold transition cursor-pointer ${
-                      replaceSide === 'front'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2c2c30] dark:text-white'
-                        : 'text-slate-500 dark:text-zinc-400'
-                    }`}
-                  >
-                    名片正面
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReplaceSide('back')}
-                    className={`min-h-[42px] rounded-xl text-sm font-bold transition cursor-pointer ${
-                      replaceSide === 'back'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2c2c30] dark:text-white'
-                        : 'text-slate-500 dark:text-zinc-400'
-                    }`}
-                  >
-                    名片背面
-                  </button>
-                </div>
-
-                {!isDemoMode && (
-                  <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={replaceReanalyze}
-                      onChange={(e) => setReplaceReanalyze(e.target.checked)}
-                      className="rounded border-slate-300 text-indigo-600"
-                    />
-                    換圖後重跑 AI 辨識並帶入編輯
-                  </label>
-                )}
-
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    disabled={replacingImage}
-                    onClick={() => setReplaceCameraOpen(true)}
-                    className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    {replacingImage ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Camera className="h-4 w-4" />
-                    )}
-                    即時抓邊拍照
-                  </button>
-                  <button
-                    type="button"
-                    disabled={replacingImage}
-                    onClick={() => replaceFileInputRef.current?.click()}
-                    className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-white/15 dark:bg-white/10 dark:text-white cursor-pointer"
-                  >
-                    <ImageIcon className="h-4 w-4" />
-                    從相簿選取
-                  </button>
-                </div>
-
-                <input
-                  ref={replaceFileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    handleReplaceFileChange(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {replaceCameraOpen && (
-        <LiveCameraScanner
-          sideLabel={replaceSide === 'front' ? '名片正面' : '名片背面'}
-          onCapture={handleReplaceLiveCapture}
-          onClose={() => setReplaceCameraOpen(false)}
-          onFallbackUpload={() => {
-            setReplaceCameraOpen(false);
-            replaceFileInputRef.current?.click();
-          }}
-        />
-      )}
+      {/* 建檔後更換／補拍名片圖檔彈窗（獨立元件） */}
+      <CardImageReplaceModal
+        key={`${card.id}-${replaceSide}-${replaceModalOpen ? 'open' : 'closed'}`}
+        isOpen={replaceModalOpen}
+        initialSide={replaceSide}
+        isDemoMode={isDemoMode}
+        onCommitImage={commitReplacedImage}
+        onClose={() => setReplaceModalOpen(false)}
+      />
     </main>
   );
 }

@@ -29,8 +29,6 @@ interface HomeViewProps {
   alertCount: number;
   onQuickSearch: (keyword: string) => void;
   onOpenNotifications: () => void;
-  onOpenVoiceMemo?: () => void;
-  onOpenQuickScan?: () => void;
   onEditProfile: (profile: MyProfile | null) => void;
   onShareProfile: (profile: MyProfile, mode: 'qr' | 'share') => void;
   onGoToFolder: (preset?: { starred?: boolean; needs_review?: boolean; tag_id?: string }) => void;

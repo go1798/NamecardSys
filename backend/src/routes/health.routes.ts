@@ -25,16 +25,22 @@ healthRouter.get(
   '/',
   asyncHandler(async (_req, res) => {
     const db = await checkDbHealth();
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.status(db.ok ? 200 : 503).json({
       status: db.ok ? 'ok' : 'degraded',
       service: 'NCS鑫雲人脈系統 API',
       timestamp: new Date().toISOString(),
-      database: db,
-      ai_configured: geminiVisionService.isConfigured(),
-      gemini_model: env.GEMINI_MODEL,
-      storage_driver: env.STORAGE_DRIVER,
       auth_enabled: true,
       multi_user: true,
+      ...(env.NODE_ENV !== 'production'
+        ? {
+            database: db,
+            ai_configured: geminiVisionService.isConfigured(),
+            gemini_model: env.GEMINI_MODEL,
+            storage_driver: env.STORAGE_DRIVER,
+          }
+        : {}),
     });
   })
 );

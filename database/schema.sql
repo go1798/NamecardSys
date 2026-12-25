@@ -31,10 +31,14 @@ CREATE TABLE IF NOT EXISTS users (
   ai_scan_count       INTEGER NOT NULL DEFAULT 0,
   ai_scan_month       VARCHAR(7) NOT NULL DEFAULT TO_CHAR(NOW(), 'YYYY-MM'),
   webhook_url         TEXT,
+  token_version       INTEGER NOT NULL DEFAULT 1,
   last_login_at       TIMESTAMPTZ,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 既有資料庫無痛升級欄位（防盜帳 Token 版本號）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
 
 DROP TRIGGER IF EXISTS trg_users_updated_at ON users;
 CREATE TRIGGER trg_users_updated_at

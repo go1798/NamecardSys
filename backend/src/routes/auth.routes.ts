@@ -3,8 +3,10 @@ import { z } from 'zod';
 import {
   extractTokenFromRequest,
   getCachedActiveUser,
+  getCachedAuthSnapshot,
   invalidateAuthUserCache,
   issueUserToken,
+  isTokenVersionValid,
   parseUserToken,
   requireAdmin,
   requireAuth,
@@ -14,9 +16,11 @@ import { cardService } from '../services/card.service.js';
 import { profileService } from '../services/profile.service.js';
 import { geminiVisionService } from '../services/geminiVision.service.js';
 import {
+  assertSafeWebhookUrl,
   checkLoginLockout,
   clearLoginFailure,
   createRateLimiter,
+  getClientIp,
   recordLoginFailure,
 } from '../middleware/security.js';
 import { asyncHandler, HttpError } from '../middleware/errorHandler.js';
@@ -118,17 +122,23 @@ authRouter.get(
     const parsed = parseUserToken(token);
     const rpId = typeof req.query.rp_id === 'string' ? req.query.rp_id.trim() : undefined;
 
-    // 1. 平行取得已快取用戶、資安設定與 WebAuthn 輕量計數（已持有效 Token 時略過 users 存在檢查）
-    const [credCount, currentUser, securitySettings] = await Promise.all([
+    // 1. 平行取得已快取用戶（含 token_version）、資安設定與 WebAuthn 輕量計數
+    const [credCount, authSnap, securitySettings] = await Promise.all([
       webAuthnService.countCredentials(rpId).catch(() => 0),
-      parsed ? getCachedActiveUser(parsed.userId).catch(() => null) : Promise.resolve(null),
+      parsed ? getCachedAuthSnapshot(parsed.userId).catch(() => null) : Promise.resolve(null),
       userService.getSecuritySettings().catch(() => ({
         anti_copy_enabled: false,
         watermark_enabled: false,
       })),
     ]);
 
-    const activeUser = currentUser && currentUser.is_active ? currentUser : null;
+    const activeUser =
+      authSnap &&
+      authSnap.user.is_active &&
+      parsed &&
+      isTokenVersionValid(parsed, authSnap.tokenVersion)
+        ? authSnap.user
+        : null;
 
     if (!activeUser) {
       const hasAnyUser = await userService.hasAnyUser().catch(() => true);
@@ -185,17 +195,23 @@ authRouter.get(
     const parsed = parseUserToken(token);
     const rpId = typeof req.query.rp_id === 'string' ? req.query.rp_id.trim() : undefined;
 
-    const [hasAnyUser, credCount, currentUser, securitySettings] = await Promise.all([
+    const [hasAnyUser, credCount, authSnap, securitySettings] = await Promise.all([
       parsed ? Promise.resolve(true) : userService.hasAnyUser().catch(() => true),
       webAuthnService.countCredentials(rpId).catch(() => 0),
-      parsed ? getCachedActiveUser(parsed.userId).catch(() => null) : Promise.resolve(null),
+      parsed ? getCachedAuthSnapshot(parsed.userId).catch(() => null) : Promise.resolve(null),
       userService.getSecuritySettings().catch(() => ({
         anti_copy_enabled: false,
         watermark_enabled: false,
       })),
     ]);
 
-    const activeUser = currentUser && currentUser.is_active ? currentUser : null;
+    const activeUser =
+      authSnap &&
+      authSnap.user.is_active &&
+      parsed &&
+      isTokenVersionValid(parsed, authSnap.tokenVersion)
+        ? authSnap.user
+        : null;
 
     res.json({
       auth_enabled: true,
@@ -244,8 +260,9 @@ authRouter.post(
   authRateLimit,
   asyncHandler(async (req, res) => {
     const { email, password } = loginSchema.parse(req.body);
+    const clientIp = getClientIp(req);
 
-    const lock = checkLoginLockout(email);
+    const lock = checkLoginLockout(email, clientIp);
     if (lock.locked) {
       throw new HttpError(
         429,
@@ -253,9 +270,9 @@ authRouter.post(
       );
     }
 
-    const user = await userService.authenticate(email, password);
-    if (!user) {
-      const failState = recordLoginFailure(email);
+    const authResult = await userService.authenticate(email, password);
+    if (!authResult) {
+      const failState = recordLoginFailure(email, clientIp);
       void auditService.record({
         userEmail: email.toLowerCase(),
         action: 'login_failed',
@@ -270,7 +287,8 @@ authRouter.post(
       );
     }
 
-    clearLoginFailure(email);
+    const { user, tokenVersion } = authResult;
+    clearLoginFailure(email, clientIp);
     void auditService.record({
       userId: user.id,
       userEmail: user.email,
@@ -280,7 +298,7 @@ authRouter.post(
     });
     res.json({
       ok: true,
-      token: issueUserToken(user.id, user.role),
+      token: issueUserToken(user.id, user.role, tokenVersion),
       user,
     });
   })
@@ -304,6 +322,13 @@ authRouter.patch(
   requireAuth,
   asyncHandler(async (req, res) => {
     const payload = updateMeSchema.parse(req.body);
+    if (payload.webhook_url) {
+      try {
+        payload.webhook_url = await assertSafeWebhookUrl(payload.webhook_url);
+      } catch (err) {
+        throw new HttpError(400, err instanceof Error ? err.message : 'Webhook 網址不安全');
+      }
+    }
     const updated = await userService.updateProfileSettings(req.authUser!.id, payload);
     invalidateAuthUserCache(req.authUser!.id);
     res.json({ user: updated });
@@ -316,7 +341,11 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const { current_password, new_password } = changePasswordSchema.parse(req.body);
     try {
-      await userService.changePassword(req.authUser!.id, current_password, new_password);
+      const nextTokenVersion = await userService.changePassword(
+        req.authUser!.id,
+        current_password,
+        new_password
+      );
       invalidateAuthUserCache(req.authUser!.id);
       void auditService.record({
         userId: req.authUser!.id,
@@ -324,10 +353,73 @@ authRouter.post(
         action: 'change_password',
         req,
       });
-      res.json({ ok: true });
+      // 回傳最新 token_version 的憑證供當前裝置無縫續用，所有其他舊裝置立即失效
+      res.json({
+        ok: true,
+        token: issueUserToken(req.authUser!.id, req.authUser!.role, nextTokenVersion),
+      });
     } catch (err) {
       throw new HttpError(400, err instanceof Error ? err.message : '修改密碼失敗');
     }
+  })
+);
+
+/**
+ * POST /api/auth/logout-all
+ * 防盜帳一鍵踢除所有已登入裝置（遞增 token_version，讓所有舊 Token 瞬間失效）
+ */
+authRouter.post(
+  '/logout-all',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const keepCurrent = Boolean(req.body?.keep_current);
+    const nextVersion = await userService.bumpTokenVersion(req.authUser!.id);
+    invalidateAuthUserCache(req.authUser!.id);
+    void auditService.record({
+      userId: req.authUser!.id,
+      userEmail: req.authUser!.email,
+      action: 'logout_all_devices',
+      detail: { keep_current: keepCurrent },
+      req,
+    });
+    res.json({
+      ok: true,
+      ...(keepCurrent
+        ? { token: issueUserToken(req.authUser!.id, req.authUser!.role, nextVersion) }
+        : {}),
+    });
+  })
+);
+
+const securityAlertRateLimit = createRateLimiter({
+  keyPrefix: 'sec_alert',
+  windowMs: 60 * 1000,
+  max: 10,
+});
+
+const securityAlertSchema = z.object({
+  event: z.enum(['watermark_tampered', 'clone_domain_blocked', 'devtools_copy_blocked']),
+  detail: z.record(z.unknown()).optional(),
+});
+
+/**
+ * POST /api/auth/security-alert
+ * 接收前端防竄改浮水印／防盜站守衛異常告警，寫入不可竄改稽核日誌
+ */
+authRouter.post(
+  '/security-alert',
+  requireAuth,
+  securityAlertRateLimit,
+  asyncHandler(async (req, res) => {
+    const parsed = securityAlertSchema.parse(req.body);
+    void auditService.record({
+      userId: req.authUser!.id,
+      userEmail: req.authUser!.email,
+      action: `security_${parsed.event}`,
+      detail: parsed.detail,
+      req,
+    });
+    res.status(202).json({ ok: true });
   })
 );
 
@@ -510,10 +602,11 @@ authRouter.post(
       throw new HttpError(401, '找不到對應的裝置生物辨識憑證');
     }
 
-    const user = await userService.findById(cred.user_id);
-    if (!user || !user.is_active) {
+    const snap = await userService.findAuthSnapshotById(cred.user_id);
+    if (!snap || !snap.user.is_active) {
       throw new HttpError(401, '此生物辨識對應的帳號已停用');
     }
+    const { user, tokenVersion } = snap;
 
     const verification = verifyAssertionSignature({
       publicKeySpkiBase64: cred.public_key_spki,
@@ -539,7 +632,7 @@ authRouter.post(
 
     res.json({
       ok: true,
-      token: issueUserToken(user.id, user.role),
+      token: issueUserToken(user.id, user.role, tokenVersion),
       user,
     });
   })

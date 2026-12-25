@@ -10,7 +10,7 @@ const USER_PUBLIC_COLUMNS_SQL = `
 `;
 
 const USER_AUTH_COLUMNS_SQL = `
-  ${USER_PUBLIC_COLUMNS_SQL}, password_hash
+  ${USER_PUBLIC_COLUMNS_SQL}, password_hash, token_version
 `;
 
 const SETTINGS_CACHE_TTL_MS = 60 * 1000;
@@ -43,6 +43,7 @@ interface RawUserRow {
   ai_scan_count: number;
   ai_scan_month: string;
   webhook_url: string | null;
+  token_version?: number;
   last_login_at: Date | string | null;
   created_at: Date | string;
   card_count?: string;
@@ -170,6 +171,29 @@ export class UserService {
     return res.rows[0] ? mapUser(res.rows[0]) : null;
   }
 
+  public async findAuthSnapshotById(
+    id: string
+  ): Promise<{ user: UserSummary; tokenVersion: number } | null> {
+    const res = await query<RawUserRow>(
+      `SELECT ${USER_PUBLIC_COLUMNS_SQL}, token_version FROM users WHERE id = $1::uuid LIMIT 1`,
+      [id]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      user: mapUser(row),
+      tokenVersion: Number(row.token_version ?? 1),
+    };
+  }
+
+  public async bumpTokenVersion(userId: string): Promise<number> {
+    const res = await query<{ token_version: number }>(
+      `UPDATE users SET token_version = token_version + 1 WHERE id = $1::uuid RETURNING token_version`,
+      [userId]
+    );
+    return Number(res.rows[0]?.token_version ?? 1);
+  }
+
   public async findByEmailWithHash(email: string): Promise<RawUserRow | null> {
     const res = await query<RawUserRow>(
       `SELECT ${USER_AUTH_COLUMNS_SQL} FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
@@ -238,19 +262,25 @@ export class UserService {
     return created;
   }
 
-  public async authenticate(email: string, password: string): Promise<UserSummary | null> {
+  public async authenticate(
+    email: string,
+    password: string
+  ): Promise<{ user: UserSummary; tokenVersion: number } | null> {
     const row = await this.findByEmailWithHash(email);
     if (!row || !row.is_active) return null;
     if (!(await verifyPasswordHashAsync(password, row.password_hash))) return null;
     await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1::uuid`, [row.id]);
-    return mapUser(row);
+    return {
+      user: mapUser(row),
+      tokenVersion: Number(row.token_version ?? 1),
+    };
   }
 
   public async changePassword(
     userId: string,
     currentPassword: string,
     newPassword: string
-  ): Promise<void> {
+  ): Promise<number> {
     const res = await query<{ password_hash: string }>(
       `SELECT password_hash FROM users WHERE id = $1::uuid LIMIT 1`,
       [userId]
@@ -261,7 +291,11 @@ export class UserService {
       throw new Error('目前密碼輸入錯誤');
     }
     const newHash = await hashPasswordAsync(newPassword);
-    await query(`UPDATE users SET password_hash = $1 WHERE id = $2::uuid`, [newHash, userId]);
+    const updated = await query<{ token_version: number }>(
+      `UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2::uuid RETURNING token_version`,
+      [newHash, userId]
+    );
+    return Number(updated.rows[0]?.token_version ?? 2);
   }
 
   public async updateProfileSettings(
@@ -418,6 +452,10 @@ export class UserService {
     if (patch.role !== undefined) {
       values.push(patch.role);
       fields.push(`role = $${values.length}`);
+    }
+    // 停用帳號或變更角色時，立即遞增 token_version 強制踢除所有已登入裝置
+    if (patch.is_active === false || patch.role !== undefined) {
+      fields.push(`token_version = token_version + 1`);
     }
     if (fields.length === 0) return this.findById(targetUserId);
     values.push(targetUserId);

@@ -34,3 +34,19 @@
 .pb-safe {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+
+/* 整站防列印外流（避免 Ctrl/Cmd+P 另存 PDF 竊取名片個資） */
+@media print {
+  .ncs-protected-app {
+    display: none !important;
+  }
+  body::after {
+    content: "NCS鑫雲人脈系統受資料安全保護，禁止直接列印或另存 PDF。";
+    display: block;
+    padding: 48px 24px;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 700;
+    color: #111827;
+  }
+}
